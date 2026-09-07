@@ -1,3 +1,4 @@
+import { soundDebug } from '@/infrastructure/diagnostics/SoundDebug'
 /**
  * Always-on capture of the console and uncaught errors, so a failure on a
  * phone — where nobody can open devtools — can be read after the fact.
@@ -80,6 +81,8 @@ export function debugReport(): string {
   return [
     `Luminframe debug report — ${new Date().toISOString()} — ${window.location.href}`,
     deviceContext(),
+    '--- sound trace (local numeric telemetry) ---',
+    JSON.stringify(soundDebug.snapshot(), null, 2),
     `--- captured log (${entries.length} entries, newest last) ---`,
     entries.join('\n') || '(empty)',
   ].join('\n')

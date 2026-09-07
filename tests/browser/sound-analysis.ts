@@ -44,6 +44,39 @@ button.onclick = async () => {
         await ctx.resume();await rendered
       }
     }
+    // Native FFT regression: bass accents while broadband RMS stays constant.
+    for (const rate of [44100, 48000]) {
+      const ctx = new OfflineAudioContext(1, rate * 2, rate)
+      const source = ctx.createBufferSource(), buffer = ctx.createBuffer(1, rate * 2, rate)
+      const data = buffer.getChannelData(0)
+      for (let i = 0; i < data.length; i++) {
+        const t = i / rate, hit = (t >= .5 && t < .65) || (t >= 1.2 && t < 1.35)
+        const low = hit ? .4 : .05, high = Math.sqrt(.25 - low * low)
+        data[i] = low * Math.sin(i * 2 * Math.PI * 3 / 2048) + high * Math.sin(i * 2 * Math.PI * 40 / 2048)
+      }
+      source.buffer = buffer
+      const analyser = ctx.createAnalyser(); analyser.fftSize = 2048; analyser.smoothingTimeConstant = 0
+      source.connect(analyser); analyser.connect(ctx.destination); source.start()
+      const waves = new Float32Array(2048), spectrum = new Float32Array(1024), meter = new SoundAnalysis(rate)
+      let previous = 0, firstPeak = 0, secondPeak = 0, maxRmsError = 0
+      let pause = ctx.suspend(.1)
+      const rendering = ctx.startRendering()
+      for (let step = 1; step <= 110; step++) {
+        await pause
+        const t = ctx.currentTime
+        analyser.getFloatTimeDomainData(waves); analyser.getFloatFrequencyData(spectrum)
+        meter.measure(waves, waves, spectrum, spectrum); meter.smooth(t - previous, true); previous = t
+        if(t > .5 && t < .8) firstPeak = Math.max(firstPeak, meter.signals.accents)
+        if(t > 1.2 && t < 1.5) secondPeak = Math.max(secondPeak, meter.signals.accents)
+        maxRmsError = Math.max(maxRmsError, Math.abs(meter.raw.rms - Math.sqrt(.125)))
+        if (step < 110) pause = ctx.suspend(.1 + step / 60)
+        await ctx.resume()
+      }
+      await rendering
+      check(`${rate} Hz / constant-RMS bass accents / first hit detected`, firstPeak > .7 ? 1 : 0, 1, 0)
+      check(`${rate} Hz / constant-RMS bass accents / second hit detected`, secondPeak > .7 ? 1 : 0, 1, 0)
+      check(`${rate} Hz / constant-RMS bass accents / RMS maximum error`, maxRmsError, 0, .025)
+    }
     lines.push(`\n${failures===0?'ALL PASSED':`${failures} FAILED`}`)
   } catch(error) {lines.push(`ERROR: ${String(error)}`)}
   output.textContent=lines.join('\n');button.disabled=false

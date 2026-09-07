@@ -147,3 +147,13 @@ pattern, amend the pattern in the same commit.
 
 Built with [Three.js](https://threejs.org/), the [AT Protocol](https://atproto.com/),
 and [shadcn/ui](https://ui.shadcn.com/).
+
+### Debugging sound response
+
+Open `http://127.0.0.1:3012/?debug=1`, or turn Sound on and click **Sound debug** without reloading your edit. Logging continues while the panel is closed; **Stop logging** disables it. **Prepare debug report** exposes selectable text, and the existing **Copy debug log** button includes the trace plus browser errors/device details.
+
+The trace records playback/context states and clocks, sample rate, RMS/peak/band powers, normalized controls, the selected UI binding, actual per-pass shader Strength, draw counts, connected/lost canvas state, and a fingerprint of nine canvas points. Minimum/maximum Strength and peak accents are aggregated between the 2 Hz log samples. History is capped at 300 entries; it stores no audio samples, image pixels, or stream URLs. Pixel probes run only in debug mode and can affect performance. An unchanged sparse fingerprint is not proof the entire image is unchanged.
+
+For mastered/compressed music, **Energy** may legitimately remain steady. **Low accents** instead follows positive bass-envelope contrast against a 300 ms baseline, with a 10 ms attack and 160 ms release. It is an approximate response to bass changes, not exact kick/beat detection. The first sample after load/resume or a long gap seeds the baseline without inventing a hit. Choose this attribute beside the effect's Strength; existing connections are preserved. Sound currently modulates layer Strength (blend opacity), not the effect's Amount or spatial displacement.
+
+Native regressions: `/tests/browser/sound-analysis.html` tests stereo measurement and constant-RMS bass accents; `/tests/browser/sound-render.html` tests actual shader pixels and return to rest.

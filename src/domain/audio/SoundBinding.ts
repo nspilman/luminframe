@@ -3,7 +3,7 @@ export type { SoundSignals } from './SoundAnalysis';
 
 /** A musical connection belongs to one effect, independently of its authored values. */
 export interface SoundBinding {
-  feature: 'level' | 'bass' | 'mids' | 'highs';
+  feature: 'level' | 'bass' | 'mids' | 'highs' | 'accents';
   depth: number;
   enabled: boolean;
 }

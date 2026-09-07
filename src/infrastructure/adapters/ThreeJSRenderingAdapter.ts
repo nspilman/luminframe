@@ -1,3 +1,4 @@
+import { soundDebug } from '@/infrastructure/diagnostics/SoundDebug';
 import { effectiveStrength } from '@/domain/audio/SoundBinding';
 import * as THREE from 'three';
 import { RenderingPort, RenderPass, SoundRenderInput } from '@/application/ports/RenderingPort';
@@ -41,6 +42,9 @@ const deliberatelyLostCanvases = new WeakSet<HTMLCanvasElement>();
  * allowing the rendering engine to be swapped without affecting business logic.
  */
 export class ThreeJSRenderingAdapter implements RenderingPort {
+  private debugFrames = 0;
+  private debugRanges: Array<{ effect: ShaderEffect; min: number; max: number }> = [];
+  private debugPixels = new Uint8Array(4);
   private soundInput: SoundRenderInput | null = null;
   private capturing = false;
   private soundOffsets: Array<{ value: number; at: number }> = [];
@@ -48,6 +52,7 @@ export class ThreeJSRenderingAdapter implements RenderingPort {
 
   setSoundInput(input: SoundRenderInput | null): void {
     this.soundInput = input;
+    soundDebug.event('renderer-input', { attached: !!input, initialized: !!this.renderer, passes: this.lastChainParams?.passes.length });
     if (this.renderer && this.lastChainParams) this.drawChain();
     this.syncAnimation();
   }
@@ -377,6 +382,8 @@ export class ThreeJSRenderingAdapter implements RenderingPort {
     while (this.passMaterials.length > passes.length) this.passMaterials.pop()!.material.dispose();
     this.soundOffsets.length = passes.length;
     const now = performance.now();
+    const trace = !!this.soundInput && !this.capturing && soundDebug.due('renderer');
+    const tracedPasses: Record<string, unknown>[] = [];
     const signals = !this.capturing && this.soundInput ? this.soundInput.sample() : null;
     for (let i = 0; i < passes.length; i++) {
       const step = plan[i];
@@ -414,6 +421,20 @@ export class ThreeJSRenderingAdapter implements RenderingPort {
           material.uniforms.opacity.value = Math.max(0, Math.min(1, base + offset));
         }
       }
+      if (soundDebug.enabled && this.soundInput) {
+        const value = Number(material.uniforms.opacity?.value);
+        const previous = this.debugRanges[i];
+        this.debugRanges[i] = previous?.effect === pass.effect
+          ? { effect: pass.effect, min: Math.min(previous.min, value), max: Math.max(previous.max, value) }
+          : { effect: pass.effect, min: value, max: value };
+      }
+      if (trace) tracedPasses.push({ index: i, effect: pass.effect.name,
+        base: pass.params.opacity ?? 1, binding: pass.sound ?? null,
+        signal: pass.sound && signals ? signals[pass.sound.feature] : null,
+        uniformStrength: material.uniforms.opacity?.value,
+        strengthMinSinceSample: this.debugRanges[i]?.min, strengthMaxSinceSample: this.debugRanges[i]?.max,
+        shaderUsesStrength: /mix\(lfSrcColor, lfFragColor, opacity\)/.test(material.fragmentShader),
+      });
       this.setMeshMaterial(material);
 
       this.renderer.setRenderTarget(
@@ -424,6 +445,22 @@ export class ThreeJSRenderingAdapter implements RenderingPort {
 
     // Leave the renderer pointed at the canvas for any external draws.
     this.renderer.setRenderTarget(null);
+
+    this.debugFrames++;
+    if (trace) {
+      const gl = this.renderer.getContext();
+      let hash = 2166136261;
+      for (const x of [.2, .5, .8]) for (const y of [.2, .5, .8]) {
+        gl.readPixels(Math.floor(gl.drawingBufferWidth * x), Math.floor(gl.drawingBufferHeight * y), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, this.debugPixels);
+        for (const byte of this.debugPixels) hash = Math.imul(hash ^ byte, 16777619);
+      }
+      soundDebug.event('renderer', { frames: this.debugFrames, canvasConnected: this.renderer.domElement.isConnected,
+        contextLost: gl.isContextLost(), width: gl.drawingBufferWidth, height: gl.drawingBufferHeight,
+        active: this.soundInput?.active(), reducedMotion: this.soundInput?.reducedMotion(),
+        signals, passes: tracedPasses, pixelFingerprint: (hash >>> 0).toString(16),
+      });
+      this.debugRanges = [];
+    }
 
     // Capture this frame's canvas so the next frame can read it as `prevFrame`.
     if (usesFeedback && this.feedbackTexture) {

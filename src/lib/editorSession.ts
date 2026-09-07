@@ -81,7 +81,7 @@ export interface EditorSessionState {
 function readSoundBinding(value: unknown): SoundBinding | undefined {
   if (!value || typeof value !== 'object') return undefined
   const binding = value as SoundBinding
-  if (!['level', 'bass', 'mids', 'highs'].includes(binding.feature) ||
+  if (!['level', 'bass', 'mids', 'highs', 'accents'].includes(binding.feature) ||
       typeof binding.enabled !== 'boolean' || !Number.isFinite(binding.depth) ||
       binding.depth < -1 || binding.depth > 1) return undefined
   return { feature: binding.feature, depth: binding.depth, enabled: binding.enabled }

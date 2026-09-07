@@ -1,3 +1,4 @@
+import { soundDebug } from '@/infrastructure/diagnostics/SoundDebug';
 import { SoundAnalysis, zeroRaw, zeroSignals, clamp01, SOUND_CALIBRATION } from '@/domain/audio/SoundAnalysis';
 import { SoundSessionPort, initialSoundSnapshot } from '@/application/ports/SoundSessionPort';
 declare const __PLYR_API_BASE__: string;
@@ -23,6 +24,7 @@ export class BrowserSoundSession implements SoundSessionPort {
     private searchGeneration = 0;
     private disposed = false;
     private lastRead = -1;
+    private debugAccentPeak = 0;
     private lastWall = 0;
     private waves = [new Float32Array(2048), new Float32Array(2048)];
     private spectra = [new Float32Array(1024), new Float32Array(1024)];
@@ -86,6 +88,7 @@ export class BrowserSoundSession implements SoundSessionPort {
             return a;
         });
         this.context.onstatechange = () => {
+            soundDebug.event('audio-event', { event: 'context-state', state: this.context?.state });
             if (this.context?.state !== 'running')
                 this.state.validity = 'suspended';
         };
@@ -195,6 +198,9 @@ export class BrowserSoundSession implements SoundSessionPort {
             if (data.gated || data.support_gate || (data.visibility && data.visibility !== 'public') || !data.file_id)
                 throw new Error('This track is restricted. Choose a public song.');
             const media = new Audio();
+            for (const event of ['loadstart', 'loadedmetadata', 'canplay', 'playing', 'pause', 'waiting', 'stalled', 'ended', 'error', 'seeking', 'seeked']) {
+                media.addEventListener(event, () => soundDebug.event('audio-event', { event, generation, position: media.currentTime, paused: media.paused, readyState: media.readyState, networkState: media.networkState, errorCode: media.error?.code }));
+            }
             this.media = media;
             media.crossOrigin = 'anonymous';
             media.preload = 'auto';
@@ -343,6 +349,19 @@ export class BrowserSoundSession implements SoundSessionPort {
         if (this.meter)
             this.state.signals = this.meter.smooth(dt, !!valid, this.state.sensitivity);
         this.state.audioTime = this.context?.currentTime || 0;
+        if (soundDebug.enabled) this.debugAccentPeak = Math.max(this.debugAccentPeak, this.state.signals.accents);
+        if (soundDebug.due('audio')) { soundDebug.event('audio', {
+            accentPeakSinceSample: this.debugAccentPeak,
+            generation: this.state.generation, sequence: this.state.sequence,
+            status: this.state.status, playing: this.state.playing, requested: this.playRequested,
+            validity: this.state.validity, contextState: this.context?.state, audioTime: this.state.audioTime,
+            sampleRate: this.context?.sampleRate, mediaTime: this.media?.currentTime,
+            paused: this.media?.paused, readyState: this.media?.readyState, networkState: this.media?.networkState,
+            seeking: this.media?.seeking, errorCode: this.media?.error?.code,
+            visibility: document.visibilityState, volume: this.state.volume, sensitivity: this.state.sensitivity,
+            transient: this.meter?.transient, analyserCount: this.analysers.length, raw: this.state.raw, signals: this.state.signals,
+        });
+        this.debugAccentPeak = 0; }
         this.state.sequence++;
         return this.state.signals;
     }

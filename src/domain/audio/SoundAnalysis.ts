@@ -4,6 +4,7 @@ export interface SoundSignals {
     bass: number;
     mids: number;
     highs: number;
+    accents: number;
 }
 export interface SoundRaw {
     rms: number;
@@ -16,7 +17,7 @@ export interface SoundRaw {
     };
 }
 export const zeroSignals = (): SoundSignals => ({
-    level: 0, bass: 0, mids: 0, highs: 0
+    level: 0, bass: 0, mids: 0, highs: 0, accents: 0
 });
 export const zeroRaw = (): SoundRaw => ({
     rms: 0, dbFS: -Infinity, peak: 0, bandPower: {
@@ -58,6 +59,9 @@ export class SoundAnalysis {
     readonly signals = zeroSignals();
     readonly raw = zeroRaw();
     private weights: Float32Array[];
+    // Relative bass-envelope rise, not an exact onset, beat or instrument label.
+    readonly transient = { amplitude: 0, baseline: 0, contrast: 0 };
+    private accentReady = false;
     constructor(readonly sampleRate: number, readonly fftSize = 2048) {
         const binHz = sampleRate / fftSize;
         this.weights = [[35, 250], [250, 2400], [2400, Math.min(12000, sampleRate / 2)]].map(([lo, hi]) => Float32Array.from({
@@ -66,6 +70,8 @@ export class SoundAnalysis {
     }
     reset() {
         Object.assign(this.signals, zeroSignals());
+        this.accentReady = false;
+        Object.assign(this.transient, { amplitude: 0, baseline: 0, contrast: 0 });
         Object.assign(this.raw, zeroRaw());
     }
     measure(left: Float32Array, right: Float32Array, leftDb: Float32Array, rightDb: Float32Array): SoundRaw {
@@ -101,6 +107,24 @@ export class SoundAnalysis {
             if (this.signals[key] < 1e-6)
                 this.signals[key] = 0;
         }
+        const seconds = Number.isFinite(dt) ? Math.max(0, dt) : 0;
+        const amplitude = Math.sqrt(Math.max(0, this.raw.bandPower.bass));
+        const floor = 10 ** (SOUND_CALIBRATION.floorDb / 20);
+        let contrast = 0;
+        if (!valid) this.accentReady = false;
+        else if (!this.accentReady || seconds > .25) {
+            // Do not invent a hit on load, resume, or after missing a long interval.
+            this.transient.baseline = amplitude;
+            this.accentReady = true;
+        } else {
+            this.transient.baseline += (amplitude - this.transient.baseline) * (1 - Math.exp(-seconds / .3));
+            if (amplitude > floor) contrast = Math.max(0, amplitude - this.transient.baseline) / Math.max(floor, this.transient.baseline);
+        }
+        this.transient.amplitude = amplitude;
+        this.transient.contrast = contrast;
+        const target = valid ? clamp01(contrast * sensitivity) : 0;
+        this.signals.accents += (target - this.signals.accents) * (1 - Math.exp(-seconds / (target > this.signals.accents ? .01 : .16)));
+        if (this.signals.accents < 1e-6) this.signals.accents = 0;
         return this.signals;
     }
 }

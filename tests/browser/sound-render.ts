@@ -13,7 +13,7 @@ document.querySelector<HTMLButtonElement>('#run')!.onclick=async()=>{
   const effect=createShaderRecord({name:'Calibration',variables:[createShaderVariable('imageTexture').asImage('Image')],body:'void main(){gl_FragColor=vec4(1.,0.,0.,1.);}'})
   const params={opacity:1}
   let energy=0
-  renderer.setSoundInput({sample:()=>({level:energy,bass:0,mids:0,highs:0}),active:()=>true,reducedMotion:()=>false})
+  renderer.setSoundInput({sample:()=>({level:energy,bass:0,mids:0,highs:0,accents:0}),active:()=>true,reducedMotion:()=>false})
   renderer.renderChain(source,[{effect,params,sound:{feature:'level',depth:-1,enabled:true}}],[32,32])
   const pixels=async()=>{await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));const image=new Image();image.src=canvas.toDataURL();await image.decode();const copy=document.createElement('canvas');copy.width=32;copy.height=32;const ctx=copy.getContext('2d')!;ctx.drawImage(image,0,0);return ctx.getImageData(16,16,1,1).data[0]}
   const resting=await pixels();energy=1;const driven=await pixels();energy=0;const returned=await pixels()

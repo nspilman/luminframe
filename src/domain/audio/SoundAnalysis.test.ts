@@ -81,3 +81,43 @@ test('musical dynamics remain distinct above the reference and across quieter pa
     expect(signal(-15) - signal(-30)).toBeGreaterThan(.3);
     expect(signal(-60)).toBe(0);
 });
+
+describe('relative low accents', () => {
+    test.each([30, 60, 120])('detects repeated bass accents with constant total RMS at %i updates/sec', rate => {
+        const meter = new SoundAnalysis(48000);
+        meter.raw.rms = .5; // Simulate a mastered track with steady broadband energy.
+        const run = (power: number, seconds: number) => {
+            meter.raw.bandPower.bass = power;
+            let peak = 0;
+            for (let i = 0; i < rate * seconds; i++) {
+                meter.smooth(1 / rate, true);
+                peak = Math.max(peak, meter.signals.accents);
+            }
+            return peak;
+        };
+        run(.001, 2);
+        const level = meter.signals.level;
+        expect(meter.signals.accents).toBe(0);
+        expect(run(.016, .1)).toBeGreaterThan(.8);
+        run(.001, 1.9);
+        expect(meter.signals.accents).toBeLessThan(.001);
+        expect(run(.016, .1)).toBeGreaterThan(.8);
+        expect(meter.signals.level).toBeCloseTo(level, 6);
+    });
+    test('steady bass, silence, source reset and long stalls do not fabricate hits', () => {
+        const meter = new SoundAnalysis(48000);
+        meter.raw.bandPower.bass = .2;
+        for (let i = 0; i < 120; i++) meter.smooth(1 / 60, true);
+        expect(meter.signals.accents).toBe(0);
+        meter.reset();
+        meter.raw.bandPower.bass = 1;
+        meter.smooth(1 / 60, true);
+        expect(meter.signals.accents).toBe(0);
+        meter.raw.bandPower.bass = 4;
+        meter.smooth(2, true);
+        expect(meter.signals.accents).toBe(0);
+        meter.reset();
+        for (let i = 0; i < 120; i++) meter.smooth(1 / 60, true);
+        expect(meter.signals.accents).toBe(0);
+    });
+});

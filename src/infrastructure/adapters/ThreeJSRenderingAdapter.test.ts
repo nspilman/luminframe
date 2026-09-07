@@ -107,7 +107,7 @@ describe('live sound rendering', () => {
   it('reuses GPU materials across audio frames and never mutates authored strength', () => {
     const adapter = new ThreeJSRenderingAdapter(document.createElement('canvas'));
     const params = { opacity: 0.8 };
-    adapter.setSoundInput({ sample: () => ({ level: 0.5, bass: 0, mids: 0, highs: 0 }), active: () => true, reducedMotion: () => false });
+    adapter.setSoundInput({ sample: () => ({ level: 0.5, bass: 0, mids: 0, highs: 0, accents: 0 }), active: () => true, reducedMotion: () => false });
     adapter.renderChain(source(), [{ effect, params, sound: binding }], [4, 2]);
     const material = (adapter as any).mesh.material as THREE.ShaderMaterial;
     const dispose = jest.spyOn(material, 'dispose');
@@ -123,7 +123,7 @@ describe('live sound rendering', () => {
 
   it('captures the authored image and restores modulation even when encoding fails', async () => {
     const adapter = new ThreeJSRenderingAdapter(document.createElement('canvas'));
-    adapter.setSoundInput({ sample: () => ({ level: 1, bass: 0, mids: 0, highs: 0 }), active: () => true, reducedMotion: () => false });
+    adapter.setSoundInput({ sample: () => ({ level: 1, bass: 0, mids: 0, highs: 0, accents: 0 }), active: () => true, reducedMotion: () => false });
     adapter.renderChain(source(), [{ effect, params: { opacity: 0.8 }, sound: binding }], [4, 2]);
     await expect(adapter.exportAtSourceSize(async () => {
       expect((adapter as any).mesh.material.uniforms.opacity.value).toBe(0.8);
@@ -136,7 +136,7 @@ describe('live sound rendering', () => {
   it('stops the single render loop when sound stops on a static effect', () => {
     const adapter = new ThreeJSRenderingAdapter(document.createElement('canvas'));
     let active = true;
-    adapter.setSoundInput({ sample: () => ({ level: 0, bass: 0, mids: 0, highs: 0 }), active: () => active, reducedMotion: () => false });
+    adapter.setSoundInput({ sample: () => ({ level: 0, bass: 0, mids: 0, highs: 0, accents: 0 }), active: () => active, reducedMotion: () => false });
     adapter.renderChain(source(), [{ effect, params: { opacity: 0.8 }, sound: binding }], [4, 2]);
     const calls = (window.requestAnimationFrame as jest.Mock).mock.calls.length;
     active = false;
@@ -183,7 +183,7 @@ describe('live sound rendering', () => {
     let time = 0;
     jest.spyOn(performance, 'now').mockImplementation(() => time);
     const adapter = new ThreeJSRenderingAdapter(document.createElement('canvas'));
-    adapter.setSoundInput({ sample: () => ({ level: 1, bass: 0, mids: 0, highs: 0 }), active: () => false, reducedMotion: () => false });
+    adapter.setSoundInput({ sample: () => ({ level: 1, bass: 0, mids: 0, highs: 0, accents: 0 }), active: () => false, reducedMotion: () => false });
     const image = source();
     const params = { opacity: 0.8 };
     adapter.renderChain(image, [{ effect, params, sound: binding }], [4, 2]);
@@ -203,7 +203,7 @@ describe('live sound rendering', () => {
 
   it('does not lend a removed effect’s release to the pass taking its place', () => {
     const adapter = new ThreeJSRenderingAdapter(document.createElement('canvas'));
-    adapter.setSoundInput({ sample: () => ({ level: 1, bass: 0, mids: 0, highs: 0 }), active: () => true, reducedMotion: () => false });
+    adapter.setSoundInput({ sample: () => ({ level: 1, bass: 0, mids: 0, highs: 0, accents: 0 }), active: () => true, reducedMotion: () => false });
     const image = source();
     adapter.renderChain(image, [{ effect, params: { opacity: 0.8 }, sound: binding }], [4, 2]);
     adapter.renderChain(image, [{ effect, params: { opacity: 0.6 } }], [4, 2]);
@@ -212,9 +212,9 @@ describe('live sound rendering', () => {
   });
 
   it('bounds malformed measurements, preserves silence and reduces motion', () => {
-    expect(effectiveStrength(0.8, binding, { level: 0, bass: 0, mids: 0, highs: 0 })).toBe(0.8);
-    expect(effectiveStrength(0.8, binding, { level: NaN, bass: 0, mids: 0, highs: 0 })).toBe(0.8);
-    expect(effectiveStrength(0.8, binding, { level: 1, bass: 0, mids: 0, highs: 0 }, true)).toBeCloseTo(0.7);
-    expect(effectiveStrength(0.8, { ...binding, depth: 3 }, { level: 3, bass: 0, mids: 0, highs: 0 })).toBe(1);
+    expect(effectiveStrength(0.8, binding, { level: 0, bass: 0, mids: 0, highs: 0, accents: 0 })).toBe(0.8);
+    expect(effectiveStrength(0.8, binding, { level: NaN, bass: 0, mids: 0, highs: 0, accents: 0 })).toBe(0.8);
+    expect(effectiveStrength(0.8, binding, { level: 1, bass: 0, mids: 0, highs: 0, accents: 0 }, true)).toBeCloseTo(0.7);
+    expect(effectiveStrength(0.8, { ...binding, depth: 3 }, { level: 3, bass: 0, mids: 0, highs: 0, accents: 0 })).toBe(1);
   });
 });
