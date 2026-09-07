@@ -173,3 +173,16 @@ describe('RenderEditUseCase', () => {
     });
   });
 });
+
+
+it('carries instance sound connections into passes and omits hidden connections', () => {
+  const rendering = new RecordingRenderingPort();
+  const sound = { feature: 'bass' as const, depth: -0.3, enabled: true };
+  const pipeline = EditPipeline.empty().withSource(makeSource())
+    .append('colorTint' as ShaderType, { opacity: 0.8 }, false, sound)
+    .append('colorTint' as ShaderType, { opacity: 0.5 }, true, sound);
+  makeUseCase(rendering).execute(pipeline, [{ type: 'colorTint' as ShaderType, params: { opacity: 0.2 }, sound }], [4, 2]);
+  expect(rendering.calls[0].passes).toHaveLength(2);
+  expect(rendering.calls[0].passes.map(pass => pass.sound)).toEqual([sound, sound]);
+  expect(rendering.calls[0].passes.map(pass => pass.params.opacity)).toEqual([0.8, 0.2]);
+});

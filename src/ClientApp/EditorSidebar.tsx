@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { ReactNode, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { EffectKey, EffectRegistry, ShaderEffect, ShaderInputVars } from '@/types/shader'
 import { ShaderControls } from './shader-controls'
@@ -15,6 +15,7 @@ import { missingImageSlots } from '@/lib/shaders/publishability'
 import { Image } from '@/domain/models/Image'
 
 type EditorSidebarProps = {
+  soundControl?: ReactNode
   /** The photo being edited, or null before one is loaded — the sidebar's subject. */
   source: Image | null
   selectedShader: EffectKey | null
@@ -74,6 +75,7 @@ const tuningFace =
   'md:static md:z-auto md:max-h-none md:min-h-0 md:flex-1 md:rounded-none md:border-t-0 md:bg-transparent'
 
 export function EditorSidebar({
+  soundControl,
   source,
   registry,
   customEffects,
@@ -386,7 +388,7 @@ export function EditorSidebar({
             <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
               <Card className="border-zinc-800/50 bg-zinc-900/20 backdrop-blur-sm">
                 <CardContent className="p-4">
-                  <ShaderControls effect={tuning.effect} values={values} onChange={onChange} />
+                  <ShaderControls soundControl={soundControl} effect={tuning.effect} values={values} onChange={onChange} />
                   {/* Every image slot the effect declares gets the shortcut
                       that bakes the current render into it — driven by the
                       declarations, so an effect with three slots gets three

@@ -1,3 +1,4 @@
+import { SoundBinding, SoundSignals } from '@/domain/audio/SoundBinding';
 import { Image } from '@/domain/models/Image';
 import { Dimensions } from '@/domain/value-objects/Dimensions';
 import { ImageFormat } from '@/domain/value-objects/ImageFormat';
@@ -12,6 +13,7 @@ import { ShaderInputVars } from '@/types/shader';
 export interface RenderPass {
   readonly effect: ShaderEffect;
   readonly params: ShaderInputVars;
+  readonly sound?: SoundBinding;
 }
 
 /**
@@ -20,7 +22,15 @@ export interface RenderPass {
  *
  * This is an OUTPUT port - the application uses this to render scenes.
  */
+export interface SoundRenderInput {
+  sample: () => SoundSignals;
+  active: () => boolean;
+  reducedMotion: () => boolean;
+}
+
 export interface RenderingPort {
+  /** Live numeric modulation; omitted by offscreen/static renderers. */
+  setSoundInput?(input: SoundRenderInput | null): void;
   /**
    * Render a chain of effects as a single GPU pipeline: the source flows through
    * each pass in order, each pass sampling the previous pass's output, and only

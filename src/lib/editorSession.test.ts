@@ -1,4 +1,4 @@
-import { serializeValue, deserializeValue, deserializeSession } from './editorSession'
+import { serializeValue, deserializeValue, deserializeSession, serializeSession, loadEditorSession } from './editorSession'
 import { Image } from '@/domain/models/Image'
 import { Color } from '@/domain/value-objects/Color'
 import { Dimensions } from '@/domain/value-objects/Dimensions'
@@ -73,3 +73,52 @@ describe('deserializeSession', () => {
     ).rejects.toThrow('no source image')
   })
 })
+
+describe('sound session persistence', () => {
+  const image = new Image('source', new Dimensions(4, 2), { url: 'data:image/png;base64,AA==' });
+  const binding = { feature: 'bass' as const, depth: -0.2, enabled: true };
+  beforeEach(() => { jest.spyOn(Image, 'fromUrl').mockResolvedValue(image); });
+  afterEach(() => { jest.restoreAllMocks(); localStorage.clear(); });
+  it('restores independent committed and in-place draft connections', async () => {
+    const restored = await deserializeSession({
+      version: 4, sourceId: 'source', selectedShader: 'wave', draft: {},
+      draftSound: { ...binding, enabled: false }, editingIndex: 0,
+      effects: [{ type: 'wave', params: {}, sound: binding, hidden: true }],
+      images: [{ id: 'source', url: image.data.url }],
+    });
+    expect(restored.draftSound?.enabled).toBe(false);
+    expect(restored.effects[0]).toMatchObject({ hidden: true, sound: binding });
+    expect(restored.editingIndex).toBe(0);
+  });
+  it('serializes authored connections and reads legacy v3 sessions', async () => {
+    const originalFetch = global.fetch;
+    global.fetch = jest.fn().mockResolvedValue({ blob: async () => new Blob(['pixels'], { type: 'image/png' }) });
+    try {
+      const snapshot = await serializeSession({
+        source: image, selectedShader: 'wave', draftVars: { strength: 0.4 },
+        draftSound: { ...binding, enabled: false }, editingIndex: 0,
+        effects: [{ type: 'wave', params: { strength: 0.3 }, sound: binding }],
+      });
+      expect(snapshot.version).toBe(4);
+      expect(snapshot.effects[0].sound).toEqual(binding);
+      expect(snapshot.draftSound?.enabled).toBe(false);
+      expect(snapshot.editingIndex).toBe(0);
+      expect(snapshot.effects[0].params.strength).toEqual({ t: 'num', v: 0.3 });
+      localStorage.setItem('luminframe:editor-session', JSON.stringify({ ...snapshot, version: 3 }));
+      expect(loadEditorSession()?.version).toBe(3);
+      localStorage.setItem('luminframe:editor-session', JSON.stringify({ ...snapshot, version: 2 }));
+      expect(loadEditorSession()).toBeNull();
+    } finally { global.fetch = originalFetch; }
+  });
+  it('discards malformed connections without losing the edit', async () => {
+    const restored = await deserializeSession({
+      version: 4, sourceId: 'source', selectedShader: null, draft: {},
+      draftSound: { ...binding, depth: NaN }, editingIndex: 6,
+      effects: [{ type: 'wave', params: {}, sound: { ...binding, depth: 99 } }],
+      images: [{ id: 'source', url: image.data.url }],
+    });
+    expect(restored.draftSound).toBeUndefined();
+    expect(restored.effects[0].sound).toBeUndefined();
+    expect(restored.editingIndex).toBeNull();
+  });
+});

@@ -1,3 +1,4 @@
+import { SoundBinding } from '@/domain/audio/SoundBinding'
 import { Image } from '@/domain/models/Image'
 import { Color } from '@/domain/value-objects/Color'
 import { EffectKey, ShaderInputVars } from '@/types/shader'
@@ -24,7 +25,8 @@ const STORAGE_KEY = 'luminframe:editor-session'
 // would restore an image-less editor — so loadEditorSession rejects mismatched
 // versions, quietly discarding a stale in-flight snapshot rather than
 // rehydrating a broken one.
-const VERSION = 3
+// v4 adds per-effect sound connections and identifies an in-place draft.
+const VERSION = 4
 
 type SerializedValue =
   | { t: 'str'; v: string }
@@ -48,6 +50,7 @@ interface SerializedEffect {
   type: EffectKey
   params: SerializedVars
   hidden?: boolean
+  sound?: SoundBinding
 }
 
 export interface SerializedSession {
@@ -56,6 +59,8 @@ export interface SerializedSession {
   sourceId: string
   /** The selected effect, or null when none is chosen (the pristine landing). */
   selectedShader: EffectKey | null
+  draftSound?: SoundBinding
+  editingIndex?: number | null
   draft: SerializedVars
   effects: SerializedEffect[]
   images: SerializedImage[]
@@ -66,8 +71,20 @@ export interface EditorSessionState {
   /** The photo. Never null — a snapshot without one has nothing worth restoring. */
   source: Image
   selectedShader: EffectKey | null
+  draftSound?: SoundBinding
+  editingIndex?: number | null
   draftVars: ShaderInputVars
-  effects: ReadonlyArray<{ type: EffectKey; params: ShaderInputVars; hidden?: boolean }>
+  effects: ReadonlyArray<{ type: EffectKey; params: ShaderInputVars; hidden?: boolean; sound?: SoundBinding }>
+}
+
+/** Reject malformed stored connections; never let invalid numbers enter modulation. */
+function readSoundBinding(value: unknown): SoundBinding | undefined {
+  if (!value || typeof value !== 'object') return undefined
+  const binding = value as SoundBinding
+  if (!['level', 'bass', 'mids', 'highs'].includes(binding.feature) ||
+      typeof binding.enabled !== 'boolean' || !Number.isFinite(binding.depth) ||
+      binding.depth < -1 || binding.depth > 1) return undefined
+  return { feature: binding.feature, depth: binding.depth, enabled: binding.enabled }
 }
 
 // --- pure value (de)serialization -----------------------------------------
@@ -161,7 +178,9 @@ export async function serializeSession(state: EditorSessionState): Promise<Seria
     sourceId: state.source.id,
     selectedShader: state.selectedShader,
     draft: serializeVars(state.draftVars),
-    effects: state.effects.map((e) => ({ type: e.type, params: serializeVars(e.params), hidden: e.hidden })),
+    draftSound: readSoundBinding(state.draftSound),
+    editingIndex: state.editingIndex ?? null,
+    effects: state.effects.map((e) => ({ type: e.type, params: serializeVars(e.params), hidden: e.hidden, sound: readSoundBinding(e.sound) })),
     images,
   }
 }
@@ -186,7 +205,9 @@ export async function deserializeSession(s: SerializedSession): Promise<EditorSe
     source,
     selectedShader: s.selectedShader,
     draftVars: deserializeVars(s.draft, imagesById),
-    effects: s.effects.map((e) => ({ type: e.type, params: deserializeVars(e.params, imagesById), hidden: e.hidden })),
+    draftSound: readSoundBinding(s.draftSound),
+    editingIndex: Number.isInteger(s.editingIndex) && s.editingIndex! >= 0 && s.editingIndex! < s.effects.length ? s.editingIndex : null,
+    effects: s.effects.map((e) => ({ type: e.type, params: deserializeVars(e.params, imagesById), hidden: e.hidden, sound: readSoundBinding(e.sound) })),
   }
 }
 
@@ -212,7 +233,7 @@ export function loadEditorSession(): SerializedSession | null {
     const raw = localStorage.getItem(STORAGE_KEY)
     if (!raw) return null
     const parsed = JSON.parse(raw) as SerializedSession
-    if (parsed.version !== VERSION) return null
+    if (parsed.version !== VERSION && parsed.version !== 3) return null
     return parsed
   } catch {
     return null

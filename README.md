@@ -6,6 +6,35 @@ stack real-time WebGL effects on it, and publish the result to the AT Protocol
 
 ![Luminframe Screenshot](public/luminframe-ui.png)
 
+## Sound mode (local integration)
+
+Load a photo or use **Try a sample**, turn on **Sound** above the canvas, and search
+plyr.fm for a public song. Select an effect and enable **Let sound move Strength**.
+Choose Energy, Lows, Mids, or Highs and a signed response amount. The normal Strength
+slider remains the resting value; the marker shows the live value. Apply keeps the
+connection with the effect. Pause releases the response; leaving the editor stops audio.
+
+```sh
+npm ci
+npm run dev -- --host 127.0.0.1 --port 3012
+npm test -- --runInBand
+npm run build
+```
+
+Open `http://127.0.0.1:3012/`. Development proxies plyr requests to accommodate
+plyr's CORS policy and the editor's loopback OAuth requirement. Production builds
+connect directly to plyr; `https://luminframe.com` is permitted by its current policy.
+For native signal calibration, open `/tests/browser/sound-analysis.html` on the dev
+server and click **Run audio checks**. This harness is not included in production.
+
+Listening settings include sensitivity, reduced motion, and raw input diagnostics.
+Downloads and published edits use resting strengths and existing shader animation;
+**they do not include the music or live sound modulation**. No microphone capture,
+new renderer, or public publishing schema is introduced by sound mode.
+
+See [PROGRESS.md](PROGRESS.md) for verified behavior and remaining limitations.
+This branch is a local integration, not a deployment to luminframe.com.
+
 ## Features
 
 - ✨ **16 real-time shader effects** — organized into families (Tone, Color, Soften,

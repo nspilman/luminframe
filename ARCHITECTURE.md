@@ -501,3 +501,40 @@ here in the same commit that changes the code. When the code has outgrown a patt
 rewrite the pattern — do not leave it stale (§16). If you find a pattern the code
 follows but this document doesn't name yet, add it. The goal is not fidelity to this
 text; it is a codebase that is whole, and a map that always tells the truth about it.
+
+### 28. Sound Is a Live View of the Authored Edit
+
+*Context:* a song moves an existing effect's Strength while the user keeps editing.
+
+**Writing audio samples into slider state would destroy the authored look and flood
+history; a parallel canvas would sever the connection to the existing editor.**
+
+**Therefore:** optional `SoundBinding` belongs to each `AppliedEffect` and its live
+draft. Apply, retune, hide, reorder and history carry the binding with that instance.
+Session v4 stores these connections and the revision index; v3 still loads. Published
+recipes retain their existing schema and authored values.
+
+`useEditorSound` wires a route-owned `SoundSessionPort` through the composition factory
+`createSoundSession`, and supplies its measurements to the existing `RenderingPort`.
+This session is intentionally not retained by the renderer singleton: disabling sound
+or leaving the editor releases media, nodes, requests and the audio context. Returning
+never autoplays. UI meters read at 10 Hz; the renderer's one RAF samples signals and
+updates cached pass uniforms. Static drawing stops after the sound response settles.
+
+`SoundAnalysis` is pure measurement and envelope logic. The browser adapter owns
+stereo routing, playback and plyr response translation. `SoundBinding` applies bounded,
+signed modulation to opacity without changing authored params. The float measurements,
+normalized controls and displayed strength are separate facts, visible in optional
+diagnostics. Disconnected analysers route through a permanently silent gain to ensure
+the browser pulls their input without duplicating audible playback.
+
+Export temporarily suppresses sound and isolates feedback, restoring live rendering
+in `finally`. Audio does not change export type and is not included in exported media.
+Materials are retained per pass while its effect/params identity is unchanged and
+numeric strength/time uniforms update in place; disposal follows pass replacement.
+
+*Grounded in:* `SoundAnalysis.test.ts`, `BrowserSoundSession.test.ts`,
+`useSoundMode.test.ts`, the pipeline/session/editor lifecycle tests,
+`ThreeJSRenderingAdapter.test.ts`, and the native Web Audio calibration page at
+`tests/browser/sound-analysis.html`. The creative pattern language and deferred
+capabilities are recorded in `SOUND-MODE-DESIGN.md`.

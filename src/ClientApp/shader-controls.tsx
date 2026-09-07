@@ -1,15 +1,17 @@
 'use client'
 
+import { ReactNode } from 'react'
 import { ShaderEffect, ShaderInputVars } from '@/types/shader'
 import { useParameterRegistry } from '@/parameters'
 
 type ShaderControlsProps = {
+  soundControl?: ReactNode,
   effect: ShaderEffect,
   values: ShaderInputVars,
   onChange: (key: keyof ShaderInputVars, value: ShaderInputVars[string]) => void
 }
 
-export function ShaderControls({ effect, values, onChange }: ShaderControlsProps) {
+export function ShaderControls({ effect, values, onChange, soundControl }: ShaderControlsProps) {
   const paramRegistry = useParameterRegistry();
 
   return (
@@ -34,7 +36,8 @@ export function ShaderControls({ effect, values, onChange }: ShaderControlsProps
 
         return (
           <div key={key}>
-            {renderer.render(input, value, (v) => onChange(key, v))}
+            {renderer.render(key === 'opacity' ? { ...input, label: 'Strength' } : input, value, (v) => onChange(key, v))}
+            {key === 'opacity' && soundControl}
           </div>
         );
       })}

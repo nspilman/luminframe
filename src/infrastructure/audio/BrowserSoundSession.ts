@@ -1,0 +1,383 @@
+import { SoundAnalysis, zeroRaw, zeroSignals, clamp01, SOUND_CALIBRATION } from '@/domain/audio/SoundAnalysis';
+import { SoundSessionPort, initialSoundSnapshot } from '@/application/ports/SoundSessionPort';
+declare const __PLYR_API_BASE__: string;
+const PREFERENCES_KEY = 'luminframe.sound.preferences.v1';
+const VOLUME_SMOOTHING_SECONDS = 0.03;
+const API = typeof __PLYR_API_BASE__ === 'string' ? __PLYR_API_BASE__ : 'https://api.plyr.fm';
+/** Owned by the editor's sound-mode lifetime. No capture, recording, or secondary render clock. */
+export class BrowserSoundSession implements SoundSessionPort {
+    private state = initialSoundSnapshot();
+    private context?: AudioContext;
+    private media?: HTMLAudioElement;
+    private output?: GainNode;
+    private mediaNode?: MediaElementAudioSourceNode;
+    private stereo?: GainNode;
+    private analysisSink?: GainNode;
+    private splitter?: ChannelSplitterNode;
+    private analysers: AnalyserNode[] = [];
+    private meter?: SoundAnalysis;
+    private request?: AbortController;
+    private searchRequest?: AbortController;
+    private playRequested = false;
+    private transportGeneration = 0;
+    private searchGeneration = 0;
+    private disposed = false;
+    private lastRead = -1;
+    private lastWall = 0;
+    private waves = [new Float32Array(2048), new Float32Array(2048)];
+    private spectra = [new Float32Array(1024), new Float32Array(1024)];
+    private onPageHide = () => this.dispose();
+    constructor() {
+        this.restorePreferences();
+        window.addEventListener('pagehide', this.onPageHide);
+    }
+    private restorePreferences() {
+        try {
+            const saved = JSON.parse(localStorage.getItem(PREFERENCES_KEY) || 'null');
+            if (!saved || typeof saved !== 'object') return;
+            if (typeof saved.volume === 'number' && Number.isFinite(saved.volume) && saved.volume >= 0 && saved.volume <= 1) {
+                this.state.volume = saved.volume;
+            }
+            if (typeof saved.sensitivity === 'number' && Number.isFinite(saved.sensitivity) && saved.sensitivity >= .25 && saved.sensitivity <= 4) {
+                this.state.sensitivity = saved.sensitivity;
+            }
+        } catch {
+            // Unavailable or malformed local storage must never prevent listening.
+        }
+    }
+    private savePreferences() {
+        try {
+            localStorage.setItem(PREFERENCES_KEY, JSON.stringify({
+                volume: this.state.volume,
+                sensitivity: this.state.sensitivity,
+            }));
+        } catch {
+            // Private or quota-limited storage: retain settings for this session.
+        }
+    }
+    private setup() {
+        if (this.disposed)
+            throw new Error('This sound session has ended.');
+        if (this.context)
+            return;
+        this.context = new AudioContext();
+        this.meter = new SoundAnalysis(this.context.sampleRate);
+        this.output = this.context.createGain();
+        this.output.gain.value = this.state.volume;
+        this.output.connect(this.context.destination);
+        // Explicit speaker upmix duplicates mono before splitting; multichannel follows Web Audio stereo speaker downmix.
+        this.stereo = this.context.createGain();
+        this.stereo.channelCount = 2;
+        this.stereo.channelCountMode = 'explicit';
+        this.stereo.channelInterpretation = 'speakers';
+        this.splitter = this.context.createChannelSplitter(2);
+        this.stereo.connect(this.splitter);
+        // Keep the analysis branch connected to an actively pulled destination.
+        // Its permanently muted sink cannot duplicate or alter audible playback.
+        this.analysisSink = this.context.createGain();
+        this.analysisSink.gain.value = 0;
+        this.analysisSink.connect(this.context.destination);
+        this.analysers = [0, 1].map(channel => {
+            const a = this.context!.createAnalyser();
+            a.fftSize = SOUND_CALIBRATION.fftSize;
+            a.smoothingTimeConstant = 0;
+            this.splitter!.connect(a, channel);
+            a.connect(this.analysisSink!);
+            return a;
+        });
+        this.context.onstatechange = () => {
+            if (this.context?.state !== 'running')
+                this.state.validity = 'suspended';
+        };
+    }
+    private reset() {
+        this.meter?.reset();
+        this.state.signals = zeroSignals();
+        this.state.raw = zeroRaw();
+        this.lastRead = -1;
+        this.lastWall = 0;
+    }
+    private releaseMedia() {
+        this.playRequested = false;
+        this.request?.abort();
+        this.request = undefined;
+        if (this.media) {
+            this.media.onplaying = null;
+            this.media.onwaiting = null;
+            this.media.onstalled = null;
+            this.media.onended = null;
+            this.media.onerror = null;
+            this.media.onseeking = null;
+            this.media.onseeked = null;
+            this.media.pause();
+            this.media.removeAttribute('src');
+            this.media.load();
+        }
+        this.mediaNode?.disconnect();
+        this.mediaNode = undefined;
+        this.media = undefined;
+        this.state.playing = false;
+        this.state.validity = 'unavailable';
+    }
+    private failure(error: unknown, generation: number) {
+        if (this.disposed || generation !== this.state.generation)
+            return;
+        this.releaseMedia();
+        this.reset();
+        this.state.status = 'error';
+        this.state.error = error instanceof Error ? error.message : 'Could not play this track.';
+    }
+    async search(query: string) {
+        this.searchRequest?.abort();
+        const generation = ++this.searchGeneration;
+        query = query.trim().slice(0, 100);
+        this.state.results = [];
+        this.state.searchMessage = '';
+        this.state.searching = false;
+        if (this.disposed || !query) {
+            if (!query)
+                this.state.searchMessage = 'Enter a song or artist to search plyr.';
+            return;
+        }
+        this.searchRequest = new AbortController();
+        this.state.searching = true;
+        try {
+            const response = await fetch(`${API}/search/?q=${encodeURIComponent(query)}&type=tracks`, {
+                signal: this.searchRequest.signal
+            });
+            if (!response.ok)
+                throw new Error('Search is unavailable. Try again.');
+            const data = await response.json();
+            if (this.disposed || generation !== this.searchGeneration)
+                return;
+            this.state.results = (Array.isArray(data.results) ? data.results : []).filter((v: any) => v.type === 'track' && v.id != null).slice(0, 24).map((v: any) => ({
+                id: String(v.id), title: String(v.title || 'Untitled'), artist: String(v.artist_display_name || v.artist_handle || 'Unknown artist')
+            }));
+            this.state.searchMessage = this.state.results.length ? '' : 'No tracks found. Try another search.';
+        }
+        catch (error) {
+            if (!this.disposed && generation === this.searchGeneration && (error as Error).name !== 'AbortError')
+                this.state.searchMessage = (error as Error).message;
+        }
+        finally {
+            if (generation === this.searchGeneration)
+                this.state.searching = false;
+        }
+    }
+    async playTrack(id: string | number) {
+        if (this.disposed)
+            return;
+        const transport = ++this.transportGeneration;
+        const generation = ++this.state.generation;
+        this.releaseMedia();
+        this.reset();
+        this.state.status = 'loading';
+        this.state.error = '';
+        this.state.position = 0;
+        this.state.duration = 0;
+        this.state.title = '';
+        this.state.artist = '';
+        this.state.trackUrl = '';
+        try {
+            this.setup();
+            await this.context!.resume(); // Called synchronously in the selection gesture.
+            if (this.disposed || generation !== this.state.generation)
+                return;
+            this.request = new AbortController();
+            const response = await fetch(`${API}/tracks/${encodeURIComponent(String(id))}`, {
+                signal: this.request.signal
+            });
+            if (!response.ok)
+                throw new Error('This track is unavailable. Choose another song.');
+            const data = await response.json();
+            if (this.disposed || generation !== this.state.generation)
+                return;
+            if (data.gated || data.support_gate || (data.visibility && data.visibility !== 'public') || !data.file_id)
+                throw new Error('This track is restricted. Choose a public song.');
+            const media = new Audio();
+            this.media = media;
+            media.crossOrigin = 'anonymous';
+            media.preload = 'auto';
+            const current = () => !this.disposed && this.media === media && generation === this.state.generation;
+            media.onplaying = () => {
+                if (current() && this.playRequested) {
+                    this.state.status = 'playing';
+                    this.state.playing = true;
+                }
+            };
+            const buffering = () => {
+                if (current()) {
+                    this.state.status = 'buffering';
+                    this.state.playing = false;
+                    this.state.validity = 'unavailable';
+                }
+            };
+            media.onwaiting = buffering;
+            media.onstalled = () => {
+                if (media.readyState < 3)
+                    buffering();
+            };
+            media.onended = () => {
+                if (current()) {
+                    this.state.status = 'ended';
+                    this.state.playing = false;
+                    this.state.validity = 'unavailable';
+                }
+            };
+            media.onerror = () => {
+                if (current())
+                    this.failure(new Error('Audio could not load. The stream may be unavailable or blocked by its access policy.'), generation);
+            };
+            media.onseeking = () => {
+                if (current()) {
+                    this.reset();
+                    buffering();
+                }
+            };
+            media.onseeked = () => {
+                if (current()) {
+                    this.reset();
+                    this.state.playing = !media.paused;
+                    this.state.status = media.paused ? 'paused' : 'playing';
+                }
+            };
+            this.mediaNode = this.context!.createMediaElementSource(media);
+            this.mediaNode.connect(this.output!);
+            this.mediaNode.connect(this.stereo!);
+            this.state.title = String(data.title || 'Untitled');
+            this.state.artist = String((typeof data.artist === 'string' ? data.artist : data.artist?.display_name || data.artist?.handle) || data.artist_display_name || 'Unknown artist');
+            this.state.trackUrl = `https://plyr.fm/track/${encodeURIComponent(String(id))}`;
+            media.src = `${API}/audio/${encodeURIComponent(data.file_id)}`;
+            this.playRequested = true;
+            await media.play();
+            if (!current() || transport !== this.transportGeneration) {
+                media.pause();
+                return;
+            }
+            this.state.status = 'playing';
+            this.state.playing = true;
+        }
+        catch (error) {
+            this.failure(error, generation);
+        }
+    }
+    pause() {
+        this.playRequested = false;
+        ++this.transportGeneration;
+        if (this.state.status === 'loading') {
+            ++this.state.generation;
+            this.releaseMedia();
+            this.reset();
+        }
+        else
+            this.media?.pause();
+        this.state.playing = false;
+        this.state.status = 'paused';
+        this.state.validity = 'unavailable';
+    }
+    async resume() {
+        const media = this.media;
+        if (!media || this.disposed)
+            return;
+        this.playRequested = true;
+        const generation = this.state.generation, transport = ++this.transportGeneration;
+        try {
+            await this.context?.resume();
+            if (this.disposed || transport !== this.transportGeneration || media !== this.media)
+                return;
+            await media.play();
+            if (this.disposed || transport !== this.transportGeneration || media !== this.media) {
+                media.pause();
+                return;
+            }
+            this.state.playing = true;
+            this.state.status = 'playing';
+        }
+        catch (error) {
+            if (transport === this.transportGeneration)
+                this.failure(error, generation);
+        }
+    }
+    stop() {
+        ++this.transportGeneration;
+        ++this.state.generation;
+        this.releaseMedia();
+        this.reset();
+        this.state.status = 'idle';
+        this.state.title = '';
+        this.state.artist = '';
+        this.state.trackUrl = '';
+        this.state.position = 0;
+        this.state.duration = 0;
+        this.state.error = '';
+    }
+    setVolume(value: number) {
+        this.state.volume = clamp01(value);
+        if (this.output && this.context) {
+            this.output.gain.setTargetAtTime(this.state.volume, this.context.currentTime, VOLUME_SMOOTHING_SECONDS);
+        }
+        this.savePreferences();
+    }
+    setSensitivity(value: number) {
+        this.state.sensitivity = Number.isFinite(value) ? Math.max(.25, Math.min(4, value)) : 1;
+        this.savePreferences();
+    }
+    sample() {
+        const wall = performance.now();
+        if (wall - this.lastRead < 8)
+            return this.state.signals;
+        this.lastRead = wall;
+        const dt = this.lastWall ? Math.max(0, (wall - this.lastWall) / 1000) : 1 / 60;
+        this.lastWall = wall;
+        const valid = this.state.playing && this.context?.state === 'running' && !!this.media && !this.media.seeking && this.media.readyState >= 3;
+        this.state.validity = valid ? 'valid' : this.context && this.context.state !== 'running' ? 'suspended' : 'unavailable';
+        if (valid && this.meter) {
+            for (let i = 0; i < 2; i++) {
+                this.analysers[i].getFloatTimeDomainData(this.waves[i]);
+                this.analysers[i].getFloatFrequencyData(this.spectra[i]);
+            }
+            this.state.raw = this.meter.measure(this.waves[0], this.waves[1], this.spectra[0], this.spectra[1]);
+        }
+        if (!valid)
+            this.state.raw = zeroRaw();
+        if (this.meter)
+            this.state.signals = this.meter.smooth(dt, !!valid, this.state.sensitivity);
+        this.state.audioTime = this.context?.currentTime || 0;
+        this.state.sequence++;
+        return this.state.signals;
+    }
+    snapshot() {
+        this.sample();
+        this.state.position = this.media?.currentTime || 0;
+        this.state.duration = Number.isFinite(this.media?.duration) ? this.media!.duration : 0;
+        return {
+            ...this.state, signals: {
+                ...this.state.signals
+            }, raw: {
+                ...this.state.raw, bandPower: {
+                    ...this.state.raw.bandPower
+                }
+            }, results: [...this.state.results]
+        };
+    }
+    dispose() {
+        if (this.disposed)
+            return;
+        this.stop();
+        this.disposed = true;
+        this.searchRequest?.abort();
+        ++this.searchGeneration;
+        this.state.searching = false;
+        this.analysers.forEach(a => a.disconnect());
+        this.splitter?.disconnect();
+        this.stereo?.disconnect();
+        this.analysisSink?.disconnect();
+        this.output?.disconnect();
+        if (this.context) {
+            this.context.onstatechange = null;
+            void this.context.close().catch(() => {
+            });
+        }
+        window.removeEventListener('pagehide', this.onPageHide);
+    }
+}

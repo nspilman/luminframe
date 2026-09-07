@@ -39,6 +39,7 @@ export class RangeRenderer implements ParameterRenderer<number> {
           </span>
         </div>
         <Slider
+          aria-label={param.label}
           min={param.min}
           max={param.max}
           step={param.step}

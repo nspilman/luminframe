@@ -1,3 +1,4 @@
+import { SoundBinding } from '@/domain/audio/SoundBinding';
 import { Image } from './Image';
 import { EffectKey, ShaderInputVars } from '@/types/shader';
 
@@ -10,6 +11,7 @@ export interface AppliedEffect {
   readonly params: ShaderInputVars;
   /** Muted: the effect keeps its place and params but is skipped when rendering. */
   readonly hidden?: boolean;
+  readonly sound?: SoundBinding;
 }
 
 /**
@@ -43,10 +45,10 @@ export class EditPipeline {
   }
 
   /** Commit an effect on top of the pipeline. */
-  append(type: EffectKey, params: ShaderInputVars, hidden?: boolean): EditPipeline {
+  append(type: EffectKey, params: ShaderInputVars, hidden?: boolean, sound?: SoundBinding): EditPipeline {
     return new EditPipeline(this.source, [
       ...this.effects,
-      hidden ? { type, params, hidden } : { type, params },
+      { type, params, ...(hidden ? { hidden } : {}), ...(sound ? { sound } : {}) },
     ]);
   }
 
@@ -54,16 +56,18 @@ export class EditPipeline {
    * Retune the effect at `index` — same effect, same place in the order, new
    * parameter values. The counterpart to `append`: that one adds a step, this
    * one revises a step already standing. An out-of-range index is a no-op.
+   * An omitted sound connection preserves the existing one; disable a
+   * connection with enabled:false.
    * Revising also clears `hidden`: retuning a step you cannot see is
    * meaningless, so touching its knobs is the gesture that reveals it.
    */
-  replaceAt(index: number, params: ShaderInputVars): EditPipeline {
+  replaceAt(index: number, params: ShaderInputVars, sound?: SoundBinding): EditPipeline {
     if (index < 0 || index >= this.effects.length) {
       return this;
     }
     return new EditPipeline(
       this.source,
-      this.effects.map((e, i) => (i === index ? { type: e.type, params } : e))
+      this.effects.map((e, i) => (i === index ? { type: e.type, params, ...((sound ?? e.sound) ? { sound: sound ?? e.sound } : {}) } : e))
     );
   }
 
@@ -79,7 +83,7 @@ export class EditPipeline {
     return new EditPipeline(
       this.source,
       this.effects.map((e, i) =>
-        i === index ? { type: e.type, params: e.params, hidden: !e.hidden } : e
+        i === index ? { ...e, hidden: !e.hidden } : e
       )
     );
   }

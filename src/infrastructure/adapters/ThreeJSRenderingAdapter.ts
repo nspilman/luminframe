@@ -1,5 +1,6 @@
+import { effectiveStrength } from '@/domain/audio/SoundBinding';
 import * as THREE from 'three';
-import { RenderingPort, RenderPass } from '@/application/ports/RenderingPort';
+import { RenderingPort, RenderPass, SoundRenderInput } from '@/application/ports/RenderingPort';
 import { Image } from '@/domain/models/Image';
 import { Dimensions } from '@/domain/value-objects/Dimensions';
 import { ImageFormat } from '@/domain/value-objects/ImageFormat';
@@ -40,6 +41,17 @@ const deliberatelyLostCanvases = new WeakSet<HTMLCanvasElement>();
  * allowing the rendering engine to be swapped without affecting business logic.
  */
 export class ThreeJSRenderingAdapter implements RenderingPort {
+  private soundInput: SoundRenderInput | null = null;
+  private capturing = false;
+  private soundOffsets: Array<{ value: number; at: number }> = [];
+  private passMaterials: Array<{ effect: ShaderEffect; params: ShaderInputVars; material: THREE.ShaderMaterial }> = [];
+
+  setSoundInput(input: SoundRenderInput | null): void {
+    this.soundInput = input;
+    if (this.renderer && this.lastChainParams) this.drawChain();
+    this.syncAnimation();
+  }
+
   private renderer: THREE.WebGLRenderer | null = null;
   private scene: THREE.Scene | null = null;
   private camera: THREE.OrthographicCamera | null = null;
@@ -335,7 +347,7 @@ export class ThreeJSRenderingAdapter implements RenderingPort {
     // An empty pipeline still shows the original: a single passthrough pass blits
     // the source to the canvas, so "no effects yet" renders the image rather than
     // leaving a blank frame.
-    const passes =
+    const passes: ReadonlyArray<RenderPass> =
       params.passes.length === 0
         ? [{ effect: PASSTHROUGH_EFFECT, params: NO_PARAMS }]
         : params.passes;
@@ -362,17 +374,46 @@ export class ThreeJSRenderingAdapter implements RenderingPort {
       );
     }
 
+    while (this.passMaterials.length > passes.length) this.passMaterials.pop()!.material.dispose();
+    this.soundOffsets.length = passes.length;
+    const now = performance.now();
+    const signals = !this.capturing && this.soundInput ? this.soundInput.sample() : null;
     for (let i = 0; i < passes.length; i++) {
       const step = plan[i];
       const inputTexture =
         step.input === 'source' ? sourceTexture : targets![step.input].texture;
 
-      const material = this.buildPassMaterial(
-        passes[i].effect,
-        passes[i].params,
-        inputTexture,
-        sourceSize
-      );
+      const pass = passes[i];
+      let cached = this.passMaterials[i];
+      if (!cached || cached.effect !== pass.effect || cached.params !== pass.params) {
+        cached?.material.dispose();
+        // A different pass must never inherit a removed/hidden effect's offset.
+        delete this.soundOffsets[i];
+        cached = { effect: pass.effect, params: pass.params,
+          material: this.buildPassMaterial(pass.effect, pass.params, inputTexture, sourceSize) };
+        this.passMaterials[i] = cached;
+      }
+      const material = cached.material;
+      material.uniforms.imageTexture.value = inputTexture;
+      material.uniforms.resolution.value.set(sourceSize[0], sourceSize[1]);
+      material.uniforms.time.value = this.elapsedSeconds();
+      if (this.feedbackTexture && this.effectUsesFeedback(pass.effect)) {
+        if (material.uniforms.prevFrame) material.uniforms.prevFrame.value = this.feedbackTexture;
+        else material.uniforms.prevFrame = { value: this.feedbackTexture };
+      }
+      if (material.uniforms.opacity) {
+        const base = typeof pass.params.opacity === 'number' ? pass.params.opacity : 1;
+        if (this.capturing) material.uniforms.opacity.value = base;
+        else {
+          const previous = this.soundOffsets[i];
+          let offset = this.soundInput && pass.sound?.enabled
+            ? effectiveStrength(base, pass.sound, signals!, this.soundInput.reducedMotion()) - base
+            : (previous?.value ?? 0) * Math.exp(-Math.max(0, now - (previous?.at ?? now)) / 50);
+          if (Math.abs(offset) < 0.0001) offset = 0;
+          this.soundOffsets[i] = { value: offset, at: now };
+          material.uniforms.opacity.value = Math.max(0, Math.min(1, base + offset));
+        }
+      }
       this.setMeshMaterial(material);
 
       this.renderer.setRenderTarget(
@@ -427,11 +468,16 @@ export class ThreeJSRenderingAdapter implements RenderingPort {
    * chain leaves the loop off so the GPU isn't redrawing an unchanging frame.
    */
   private syncAnimation(): void {
-    const needsLoop = !!this.lastChainParams && chainIsAnimated(this.lastChainParams.passes);
+    const needsLoop = !this.capturing && !!this.lastChainParams && (
+      chainIsAnimated(this.lastChainParams.passes) ||
+      this.soundOffsets.some(offset => !!offset?.value && !this.soundInput) ||
+      this.lastChainParams.passes.some((pass, i) => !pass.sound?.enabled && !!this.soundOffsets[i]?.value) ||
+      (!!this.soundInput?.active() && this.lastChainParams.passes.some(p => p.sound?.enabled))
+    );
 
     if (needsLoop) {
       if (this.animationFrameId === null) {
-        this.clockStartMs = performance.now();
+        if (this.clockStartMs === null) this.clockStartMs = performance.now();
         this.animationFrameId = requestAnimationFrame(this.tickAnimation);
       }
     } else {
@@ -440,8 +486,9 @@ export class ThreeJSRenderingAdapter implements RenderingPort {
   }
 
   private tickAnimation = (): void => {
+    this.animationFrameId = null;
     this.drawChain();
-    this.animationFrameId = requestAnimationFrame(this.tickAnimation);
+    this.syncAnimation();
   };
 
   private stopAnimation(): void {
@@ -490,7 +537,7 @@ export class ThreeJSRenderingAdapter implements RenderingPort {
 
   /**
    * Mount `material` on the full-screen quad, creating the mesh on first use and
-   * disposing the material it replaces on every use after.
+   * reusing cached pass materials on subsequent frames.
    */
   private setMeshMaterial(material: THREE.ShaderMaterial): void {
     if (!this.mesh) {
@@ -500,12 +547,6 @@ export class ThreeJSRenderingAdapter implements RenderingPort {
       return;
     }
 
-    const oldMaterial = this.mesh.material;
-    if (Array.isArray(oldMaterial)) {
-      oldMaterial.forEach((mat) => mat.dispose());
-    } else if (oldMaterial instanceof THREE.Material) {
-      oldMaterial.dispose();
-    }
     this.mesh.material = material;
   }
 
@@ -608,12 +649,20 @@ export class ThreeJSRenderingAdapter implements RenderingPort {
   ): Promise<T> {
     const displayDimensions = this.currentDimensions;
     const wasAnimating = this.animationFrameId !== null;
+    const liveFeedback = this.feedbackTexture;
+    const liveClock = this.clockStartMs;
+    this.feedbackTexture = null;
+    this.capturing = true;
     this.stopAnimation();
     try {
       this.currentDimensions = new Dimensions(width, height);
       this.renderer!.setSize(width, height, false);
       return await body();
     } finally {
+      this.resetFeedback();
+      this.feedbackTexture = liveFeedback;
+      this.capturing = false;
+      this.clockStartMs = liveClock;
       this.currentDimensions = displayDimensions;
       this.renderer!.setSize(displayDimensions.width, displayDimensions.height, false);
       this.drawChain();
@@ -737,17 +786,13 @@ export class ThreeJSRenderingAdapter implements RenderingPort {
     if (this.mesh) {
       this.mesh.geometry.dispose();
 
-      // Dispose material(s)
-      const material = this.mesh.material;
-      if (Array.isArray(material)) {
-        material.forEach((mat) => mat.dispose());
-      } else if (material instanceof THREE.Material) {
-        material.dispose();
-      }
-
       this.scene?.remove(this.mesh);
       this.mesh = null;
     }
+
+    this.passMaterials.forEach(entry => entry.material.dispose());
+    this.passMaterials = [];
+    this.soundOffsets = [];
 
     // Dispose scene
     this.scene = null;

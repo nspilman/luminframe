@@ -1,0 +1,44 @@
+import { SoundRaw, SoundSignals, zeroRaw, zeroSignals } from '@/domain/audio/SoundAnalysis';
+export type { SoundSignals } from '@/domain/audio/SoundAnalysis';
+export interface SoundTrack {
+    id: string;
+    title: string;
+    artist: string;
+}
+export interface SoundSnapshot {
+    signals: SoundSignals;
+    raw: SoundRaw;
+    status: 'idle' | 'loading' | 'playing' | 'paused' | 'buffering' | 'ended' | 'error';
+    validity: 'unavailable' | 'valid' | 'suspended';
+    title: string;
+    artist: string;
+    trackUrl: string;
+    playing: boolean;
+    position: number;
+    duration: number;
+    results: SoundTrack[];
+    searching: boolean;
+    searchMessage: string;
+    error: string;
+    volume: number;
+    sensitivity: number;
+    audioTime: number;
+    sequence: number;
+    generation: number;
+}
+export interface SoundSessionPort {
+    search(query: string): Promise<void>;
+    playTrack(id: string | number): Promise<void>;
+    pause(): void;
+    resume(): Promise<void>;
+    stop(): void;
+    setVolume(volume: number): void;
+    setSensitivity(sensitivity: number): void;
+    sample(): SoundSignals;
+    snapshot(): SoundSnapshot;
+    dispose(): void;
+}
+
+export const initialSoundSnapshot = (): SoundSnapshot => ({
+    signals: zeroSignals(), raw: zeroRaw(), status: 'idle', validity: 'unavailable', title: '', artist: '', trackUrl: '', playing: false, position: 0, duration: 0, results: [], searching: false, searchMessage: '', error: '', volume: .65, sensitivity: 1, audioTime: 0, sequence: 0, generation: 0
+});

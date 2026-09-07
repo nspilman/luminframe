@@ -19,6 +19,8 @@ import { isCreatePath, isGalleryPath, isImagePath } from '@/lib/galleryRoute'
 import { CreatorPage } from '@/components/CreatorPage'
 import { CopyDebugLog } from '@/components/CopyDebugLog'
 import { useDocumentMeta } from '@/hooks/useDocumentMeta'
+import { useEditorSound } from '@/hooks/useEditorSound'
+import { SoundPlayer, SoundConnection } from '@/components/sound/SoundControls'
 import { staticPageMeta } from '@/lib/pageMeta'
 
 export function ClientApp(): JSX.Element {
@@ -30,6 +32,7 @@ export function ClientApp(): JSX.Element {
   // The editor is the fallback room for any unclaimed path, so every other
   // room must subtract itself here or the editor renders beneath it.
   const onEditor = !onGallery && !onImage && !onCreate
+  const { audio: sound, enabled: soundEnabled, setEnabled: setSoundEnabled, reducedMotion, setReducedMotion } = useEditorSound(onEditor)
 
   // Keep share metadata in step with the URL. The shell owns every route except
   // the image page, which refines its own once its record loads — so this defers
@@ -43,6 +46,8 @@ export function ClientApp(): JSX.Element {
 
   const {
     canvasRef,
+    draftSound,
+    setDraftSound,
     selectedShader,
     selectShader,
     recentShaders,
@@ -134,6 +139,7 @@ export function ClientApp(): JSX.Element {
           a real, bookmarkable address. */}
       <div className={onEditor ? 'flex min-h-0 flex-1 flex-col md:flex-row' : 'hidden'}>
         <EditorSidebar
+          soundControl={soundEnabled && effect?.inputs.opacity?.type === 'range' ? <SoundConnection binding={draftSound} onChange={setDraftSound} base={Number(varValues.opacity ?? effect.defaultValues.opacity ?? 1)} signals={sound.snapshot.signals} reducedMotion={reducedMotion}/> : undefined}
           source={source}
           registry={registry}
           customEffects={customEffects}
@@ -164,8 +170,9 @@ export function ClientApp(): JSX.Element {
             in the viewport beside the tools. On a phone the canvas comes first
             (order-1) and stays stuck to the top while the tools scroll beneath
             it — the subject is the constant, the controls pass by. */}
-        <div className="sticky top-0 z-10 order-1 min-h-0 md:static md:order-none md:flex-1">
-          <div className="h-[45vh] md:h-full">
+        <div className="sticky top-0 z-10 order-1 min-h-0 md:static md:order-none md:flex-1 flex flex-col">
+          <SoundPlayer audio={sound} enabled={soundEnabled} onEnabled={setSoundEnabled} reducedMotion={reducedMotion} onReducedMotion={setReducedMotion}/>
+          <div className="h-[45vh] md:h-auto md:min-h-0 md:flex-1">
             <CanvasWorkspace
               ref={canvasRef}
               dimensions={aspectRatioArray}

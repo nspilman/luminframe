@@ -6,6 +6,7 @@ import { useAsyncStatus } from '@/hooks/useAsyncStatus'
 import { EffectKey, EffectRegistry, ShaderInputVars, ShaderInputDefinition } from '@/types/shader'
 import { Dimensions } from '@/domain/value-objects/Dimensions'
 import { Image } from '@/domain/models/Image'
+import { SoundBinding } from '@/domain/audio/SoundBinding'
 import { EditPipeline } from '@/domain/models/EditPipeline'
 import { HydratedStep } from '@/lib/shaders/hydrateRecipe'
 import { StrongRef } from '@/types/atproto'
@@ -82,6 +83,7 @@ export function useShaderEditor(registry: EffectRegistry, registryReady: boolean
   // this with its saved selection.
   const [selectedShader, setSelectedShader] = useState<EffectKey | null>(null)
   const [varValues, setVarValues] = useState<ShaderInputVars>(() => ({}))
+  const [draftSound, setDraftSound] = useState<SoundBinding | undefined>()
   const [canvasDimensions, setCanvasDimensions] = useState<Dimensions | null>(null)
 
   // Which committed effect the live draft is revising, or null when the draft
@@ -185,7 +187,7 @@ export function useShaderEditor(registry: EffectRegistry, registryReady: boolean
     if (!saved) return
     let active = true
     deserializeSession(saved)
-      .then(({ source: restoredSource, selectedShader: shader, draftVars, effects }) => {
+      .then(({ source: restoredSource, selectedShader: shader, draftVars, draftSound: restoredSound, editingIndex: restoredIndex, effects }) => {
         if (!active) return
         const kept = effects.filter((e) => e.type in registry)
         const droppedKeys = effects.filter((e) => !(e.type in registry)).map((e) => e.type)
@@ -197,9 +199,12 @@ export function useShaderEditor(registry: EffectRegistry, registryReady: boolean
         setSource(restoredSource)
         setSelectedShader(keptShader)
         setVarValues(draftVars)
+        setDraftSound(keptShader ? restoredSound : undefined)
+        setEditingIndex(keptShader && restoredIndex != null && effects[restoredIndex]?.type === keptShader
+          ? kept.indexOf(effects[restoredIndex]) : null)
         setHistory(
           initHistory(
-            kept.reduce((p, e) => p.append(e.type, e.params, e.hidden), EditPipeline.empty())
+            kept.reduce((p, e) => p.append(e.type, e.params, e.hidden, e.sound), EditPipeline.empty())
           )
         )
       })
@@ -220,13 +225,15 @@ export function useShaderEditor(registry: EffectRegistry, registryReady: boolean
         source,
         selectedShader,
         draftVars: varValues,
+        draftSound,
+        editingIndex,
         effects: pipeline.effects,
       })
       saveEditorSession(snapshot)
     } catch (err) {
       console.warn('Could not capture editor session:', err)
     }
-  }, [source, selectedShader, varValues, pipeline.effects])
+  }, [source, selectedShader, varValues, draftSound, editingIndex, pipeline.effects])
 
   // Reconcile parameters when the selected effect changes. Nothing to reconcile
   // when the selection is cleared to "no effect" — the draft params just go
@@ -255,12 +262,12 @@ export function useShaderEditor(registry: EffectRegistry, registryReady: boolean
     // are previews of an uncommitted change — the difference is only where in
     // the fold the change belongs.
     const revising = editingIndex !== null && selectedShader !== null
-    const committed = (revising ? pipeline.replaceAt(editingIndex, varValues) : pipeline).withSource(source)
+    const committed = (revising ? pipeline.replaceAt(editingIndex, varValues, draftSound) : pipeline).withSource(source)
     // No selected effect → no draft passes; with an empty committed stack the
     // chain is empty and the renderer shows the original.
-    const drafts = selectedShader && !revising ? [{ type: selectedShader, params: varValues }] : []
+    const drafts = selectedShader && !revising ? [{ type: selectedShader, params: varValues, sound: draftSound }] : []
     renderEdit(committed, drafts, sourceSize)
-  }, [isInitialized, selectedShader, varValues, source, renderEdit, sourceSize, canvasDimensions, pipeline, editingIndex])
+  }, [isInitialized, selectedShader, varValues, source, renderEdit, sourceSize, canvasDimensions, pipeline, editingIndex, draftSound])
 
   // handleCanvasResize updates the renderer to the actual canvas size; the
   // resulting canvasDimensions change drives the render effect above.
@@ -289,15 +296,16 @@ export function useShaderEditor(registry: EffectRegistry, registryReady: boolean
       pushHistory(
         h,
         editingIndex !== null
-          ? h.present.replaceAt(editingIndex, varValues)
-          : h.present.append(selectedShader, varValues)
+          ? h.present.replaceAt(editingIndex, varValues, draftSound)
+          : h.present.append(selectedShader, varValues, undefined, draftSound)
       )
     )
+    setDraftSound(undefined)
     setVarValues({ ...effect.defaultValues })
     recordRecent(selectedShader)
     setSelectedShader(null)
     setEditingIndex(null)
-  }, [selectedShader, effect, varValues, recordRecent, editingIndex])
+  }, [selectedShader, effect, varValues, recordRecent, editingIndex, draftSound])
 
   // Open a committed effect for retuning, in its own place in the chain. Its
   // committed values seed the draft, so the sliders open where the effect was
@@ -307,6 +315,7 @@ export function useShaderEditor(registry: EffectRegistry, registryReady: boolean
     if (!applied) return
     setSelectedShader(applied.type)
     setVarValues({ ...applied.params })
+    setDraftSound(applied.sound)
     setEditingIndex(index)
   }, [pipeline])
 
@@ -315,6 +324,7 @@ export function useShaderEditor(registry: EffectRegistry, registryReady: boolean
   const cancelEdit = useCallback(() => {
     setSelectedShader(null)
     setEditingIndex(null)
+    setDraftSound(undefined)
   }, [])
 
   // Selecting from the library toggles: clicking the selected effect again
@@ -323,6 +333,7 @@ export function useShaderEditor(registry: EffectRegistry, registryReady: boolean
   // short of picking a different effect. Choosing from the library is always
   // starting a new effect, so it ends any revision in progress.
   const selectShader = useCallback((shader: EffectKey) => {
+    setDraftSound(undefined)
     setSelectedShader(prev => (prev === shader ? null : shader))
     setEditingIndex(null)
   }, [])
@@ -343,6 +354,7 @@ export function useShaderEditor(registry: EffectRegistry, registryReady: boolean
     if (editingIndex === null) return
     if (editingIndex === index) {
       setSelectedShader(null)
+      setDraftSound(undefined)
       setEditingIndex(null)
     } else if (editingIndex > index) {
       setEditingIndex(editingIndex - 1)
@@ -364,8 +376,17 @@ export function useShaderEditor(registry: EffectRegistry, registryReady: boolean
     else if (from > editingIndex && to <= editingIndex) setEditingIndex(editingIndex + 1)
   }, [editingIndex])
 
-  const handleUndo = useCallback(() => setHistory(undo), [])
-  const handleRedo = useCallback(() => setHistory(redo), [])
+  // A revision index can point at a different instance after undo; drop it.
+  const handleUndo = useCallback(() => {
+    if (!canUndo(history)) return
+    if (editingIndex !== null) cancelEdit()
+    setHistory(undo)
+  }, [history, editingIndex, cancelEdit])
+  const handleRedo = useCallback(() => {
+    if (!canRedo(history)) return
+    if (editingIndex !== null) cancelEdit()
+    setHistory(redo)
+  }, [history, editingIndex, cancelEdit])
 
   // ⌘Z / Ctrl+Z undoes a commit; adding Shift (or ⌘Y) redoes. setHistory's
   // undo/redo are no-ops at the ends of history, so the guards stay simple.
@@ -376,15 +397,16 @@ export function useShaderEditor(registry: EffectRegistry, registryReady: boolean
       const key = e.key.toLowerCase()
       if (key === 'z') {
         e.preventDefault()
-        setHistory(e.shiftKey ? redo : undo)
+        if (e.shiftKey) handleRedo()
+        else handleUndo()
       } else if (key === 'y') {
         e.preventDefault()
-        setHistory(redo)
+        handleRedo()
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [])
+  }, [handleUndo, handleRedo])
 
   const handleUseRenderAsImageParam = useCallback(
     async (name: string) => {
@@ -459,6 +481,7 @@ export function useShaderEditor(registry: EffectRegistry, registryReady: boolean
   const applyRecipe = useCallback(
     (steps: HydratedStep[]) => {
       if (steps.length === 0) return
+      cancelEdit()
       if (hasImage) {
         const recipePipeline = steps.reduce(
           (p, s) => p.append(s.type, s.params),
@@ -470,7 +493,7 @@ export function useShaderEditor(registry: EffectRegistry, registryReady: boolean
         pendingRecipeRef.current = steps
       }
     },
-    [hasImage]
+    [hasImage, cancelEdit]
   )
 
   return {
@@ -480,6 +503,8 @@ export function useShaderEditor(registry: EffectRegistry, registryReady: boolean
     recentShaders,
     effect,
     varValues,
+    draftSound,
+    setDraftSound,
     // Named for the uniform here because that is what the sidebar merges it in
     // as: an effect declaring a `resolution` input reads this live value.
     resolution: sourceSize,

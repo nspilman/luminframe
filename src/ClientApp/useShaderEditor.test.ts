@@ -41,3 +41,63 @@ describe('reconcileShaderParams', () => {
     expect(result.amount).toBe(1);
   });
 });
+
+import { act, renderHook } from '@testing-library/react';
+import { useShaderEditor } from './useShaderEditor';
+import { EffectRegistry } from '@/types/shader';
+jest.mock('@/hooks/useRenderingEngine', () => ({ useRenderingEngine: () => ({ isInitialized: false }) }));
+jest.mock('@/hooks/useImageLoader', () => ({ useImageLoader: () => ({ loadFromFile: jest.fn() }) }));
+const registry = { wave: { defaultValues: { strength: 0.3 }, inputs: {}, name: 'Wave' } } as unknown as EffectRegistry;
+const low = { feature: 'bass' as const, depth: 0.2, enabled: true };
+const high = { feature: 'highs' as const, depth: 0.1, enabled: true };
+
+describe('sound draft lifecycle', () => {
+  it('keeps duplicate connections distinct through revision, reorder, apply and undo', () => {
+    const { result } = renderHook(() => useShaderEditor(registry, false));
+    act(() => result.current.selectShader('wave'));
+    act(() => result.current.setDraftSound(low));
+    act(() => result.current.handleApply());
+    act(() => result.current.selectShader('wave'));
+    expect(result.current.draftSound).toBeUndefined();
+    act(() => result.current.setDraftSound(high));
+    act(() => result.current.handleApply());
+    act(() => result.current.editAppliedEffect(0));
+    expect(result.current.draftSound).toEqual(low);
+    act(() => result.current.setDraftSound({ ...low, depth: -0.4 }));
+    act(() => result.current.handleMoveEffect(0, 1));
+    expect(result.current.editingIndex).toBe(1);
+    act(() => result.current.handleApply());
+    expect(result.current.appliedEffects.map(e => e.sound?.depth)).toEqual([0.1, -0.4]);
+    act(() => result.current.handleUndo());
+    expect(result.current.appliedEffects.map(e => e.sound?.depth)).toEqual([0.1, 0.2]);
+    act(() => result.current.handleRedo());
+    expect(result.current.appliedEffects[1].sound?.depth).toBe(-0.4);
+  });
+  it('undo leaves an independent new draft intact', () => {
+    const { result } = renderHook(() => useShaderEditor(registry, false));
+    act(() => result.current.selectShader('wave'));
+    act(() => result.current.handleApply());
+    act(() => result.current.selectShader('wave'));
+    act(() => result.current.setDraftSound(high));
+    act(() => result.current.handleUndo());
+    expect(result.current.appliedEffects).toHaveLength(0);
+    expect(result.current.selectedShader).toBe('wave');
+    expect(result.current.draftSound).toEqual(high);
+  });
+  it('cancel discards preview values and undo drops a revision that could target another instance', () => {
+    const { result } = renderHook(() => useShaderEditor(registry, false));
+    act(() => result.current.selectShader('wave'));
+    act(() => result.current.setDraftSound(low));
+    act(() => result.current.handleApply());
+    act(() => result.current.editAppliedEffect(0));
+    act(() => result.current.setDraftSound(high));
+    act(() => result.current.cancelEdit());
+    expect(result.current.appliedEffects[0].sound).toEqual(low);
+    expect(result.current.draftSound).toBeUndefined();
+    act(() => result.current.editAppliedEffect(0));
+    act(() => result.current.handleUndo());
+    expect(result.current.editingIndex).toBeNull();
+    expect(result.current.selectedShader).toBeNull();
+    expect(result.current.draftSound).toBeUndefined();
+  });
+});

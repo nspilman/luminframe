@@ -1,3 +1,4 @@
+import { SoundBinding } from '@/domain/audio/SoundBinding';
 import { RenderingPort, RenderPass } from '@/application/ports/RenderingPort';
 import { ShaderRepositoryPort } from '@/application/ports/ShaderRepositoryPort';
 import { EditPipeline } from '@/domain/models/EditPipeline';
@@ -11,6 +12,7 @@ import { EffectKey, ShaderInputVars } from '@/types/shader';
 export interface DraftEffect {
   type: EffectKey;
   params: ShaderInputVars;
+  sound?: SoundBinding;
 }
 
 /**
@@ -51,8 +53,9 @@ export class RenderEditUseCase {
       ...pipeline.effects.filter((effect) => !effect.hidden).map((effect) => ({
         effect: this.shaders.getShader(effect.type),
         params: effect.params,
+        ...(effect.sound ? { sound: effect.sound } : {}),
       })),
-      ...drafts.map((draft) => ({ effect: this.shaders.getShader(draft.type), params: draft.params })),
+      ...drafts.map((draft) => ({ effect: this.shaders.getShader(draft.type), params: draft.params, ...(draft.sound ? { sound: draft.sound } : {}) })),
     ];
 
     this.rendering.renderChain(pipeline.source, passes, sourceSize);

@@ -175,3 +175,23 @@ describe('EditPipeline', () => {
     });
   });
 });
+
+describe('sound belongs to an effect instance', () => {
+  const bass = { feature: 'bass' as const, depth: 0.2, enabled: true };
+  const highs = { feature: 'highs' as const, depth: -0.1, enabled: true };
+  it('moves and hides duplicate effect types without mixing their connections', () => {
+    const original = EditPipeline.empty().append('wave', { strength: 0.3 }, undefined, bass)
+      .append('wave', { strength: 0.8 }, undefined, highs);
+    const result = original.move(0, 1).toggleHiddenAt(1);
+    expect(result.effects.map(e => e.sound)).toEqual([highs, bass]);
+    expect(result.effects[1].params.strength).toBe(0.3);
+    expect(original.effects[0].hidden).toBeUndefined();
+  });
+  it('preserves a connection when only parameters change, and can commit bypass', () => {
+    const original = EditPipeline.empty().append('wave', {}, undefined, bass);
+    expect(original.replaceAt(0, { strength: 0.5 }).effects[0].sound).toEqual(bass);
+    const bypass = { ...bass, enabled: false };
+    expect(original.replaceAt(0, {}, bypass).effects[0].sound).toEqual(bypass);
+    expect(original.effects[0].sound).toEqual(bass);
+  });
+});
