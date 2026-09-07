@@ -50,16 +50,16 @@ export function SoundPlayer({ audio, enabled, onEnabled, reducedMotion, onReduce
 export function SoundConnection({ binding, onChange, base, signals, reducedMotion }: {
   binding?: SoundBinding; onChange: (v: SoundBinding) => void; base: number; signals: SoundSignals; reducedMotion: boolean
 }) {
-  const b: SoundBinding = binding ?? {feature:'level',depth:base > .85 ? -.15 : .15,enabled:false}
+  const b: SoundBinding = binding ?? {feature:'level',depth:base > .85 ? -.35 : .35,enabled:false}
   const live = effectiveStrength(base,b,signals,reducedMotion)
   const noRoom = (b.depth > 0 && base >= 1) || (b.depth < 0 && base <= 0)
   return <div className="lf-sound-connection">
     <label className="lf-sound-connect"><AudioLines size={13}/><span>Let sound move Strength</span><input type="checkbox" checked={b.enabled} onChange={e => onChange({...b,enabled:e.target.checked})}/></label>
     {b.enabled && <>
       <div className="lf-sound-features" aria-label="Audio attribute">{Object.entries(LABELS).map(([key,label]) => <button key={key} aria-pressed={b.feature===key} onClick={() => onChange({...b,feature:key as SoundBinding['feature']})}>{label}</button>)}</div>
-      <label className="lf-sound-depth">Response <output>{b.depth > 0 ? '+' : ''}{Math.round(b.depth*100)}%</output><input aria-label="Strength response depth" type="range" min="-0.4" max="0.4" step="0.01" value={b.depth} onChange={e => onChange({...b,depth:Number(e.target.value)})}/></label>
+      <label className="lf-sound-depth">Response <output>{b.depth > 0 ? '+' : ''}{Math.round(b.depth*100)}%</output><input aria-label="Strength response depth" type="range" min="-1" max="1" step="0.01" value={b.depth} onChange={e => onChange({...b,depth:Number(e.target.value)})}/></label>
       <div className="lf-sound-strength" aria-label={`Resting strength ${Math.round(base*100)} percent; live strength ${Math.round(live*100)} percent`}><i style={{left:`${Math.max(0,Math.min(1,base))*100}%`}}/><b style={{left:`${live*100}%`}}/></div>
-      <p>Rest {Math.round(base*100)}% <span>Live {Math.round(live*100)}%</span></p>
+      <p>Resting slider {Math.round(base*100)}% <span>Live {Math.round(live*100)}%</span></p>
       {noRoom && <p className="lf-sound-error">No room in this direction. Reverse the response or adjust the resting strength.</p>}
     </>}
   </div>

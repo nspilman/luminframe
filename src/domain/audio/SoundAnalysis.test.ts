@@ -70,3 +70,14 @@ describe('Sound analysis measurements', () => {
         expect(meter.signals.level).toBe(0);
     });
 });
+
+// The old linear dB remap saturated ordinary mastered music at -9 dBFS,
+// leaving an almost constant visual value even while the track changed.
+test('musical dynamics remain distinct above the reference and across quieter passages', () => {
+    const signal = (db: number) => normalizePower(10 ** (db / 10));
+    expect(signal(-9)).toBeLessThan(signal(-3));
+    expect(signal(-3)).toBeLessThan(signal(0));
+    expect(signal(0)).toBeLessThan(1);
+    expect(signal(-15) - signal(-30)).toBeGreaterThan(.3);
+    expect(signal(-60)).toBe(0);
+});

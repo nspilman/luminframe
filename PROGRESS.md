@@ -15,7 +15,7 @@
 
 ## Verified
 
-- `npm test -- --runInBand`: **53 suites, 466 tests, 1 snapshot passed**. Coverage includes signal math, stereo phase, calibration, time-based smoothing, transport cancellation, native-event races, persistence, binding lifecycle, material reuse, and export failure cleanup.
+- `npm test -- --runInBand`: **53 suites, 467 tests, 1 snapshot passed**. Coverage includes signal math, stereo phase, calibration, time-based smoothing, transport cancellation, native-event races, persistence, binding lifecycle, material reuse, and export failure cleanup.
 - `npm run build`: TypeScript and Vite production build passed. Existing warnings remain for bundle size, old Browserslist data, and ignored `use client` directives.
 - Native browser harness `tests/browser/sound-analysis.html`: **42 assertions passed** at 44.1, 48, and 96 kHz using mono, identical stereo, opposite-polarity stereo, left-only audio, and silence through native OfflineAudioContext/AnalyserNodes. RMS matched within 0.002, peak within 0.001, integrated band power within 0.025 absolute. This checks the actual FFT and graph, not only fake spectrum arrays.
 - In-app Chromium browser: public plyr search returned tracks; track 1247, “4:32 am” by nate, played with advancing position and nonzero measurements (observed −28.5 dBFS RMS, 0.138 sample peak, normalized energy 0.60). The initial dangling-analysis issue was found through this check and fixed with the silent sink.
@@ -37,3 +37,12 @@
 Use README's npm commands, then open `http://127.0.0.1:3012/`.
 The native calibration page is dev-only at `/tests/browser/sound-analysis.html`.
 Base repository commit: `27b91f5a54ca8d9c64fb334c3c2fe4ab9b6ee9d4`.
+
+## Response correction — 7 September 2026
+
+- Replaced hard saturation above −9 dBFS with a soft amplitude knee. Louder passages now retain distinct control values; the −60 dBFS floor and fixed reference remain.
+- New connections default to 35% response, directed downward near maximum resting strength. Response now spans −100% to +100%; existing saved depths are preserved.
+- The Strength slider is explicitly labeled as the resting value beside the live indicator. The mobile sound tuning sheet is capped at 40% of viewport height so the image remains visible.
+- Regression: native GPU harness at `/tests/browser/sound-render.html` verifies actual rendered pixel changes, return to rest, and immutable authored opacity. Red-channel results: rest 255 → driven 0 → rest 255; −9 dBFS 75 versus −3 dBFS 27 (previous normalization made these identical).
+- Live editor check with Invert and plyr track 1247: playback advanced through 0:52, live strength changed (86%, 84%) with a 100% resting value, and the rendered image visibly blended. A prior preview stalled at 0:01 with zero samples; playback recovered after restarting the stale Vite preview. Its transient cause is not established.
+- Full suite: 53 suites, 467 tests and one snapshot pass. Production build passes. This is a local correction, not a production deployment.

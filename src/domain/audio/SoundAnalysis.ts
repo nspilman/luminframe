@@ -41,8 +41,12 @@ export const clamp01 = (v: number) => Math.max(0, Math.min(1, Number.isFinite(v)
 export function normalizePower(power: number, sensitivity = 1): number {
     if (!(power > 0))
         return 0;
-    const db = 10 * Math.log10(power) + 20 * Math.log10(Math.max(.25, Math.min(4, sensitivity)));
-    return clamp01((db - SOUND_CALIBRATION.floorDb) / (SOUND_CALIBRATION.referenceDb - SOUND_CALIBRATION.floorDb));
+    // A soft amplitude knee preserves differences between loud passages instead
+    // of pinning every value above referenceDb to 1. The floor only removes noise.
+    const gain = Math.max(.25, Math.min(4, sensitivity));
+    const aboveFloor = Math.max(0, power * gain * gain - 10 ** (SOUND_CALIBRATION.floorDb / 10));
+    const referencePower = 10 ** (SOUND_CALIBRATION.referenceDb / 10);
+    return Math.sqrt(aboveFloor / (aboveFloor + referencePower));
 }
 /** Fractional bin-cell overlap; DC excluded. Boundary bins contribute only once. */
 export function bandWeight(bin: number, binHz: number, low: number, high: number): number {

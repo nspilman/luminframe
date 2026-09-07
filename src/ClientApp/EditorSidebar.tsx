@@ -358,7 +358,7 @@ export function EditorSidebar({
             its key, so the way back is one fact rather than two nullable ones
             each handler would have to re-guard. */}
         {tuning && (
-          <div className={tuningFace}>
+          <div className={soundControl ? tuningFace.replace('max-h-[70dvh]', 'max-h-[40dvh]') : tuningFace}>
             {/* The way back, at every width: on a phone this is the sheet's
                 header, on desktop the page-turn control. Leaving means
                 dropping the draft either way — for a new effect that is
