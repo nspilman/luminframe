@@ -218,3 +218,32 @@ describe('live sound rendering', () => {
     expect(effectiveStrength(0.8, { ...binding, depth: 3 }, { level: 3, bass: 0, mids: 0, highs: 0, accents: 0 })).toBe(1);
   });
 });
+
+test('routes hits to Amount, restores a changed target, and exports authored parameters', async () => {
+  const effect = createShaderRecord({ name: 'Amount route', variables: [
+    createShaderVariable('imageTexture').asImage('Image'),
+  ], body: 'void main(){gl_FragColor=texture2D(imageTexture,vUv);}' });
+  effect.inputs.amount = { type: 'range', label: 'Amount', min: 0, max: .6, step: .001 };
+  effect.defaultValues.amount = .15;
+  effect.declarationVars.amount = 'float';
+  const adapter = new ThreeJSRenderingAdapter(document.createElement('canvas'));
+  jest.spyOn(window, 'requestAnimationFrame').mockReturnValue(1);
+  const params = { amount: .15, opacity: 1 };
+  const source = new Image('test', new Dimensions(4,2), {url:'blob:test'});
+  adapter.setSoundInput({sample:()=>({level:1,bass:0,mids:0,highs:0,accents:1,lowHitAge:0}),active:()=>true,reducedMotion:()=>false});
+  const sound = {feature:'accents' as const,target:'amount',enabled:true,depth:.65};
+  adapter.renderChain(source,[{effect,params,sound}],[4,2]);
+  const material = (adapter as any).mesh.material;
+  expect(material.uniforms.amount.value).toBeCloseTo(.54);
+  expect(material.uniforms.opacity.value).toBe(1);
+  await adapter.exportAtSourceSize(async () => {
+    expect(material.uniforms.amount.value).toBe(.15);
+    expect(material.uniforms.opacity.value).toBe(1);
+  });
+  expect(material.uniforms.amount.value).toBeCloseTo(.54);
+  adapter.renderChain(source,[{effect,params,sound:{...sound,target:'opacity',depth:-.5}}],[4,2]);
+  expect(material.uniforms.amount.value).toBe(.15);
+  expect(material.uniforms.opacity.value).toBe(.5);
+  expect(params).toEqual({amount:.15,opacity:1});
+  adapter.dispose();jest.restoreAllMocks();
+});

@@ -76,7 +76,7 @@ describe('deserializeSession', () => {
 
 describe('sound session persistence', () => {
   const image = new Image('source', new Dimensions(4, 2), { url: 'data:image/png;base64,AA==' });
-  const binding = { feature: 'accents' as const, depth: -0.2, enabled: true };
+  const binding = { feature: 'accents' as const, depth: -0.2, enabled: true, target: 'amount', decay: .25 };
   beforeEach(() => { jest.spyOn(Image, 'fromUrl').mockResolvedValue(image); });
   afterEach(() => { jest.restoreAllMocks(); localStorage.clear(); });
   it('restores independent committed and in-place draft connections', async () => {

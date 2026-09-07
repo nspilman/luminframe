@@ -1,12 +1,14 @@
 # Sound mode: the existing image, listening
 
-Design proposal · 7 September 2026 · implementation intentionally paused
+Original design proposal · 7 September 2026
+
+Implementation update: Sound mode is now integrated. Essentia.js SuperFlux supplies Hits and Low hits; connections can drive existing numeric effect parameters, including Amount. The original proposal below records the design rationale; current behavior, verification, and limits are in PROGRESS.md and ARCHITECTURE.md §29.
 
 ## Assignment
 
 Add sound mode to Luminframe’s existing image editor. Search for and play a public song from plyr.fm; let its sound modulate existing effect strengths. The photograph, effect stack, sliders, and renderer remain the instrument. Atmospheric means restrained, coherent changes that let the image and song remain recognizable.
 
-This supersedes the separate `/world` prototype. That local work has not been deployed. Its audio analysis and cancellation tests may be reused after removing unrelated inputs; its scene and navigation do not belong in this design. This document proposes architecture; it does not claim integration is implemented.
+This supersedes the separate `/world` prototype. That local work has not been deployed. Its audio analysis and cancellation tests may be reused after removing unrelated inputs; its scene and navigation do not belong in this design. The remaining proposal text describes the original scope; subsequent implementation is recorded above.
 
 ## What the source already provides
 

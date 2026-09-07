@@ -23,7 +23,7 @@ export function useEditorSound(onEditor: boolean) {
     if (!enabled || !onEditor) { renderer.setSoundInput?.(null); return }
     renderer.setSoundInput?.({
       sample: () => audio.session.sample(),
-      active: () => latest.current.playing || Object.values(latest.current.signals).some(value => value > 0.001),
+      active: () => latest.current.playing || (['level', 'bass', 'mids', 'highs', 'accents', 'hits'] as const).some(key => (latest.current.signals[key] ?? 0) > .001),
       reducedMotion: () => reducedMotion,
     })
     return () => renderer.setSoundInput?.(null)

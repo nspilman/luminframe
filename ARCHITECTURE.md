@@ -504,7 +504,7 @@ text; it is a codebase that is whole, and a map that always tells the truth abou
 
 ### 28. Sound Is a Live View of the Authored Edit
 
-*Context:* a song moves an existing effect's Strength while the user keeps editing.
+*Context:* a song moves an existing effect's numeric parameter while the user keeps editing.
 
 **Writing audio samples into slider state would destroy the authored look and flood
 history; a parallel canvas would sever the connection to the existing editor.**
@@ -521,9 +521,9 @@ or leaving the editor releases media, nodes, requests and the audio context. Ret
 never autoplays. UI meters read at 10 Hz; the renderer's one RAF samples signals and
 updates cached pass uniforms. Static drawing stops after the sound response settles.
 
-`SoundAnalysis` is pure measurement and envelope logic. The browser adapter owns
+`SoundAnalysis` is continuous meter measurement and smoothing; it does not detect hits. The browser adapter owns
 stereo routing, playback and plyr response translation. `SoundBinding` applies bounded,
-signed modulation to opacity without changing authored params. The float measurements,
+signed modulation to a numeric parameter using its declared range without changing authored params. The float measurements,
 normalized controls and displayed strength are separate facts, visible in optional
 diagnostics. Disconnected analysers route through a permanently silent gain to ensure
 the browser pulls their input without duplicating audible playback.
@@ -538,3 +538,31 @@ numeric strength/time uniforms update in place; disposal follows pass replacemen
 `ThreeJSRenderingAdapter.test.ts`, and the native Web Audio calibration page at
 `tests/browser/sound-analysis.html`. The creative pattern language and deferred
 capabilities are recorded in `SOUND-MODE-DESIGN.md`.
+
+
+### 29. Delegate Detection; Own the Musical Connection
+
+SuperFlux from the pinned Essentia.js dependency owns filtering, onset novelty and
+peak picking. `infrastructure/audio/onsets` contains only loading, bounded worker
+orchestration, channel/event merging and library calls. There is no parallel custom
+onset heuristic. Each analysis worker has one engine, releases WASM vectors and is
+terminated on completion/error/song change. Native decoding resamples to the library's
+44.1 kHz reference rate. Overlapping eight-second sections allow progressive results;
+padded final FFT boundaries are excluded. Channels are analyzed independently to
+avoid cancellation during stereo downmixing.
+
+`HitTimeline` performs playhead lookup and a visual decay envelope; it does not infer
+beats or kicks. `BrowserSoundSession` aligns the playhead with audible output when
+`getOutputTimestamp` is available. Rendering never determines detector sampling cadence.
+The detector is for recorded songs; live/microphone analysis is not implemented.
+
+Each `SoundBinding` can name a numeric target and decay. Missing targets in legacy
+sessions mean opacity. The effect's own input descriptor supplies bounds, and every
+frame restores authored values before applying the live offset. Export suppresses all
+modulation, including spatial parameters. Debug records the target and actual uniform.
+New routes prefer Amount when an effect offers it. Established routes are preserved.
+
+The library and its license remain explicit in `package.json` and
+`THIRD_PARTY_NOTICES.md`. Verification lives in `superflux.html`, `HitTimeline.test.ts`,
+`OnsetClient.test.ts`, renderer and persistence tests. A passing fixture test does not
+establish instrument-specific accuracy on every recording.

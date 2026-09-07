@@ -25,6 +25,9 @@ export interface SoundSnapshot {
     audioTime: number;
     sequence: number;
     generation: number;
+    hitAnalysis?: string;
+    hitCount?: number;
+    lowHitCount?: number;
 }
 export interface SoundSessionPort {
     search(query: string): Promise<void>;

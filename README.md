@@ -9,10 +9,17 @@ stack real-time WebGL effects on it, and publish the result to the AT Protocol
 ## Sound mode (local integration)
 
 Load a photo or use **Try a sample**, turn on **Sound** above the canvas, and search
-plyr.fm for a public song. Select an effect and enable **Let sound move Strength**.
-Choose Energy, Lows, Mids, or Highs and a signed response amount. The normal Strength
-slider remains the resting value; the marker shows the live value. Apply keeps the
-connection with the effect. Pause releases the response; leaving the editor stops audio.
+plyr.fm for a public song. Enable **Let sound move Amount** on Chromatic Aberration,
+or choose a numeric target on another effect. **Hits** and **Low hits** use
+**Essentia.js 0.1.3 / SuperFlux**; Energy and frequency bands remain continuous meters.
+Set response direction/depth and hit decay. Authored sliders stay at their resting
+values, and Apply keeps the route with the effect. Existing Strength connections load unchanged.
+
+Detection runs locally in a cancellable Web Worker, separate from drawing. The song is
+fetched for analysis and decoded to 44.1 kHz by Web Audio; eight-second sections with
+one-second overlap become usable progressively. Playback follows event timestamps,
+with browser output-clock compensation where available. Low hits analyze low-pass audio;
+**they are not isolated kick drums**. No custom onset detector remains.
 
 ```sh
 npm ci
@@ -28,7 +35,7 @@ For native signal calibration, open `/tests/browser/sound-analysis.html` on the 
 server and click **Run audio checks**. This harness is not included in production.
 
 Listening settings include sensitivity, reduced motion, and raw input diagnostics.
-Downloads and published edits use resting strengths and existing shader animation;
+Downloads and published edits use resting parameter values and existing shader animation;
 **they do not include the music or live sound modulation**. No microphone capture,
 new renderer, or public publishing schema is introduced by sound mode.
 
@@ -154,6 +161,16 @@ Open `http://127.0.0.1:3012/?debug=1`, or turn Sound on and click **Sound debug*
 
 The trace records playback/context states and clocks, sample rate, RMS/peak/band powers, normalized controls, the selected UI binding, actual per-pass shader Strength, draw counts, connected/lost canvas state, and a fingerprint of nine canvas points. Minimum/maximum Strength and peak accents are aggregated between the 2 Hz log samples. History is capped at 300 entries; it stores no audio samples, image pixels, or stream URLs. Pixel probes run only in debug mode and can affect performance. An unchanged sparse fingerprint is not proof the entire image is unchanged.
 
-For mastered/compressed music, **Energy** may legitimately remain steady. **Low accents** instead follows positive bass-envelope contrast against a 300 ms baseline, with a 10 ms attack and 160 ms release. It is an approximate response to bass changes, not exact kick/beat detection. The first sample after load/resume or a long gap seeds the baseline without inventing a hit. Choose this attribute beside the effect's Strength; existing connections are preserved. Sound currently modulates layer Strength (blend opacity), not the effect's Amount or spatial displacement.
+For mastered/compressed music, **Energy** may legitimately stay steady. Choose
+**Low hits** for SuperFlux events from audio low-passed at 250 Hz, or **Hits** for
+full-band attacks. These events trigger a visual decay envelope; they are not a beat grid
+or instrument classifier. Changing Chromatic Aberration's **Amount** moves the color
+separation; changing Strength blends the effect.
 
-Native regressions: `/tests/browser/sound-analysis.html` tests stereo measurement and constant-RMS bass accents; `/tests/browser/sound-render.html` tests actual shader pixels and return to rest.
+Native regression pages: `/tests/browser/sound-analysis.html` (meters),
+`/tests/browser/sound-render.html` (GPU pixels), and `/tests/browser/superflux.html`
+(actual WASM detector against known attacks, constant-RMS music, stereo phase, steady bass and silence).
+Analysis currently limits encoded files to 64 MB and decoded duration to 15 minutes.
+A separate analysis fetch/decode costs bandwidth and memory; long songs and mobile
+performance need further profiling. Playback continues if analysis is unavailable.
+Essentia.js is AGPL-3.0; see THIRD_PARTY_NOTICES.md before distributing this integration.

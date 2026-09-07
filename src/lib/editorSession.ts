@@ -81,10 +81,12 @@ export interface EditorSessionState {
 function readSoundBinding(value: unknown): SoundBinding | undefined {
   if (!value || typeof value !== 'object') return undefined
   const binding = value as SoundBinding
-  if (!['level', 'bass', 'mids', 'highs', 'accents'].includes(binding.feature) ||
+  if (!['level', 'bass', 'mids', 'highs', 'accents', 'hits'].includes(binding.feature) ||
       typeof binding.enabled !== 'boolean' || !Number.isFinite(binding.depth) ||
       binding.depth < -1 || binding.depth > 1) return undefined
-  return { feature: binding.feature, depth: binding.depth, enabled: binding.enabled }
+  return { feature: binding.feature, depth: binding.depth, enabled: binding.enabled,
+    ...(typeof binding.target === 'string' && /^[A-Za-z_]\w{0,63}$/.test(binding.target) ? { target: binding.target } : {}),
+    ...(typeof binding.decay === 'number' && Number.isFinite(binding.decay) && binding.decay >= .05 && binding.decay <= 1 ? { decay: binding.decay } : {}) }
 }
 
 // --- pure value (de)serialization -----------------------------------------

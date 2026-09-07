@@ -1,3 +1,4 @@
+import { ageOfLastHit, hitEnvelope } from '@/domain/audio/HitTimeline';
 import { soundDebug } from '@/infrastructure/diagnostics/SoundDebug';
 import { SoundAnalysis, zeroRaw, zeroSignals, clamp01, SOUND_CALIBRATION } from '@/domain/audio/SoundAnalysis';
 import { SoundSessionPort, initialSoundSnapshot } from '@/application/ports/SoundSessionPort';
@@ -18,6 +19,9 @@ export class BrowserSoundSession implements SoundSessionPort {
     private analysers: AnalyserNode[] = [];
     private meter?: SoundAnalysis;
     private request?: AbortController;
+    private hitRequest?: AbortController;
+    private hits: number[] = [];
+    private lowHits: number[] = [];
     private searchRequest?: AbortController;
     private playRequested = false;
     private transportGeneration = 0;
@@ -102,6 +106,10 @@ export class BrowserSoundSession implements SoundSessionPort {
     }
     private releaseMedia() {
         this.playRequested = false;
+        this.hitRequest?.abort();
+        this.hitRequest = undefined;
+        this.hits = []; this.lowHits = [];
+        this.state.hitAnalysis = ''; this.state.hitCount = 0; this.state.lowHitCount = 0;
         this.request?.abort();
         this.request = undefined;
         if (this.media) {
@@ -254,6 +262,31 @@ export class BrowserSoundSession implements SoundSessionPort {
             this.state.artist = String((typeof data.artist === 'string' ? data.artist : data.artist?.display_name || data.artist?.handle) || data.artist_display_name || 'Unknown artist');
             this.state.trackUrl = `https://plyr.fm/track/${encodeURIComponent(String(id))}`;
             media.src = `${API}/audio/${encodeURIComponent(data.file_id)}`;
+            this.hitRequest = new AbortController();
+            const hitSignal = this.hitRequest.signal;
+            this.state.hitAnalysis = 'Preparing local hit detection…';
+            void import('./onsets/OnsetClient').then(({ analyzeSong }) => analyzeSong(media.src, hitSignal, (message, partial) => {
+                if (current()) {
+                    this.state.hitAnalysis = message;
+                    if (partial) {
+                        this.hits = partial.hits; this.lowHits = partial.lowHits;
+                        this.state.hitCount = this.hits.length; this.state.lowHitCount = this.lowHits.length;
+                        soundDebug.event('detector-progress', { analyzedUntil: partial.analyzedUntil, playhead: media.currentTime, hits: this.hits.length, lowHits: this.lowHits.length });
+                    }
+                }
+            })).then(result => {
+                if (!current() || hitSignal.aborted) return;
+                this.hits = result.hits; this.lowHits = result.lowHits;
+                this.state.hitCount = this.hits.length; this.state.lowHitCount = this.lowHits.length;
+                this.state.hitAnalysis = 'SuperFlux ready';
+                soundDebug.event('detector', { engine: 'Essentia.js 0.1.3 SuperFlux', elapsedMs: result.elapsedMs,
+                    hits: this.hits.length, lowHits: this.lowHits.length, firstLowHits: this.lowHits.slice(0, 20) });
+            }).catch(error => {
+                if (current() && !hitSignal.aborted) {
+                    this.state.hitAnalysis = `Hit detection unavailable: ${String(error instanceof Error ? error.message : error)}`;
+                    soundDebug.event('detector-error', { message: this.state.hitAnalysis });
+                }
+            });
             this.playRequested = true;
             await media.play();
             if (!current() || transport !== this.transportGeneration) {
@@ -348,6 +381,17 @@ export class BrowserSoundSession implements SoundSessionPort {
             this.state.raw = zeroRaw();
         if (this.meter)
             this.state.signals = this.meter.smooth(dt, !!valid, this.state.sensitivity);
+        // Align precomputed events to audible output when the browser exposes its output clock.
+        let outputLag = 0;
+        if (this.context?.getOutputTimestamp) {
+            const stamp = this.context.getOutputTimestamp();
+            if (stamp.contextTime && stamp.performanceTime) outputLag = Math.max(0, Math.min(.5,
+                this.context.currentTime - (stamp.contextTime + (wall - stamp.performanceTime) / 1000)));
+        }
+        const time = (this.media?.currentTime ?? 0) - outputLag;
+        const hitAge = valid ? ageOfLastHit(this.hits, time) : Infinity;
+        const lowHitAge = valid ? ageOfLastHit(this.lowHits, time) : Infinity;
+        Object.assign(this.state.signals, { hitAge, lowHitAge, hits: hitEnvelope(hitAge), accents: hitEnvelope(lowHitAge) });
         this.state.audioTime = this.context?.currentTime || 0;
         if (soundDebug.enabled) this.debugAccentPeak = Math.max(this.debugAccentPeak, this.state.signals.accents);
         if (soundDebug.due('audio')) { soundDebug.event('audio', {
@@ -359,7 +403,7 @@ export class BrowserSoundSession implements SoundSessionPort {
             paused: this.media?.paused, readyState: this.media?.readyState, networkState: this.media?.networkState,
             seeking: this.media?.seeking, errorCode: this.media?.error?.code,
             visibility: document.visibilityState, volume: this.state.volume, sensitivity: this.state.sensitivity,
-            transient: this.meter?.transient, analyserCount: this.analysers.length, raw: this.state.raw, signals: this.state.signals,
+            detector: this.state.hitAnalysis, hitCount: this.hits.length, lowHitCount: this.lowHits.length, outputLag, analyserCount: this.analysers.length, raw: this.state.raw, signals: this.state.signals,
         });
         this.debugAccentPeak = 0; }
         this.state.sequence++;
