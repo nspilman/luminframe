@@ -635,3 +635,30 @@ adaptation, binding resolution, layout replacement, cancellation and decoded-inp
 budgets. Browser/OS constraints can prevent launching the runner; document that
 separately from the results obtained through the in-app browser. Listening and
 visual judgment remain necessary for musical quality.
+
+
+### 35. A Shared Event, An Individual Gesture
+
+Detection belongs to the source; expression belongs to each connection. One event
+timeline supplies playhead-relative ages to every effect. A pure SoundGesture
+function evaluates attack, hold, decay, and curve from that age, so an immediate
+chromatic burst and a slow bloom can follow the same hit independently. Seeking
+is deterministic; inactive input returns home; each new hit restarts the gesture.
+There is no extra timer, analysis job, or renderer loop per connection.
+
+The authored parameter is the resting value. An optional absolute peak defines the
+other endpoint in that parameter's units. Reduced motion scales the excursion,
+not the saved edit. Changing targets clears the endpoint because units can differ.
+Legacy depth and decay retain their exact behavior when new fields are absent;
+validated additive fields survive editor persistence without a schema migration.
+
+The small SVG preview and GPU effect use the same envelope function. Details hold
+timing controls; Snap, Bloom, and Drift are editable starting points. Three.js
+continues to own rendering. No separate visualization framework is needed here.
+Signal tests cover timing, independent expression, bounds, and invalid storage;
+a native GPU fixture checks rest, peak, hold, decay, pause, and seek with pixels.
+
+This boundary can later accept stem-derived events without changing effect code.
+Instrument separation, stem selection, alternative retrigger policies, and per-route
+continuous-signal followers remain future work. Low-frequency attacks are not
+presented as isolated kicks.

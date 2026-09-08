@@ -1,3 +1,4 @@
+import { DEFAULT_GESTURE } from './SoundGesture'
 import { ShaderEffect, ShaderInputVars } from '@/types/shader'
 import { SoundBinding } from './SoundBinding'
 
@@ -17,5 +18,5 @@ export function resolveSoundBinding(effect: ShaderEffect, values: ShaderInputVar
 export function defaultSoundBinding(effect: ShaderEffect): SoundBinding {
   const preferred = effect.soundTarget ?? 'amount'
   const target = effect.inputs[preferred]?.type === 'range' ? preferred : 'opacity'
-  return { target, feature: 'accents', depth: .65, decay: .18, enabled: false }
+  return { target, feature: 'accents', depth: .65, decay: .18, gesture: {...DEFAULT_GESTURE}, enabled: false }
 }

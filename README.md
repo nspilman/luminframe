@@ -12,8 +12,11 @@ Load a photo or use **Try a sample**, turn on **Sound** above the canvas, and se
 plyr.fm for a public song. Enable **Let sound move Amount** on Chromatic Aberration,
 or choose a numeric target on another effect. **Hits** and **Low hits** use
 **Essentia.js 0.1.3 / SuperFlux**; Energy and frequency bands remain continuous meters.
-Set response direction/depth and hit decay. Authored sliders stay at their resting
-values, and Apply keeps the route with the effect. Existing Strength connections load unchanged.
+Choose a direction and **Peak** value; the authored slider remains the resting value.
+For Hits and Low hits, open **Shape the movement** for independent attack, hold,
+decay, and curve controls, or start with Snap, Bloom, or Drift. The curve preview
+follows the same gesture as the effect. Each new hit restarts it. Apply keeps the
+connection; existing saved responses retain their previous behavior until edited.
 
 Detection runs locally in a cancellable Web Worker, separate from drawing. The song is
 fetched for analysis and decoded to 44.1 kHz by Web Audio; eight-second sections with

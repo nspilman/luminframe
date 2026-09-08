@@ -62,3 +62,13 @@ Run `npm test -- --runInBand` and `npm run build`. The detector browser harness 
 - `npm run test:browser` now builds and runs four Playwright tests covering those fixtures. Test discovery succeeded. The standalone Chromium launch was blocked by this sandbox (SIGTRAP/process restrictions), so a successful unattended runner execution is not claimed. The same fixtures passed through the in-app browser.
 - Normal-editor smoke test: sample photo, Chromatic controls, and sound connection rendered without shader errors. Algorithm details now live under Listening settings; the main controls describe musical behavior.
 - Limits remain explicit: arbitrary legacy shaders may be image-bounded; native decoding cannot be interrupted and its peak allocation occurs before duration/PCM checks. Real-song kick precision, long-input peak-memory profiling, Safari/iOS, and musical listening judgments remain unverified. No deployment or external publication was performed.
+
+
+## Independent effect gestures
+
+- Hits and Low hits now support per-effect attack, hold, decay, and curve controls, with Snap, Bloom, and Drift starting points. A compact SVG previews the exact envelope and follows the current event age. Each hit restarts the gesture.
+- Peak specifies an absolute endpoint while the original slider remains the resting value. Direction, reduced motion, Apply, and saved sessions use the same bounded mapping. Existing connections preserve legacy depth/decay behavior until the corresponding new controls are edited.
+- Detection stays shared; gesture evaluation is a pure playhead-based function. No new visualization dependency, analysis job, or animation loop was added.
+- Verification: 61 suites / 490 tests / one snapshot passed; production build passed. Native GPU gesture fixture passed rest → peak → hold → decay end → pause → seek with sampled red values 0 / 255 / 255 / 0 / 0 / 255 and unchanged authored shift. In the normal editor, Bloom showed 0.20 s attack, 0.05 s hold, 0.80 s decay, Rounded curve; Apply/reopen retained its 1.05 s shape and Amount resting 0.150 / peak 0.540. Visual layout inspected in the in-app browser.
+- The Playwright suite now includes a fifth gesture fixture; an unattended run remains unverified due to the previously observed standalone Chromium sandbox restriction. This milestone used the in-app browser for the GPU/UI checks.
+- Scope: instrument isolation, stem import, alternate retrigger policies, and independent continuous-signal follower timing are not implemented. No deployment or publication performed.
