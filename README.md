@@ -176,3 +176,19 @@ performance need further profiling. Playback continues if analysis is unavailabl
 Essentia.js is AGPL-3.0; see THIRD_PARTY_NOTICES.md before distributing this integration.
 
 Sound mode uses the full preview workspace for effects while keeping the photo at its usual fitted size. Displaced pixels can enter the surrounding gutters. Still and animation downloads retain their existing framing.
+
+
+### Repeatable browser verification
+
+After `npm ci`, install the test browser once with `npx playwright install chromium`.
+Run `npm run test:browser` to build and execute the GPU/audio contract fixtures.
+The runner uses port 3014 and keeps the editor on 3012 separate. Test reports are
+ignored by git. In this Codex sandbox, launching Playwright Chromium was blocked;
+the same native harnesses can be opened through the in-app browser under
+`/tests/browser/expanded-canvas.html`, `superflux.html`, and `analysis-client.html`.
+
+Sound analysis serializes jobs and caps encoded audio at 64 MiB, duration at 15
+minutes, and decoded PCM at 128 MiB. Duration/PCM limits apply after native decoding;
+there is no claimed hard browser peak-memory ceiling. Progress distinguishes pending
+coverage from a region with no hits. The surface compatibility contract and legacy
+fallback are documented in ARCHITECTURE.md §§30–34.

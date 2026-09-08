@@ -11,12 +11,15 @@
     "test:watch": "jest --watch",
     "test:coverage": "jest --coverage",
     "publish:effect": "tsx scripts/publish-effect.ts",
-    "publish:lexicons": "node scripts/publish-lexicon.mjs"
+    "publish:lexicons": "node scripts/publish-lexicon.mjs",
+    "test:browser": "npm run build && playwright test"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "devDependencies": {
+    "@babel/plugin-transform-modules-commonjs": "7.29.7",
+    "@playwright/test": "1.63.0",
     "@testing-library/jest-dom": "^6.4.2",
     "@testing-library/react": "^14.2.1",
     "@types/jest": "^29.5.12",
@@ -46,6 +49,7 @@
     "@radix-ui/react-switch": "^1.1.1",
     "@react-three/drei": "^9.115.0",
     "@react-three/fiber": "^8.17.10",
+    "@shaderfrog/glsl-parser": "7.0.1",
     "@types/three": "^0.170.0",
     "class-variance-authority": "^0.7.0",
     "clsx": "^2.1.1",

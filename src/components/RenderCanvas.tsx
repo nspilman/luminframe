@@ -1,3 +1,4 @@
+import { RenderLayout, IMAGE_LAYOUT, workspaceLayout, drawingBufferSize } from '@/domain/rendering/RenderLayout';
 import { forwardRef, useEffect, useRef, useState } from 'react';
 import { Dimensions } from '@/domain/value-objects/Dimensions';
 import { containFit } from '@/lib/containFit';
@@ -6,7 +7,7 @@ interface RenderCanvasProps {
   dimensions: [number, number];
   className?: string;
   expanded?: boolean;
-  onCanvasResize?: (dimensions: Dimensions) => void;
+  onCanvasResize?: (dimensions: Dimensions, layout?: RenderLayout) => void;
   // When set, an image drawn over the canvas at the same box — used by
   // hold-to-compare to show the untouched source in place of the render.
   overlayUrl?: string | null;
@@ -24,11 +25,10 @@ export const RenderCanvas = forwardRef<HTMLCanvasElement, RenderCanvasProps>(
   ({ dimensions, className = '', onCanvasResize, overlayUrl = null, expanded = false }, ref) => {
     const [imageWidth, imageHeight] = dimensions;
     const containerRef = useRef<HTMLDivElement>(null);
-    const lastBufferRef = useRef<{ width: number; height: number } | null>(null);
+    const lastBufferRef = useRef<{ width: number; height: number; expanded: boolean; imageWidth: number; imageHeight: number } | null>(null);
     const onCanvasResizeRef = useRef(onCanvasResize);
 
-    // The letterboxed CSS size the canvas is displayed at; the drawing buffer is
-    // the photo keeps this fit even when the effect surface fills the container.
+    // The photo keeps this CSS fit even when the surface fills the container.
     const [displaySize, setDisplaySize] = useState<{ width: number; height: number } | null>(null);
 
     useEffect(() => {
@@ -56,16 +56,14 @@ export const RenderCanvas = forwardRef<HTMLCanvasElement, RenderCanvasProps>(
         // Expanded preview uses the whole workspace. The renderer maps photo UVs
         // independently, keeping the original contain fit unchanged.
         const dpr = window.devicePixelRatio || 1;
-        const bufferWidth = Math.round(surface.width * dpr);
-        const bufferHeight = Math.round(surface.height * dpr);
-        if (lastBufferRef.current?.width === bufferWidth && lastBufferRef.current?.height === bufferHeight) {
+        const {width:bufferWidth,height:bufferHeight} = drawingBufferSize(surface.width, surface.height, dpr);
+        if (lastBufferRef.current?.width === bufferWidth && lastBufferRef.current?.height === bufferHeight && lastBufferRef.current?.expanded === expanded && lastBufferRef.current?.imageWidth === imageWidth && lastBufferRef.current?.imageHeight === imageHeight) {
           return;
         }
-        lastBufferRef.current = { width: bufferWidth, height: bufferHeight };
+        lastBufferRef.current = { width: bufferWidth, height: bufferHeight, expanded, imageWidth, imageHeight };
         console.log(`[canvas] buffer ${bufferWidth}x${bufferHeight} (css ${fit.width}x${fit.height} @${dpr}x, image ${imageWidth}x${imageHeight})`);
-        canvas.width = bufferWidth;
-        canvas.height = bufferHeight;
-        onCanvasResizeRef.current?.(new Dimensions(bufferWidth, bufferHeight));
+        onCanvasResizeRef.current?.(new Dimensions(bufferWidth, bufferHeight), expanded
+          ? workspaceLayout(bufferWidth, bufferHeight, imageWidth, imageHeight) : IMAGE_LAYOUT);
       };
 
       measure();

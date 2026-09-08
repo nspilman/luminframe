@@ -2,7 +2,8 @@ import Essentia from 'essentia.js/dist/essentia.js-core.es.js'
 import { EssentiaWASM as wasm } from 'essentia.js/dist/essentia-wasm.es.js'
 export const DETECTOR = { name: 'Essentia.js SuperFlux', version: '0.1.3', sampleRate: 44100,
   frameSize: 2048, hopSize: 256, combineMs: 80, ratioThreshold: 16, threshold: .05, bassCutoffHz: 250 } as const
-export type HitMap = { hits: number[]; lowHits: number[] }
+import type { HitMap } from './protocol'
+export type { HitMap } from './protocol'
 /** Library owns filtering, spectral analysis, novelty, adaptive peak picking and event times. */
 const engine = new Essentia(wasm)
 export function releaseDetector() { engine.shutdown(); engine.delete() }

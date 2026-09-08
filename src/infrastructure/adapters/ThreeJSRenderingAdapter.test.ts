@@ -18,7 +18,10 @@ jest.mock('three', () => {
     capabilities = { maxTextureSize: 4096 }
     forceContextLoss() {}
     setRenderTarget() {}
+    setViewport() {}
     copyFramebufferToTexture() {}
+    state = {activeTexture() {}}
+    getContext() {return {TEXTURE0:33984}}
     disposed = false
     constructor(opts: { canvas: HTMLCanvasElement }) {
       this.domElement = opts.canvas

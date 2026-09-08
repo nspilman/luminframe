@@ -1,3 +1,4 @@
+import { RenderLayout } from '@/domain/rendering/RenderLayout';
 import { SoundBinding, SoundSignals } from '@/domain/audio/SoundBinding';
 import { Image } from '@/domain/models/Image';
 import { Dimensions } from '@/domain/value-objects/Dimensions';
@@ -100,7 +101,7 @@ export interface RenderingPort {
    *
    * @param dimensions - New canvas dimensions
    */
-  updateDimensions(dimensions: Dimensions): void;
+  updateDimensions(dimensions: Dimensions, layout?: RenderLayout): void;
 
   /**
    * Clean up rendering resources

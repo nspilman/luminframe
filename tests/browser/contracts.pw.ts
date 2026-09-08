@@ -1,0 +1,23 @@
+import { test, expect } from '@playwright/test'
+import { readdirSync } from 'node:fs'
+for (const production of [false,true]) test(`SuperFlux including chunk boundaries (${production?'packaged':'development'})`,async({page})=>{
+ const worker=production?readdirSync('dist/assets').find(name=>/^onsets\.worker\..*\.js$/.test(name)):undefined
+ if(production) expect(worker,'Run npm run build before browser tests').toBeTruthy()
+ await page.goto('/tests/browser/superflux.html'+(worker?'?asset='+encodeURIComponent('/dist/assets/'+worker):''))
+ await page.getByRole('button').click()
+ await expect(page.getByRole('button')).toBeEnabled({timeout:110000})
+ const result=await page.locator('#results').innerText()
+ expect(result).not.toMatch(/FAIL|ERROR/);expect(result.match(/PASS/g)).toHaveLength(6)
+})
+test('GPU layout, real Chromatic response, legacy fallback, and export restoration',async({page})=>{
+ await page.goto('/tests/browser/expanded-canvas.html')
+ await page.getByRole('button').click()
+ await expect(page.locator('#results')).toContainText('Feedback uses expanded surface coordinates', {timeout:30000})
+ const result=await page.locator('#results').innerText()
+ expect(result).not.toMatch(/FAIL|Error/);expect(result.match(/PASS/g)).toHaveLength(11)
+})
+
+test('native local analysis pipeline reports usable coverage',async({page})=>{
+ await page.goto('/tests/browser/analysis-client.html');await page.getByRole('button').click()
+ await expect(page.locator('#results')).toContainText('PASS Native fetch', {timeout:30000})
+})

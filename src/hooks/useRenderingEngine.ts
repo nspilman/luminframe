@@ -1,3 +1,4 @@
+import { RenderLayout } from '@/domain/rendering/RenderLayout';
 import { useEffect, useRef, useCallback, useState } from 'react';
 import { ApplicationContext } from '@/application/ApplicationContext';
 import { Image } from '@/domain/models/Image';
@@ -40,11 +41,13 @@ export function useRenderingEngine() {
   }, [isInitialized]);
 
   // Update canvas dimensions
-  const updateDimensions = useCallback((dimensions: Dimensions) => {
-    if (!contextRef.current) return;
+  const updateDimensions = useCallback((dimensions: Dimensions, layout?: RenderLayout) => {
+    // Child layout measurement can run before this hook's mount effects.
+    // Retain that first layout in the adapter before its canvas is attached.
+    if (!contextRef.current) contextRef.current = ApplicationContext.getInstance();
 
     const renderingAdapter = contextRef.current.getRenderingAdapter();
-    renderingAdapter.updateDimensions(dimensions);
+    renderingAdapter.updateDimensions(dimensions, layout);
   }, []);
 
   /**

@@ -1,3 +1,4 @@
+import { RenderLayout } from '@/domain/rendering/RenderLayout';
 'use client'
 
 import { forwardRef, useState } from 'react'
@@ -27,7 +28,7 @@ interface CanvasWorkspaceProps {
   publish: Publisher
   onDownload: () => void
   onImageDrop: (file: File) => void
-  onCanvasResize?: (dimensions: Dimensions) => void
+  onCanvasResize?: (dimensions: Dimensions, layout?: RenderLayout) => void
 }
 
 /**

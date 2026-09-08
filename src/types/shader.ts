@@ -72,6 +72,8 @@ export type ShaderInputDefinition =
   | TextInputDefinition
 
 export interface ShaderEffect {
+  /** Stable numeric parameter key preferred for new sound connections. */
+  soundTarget?: string;
   name: string;
   declarationVars: { [k: string]: string };
   defaultValues: ShaderInputVars;

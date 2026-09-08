@@ -37,3 +37,34 @@ test('oversized audio is canceled before decoding', async () => {
   await expect(analyzeSong('/audio',new AbortController().signal,()=>{})).rejects.toThrow('64 MB')
   expect(cancel).toHaveBeenCalled();expect(workers).toHaveLength(0)
 })
+
+test('a canceled native decode finishes before another job starts; queued canceled jobs never fetch', async () => {
+ let finishDecode!: (value:unknown)=>void
+ let decodes=0
+ Object.defineProperty(window,'OfflineAudioContext',{configurable:true,value:class {
+  decodeAudioData=()=>{decodes++;return new Promise(resolve=>{finishDecode=resolve})}
+ }})
+ const first=new AbortController(), skipped=new AbortController(), last=new AbortController()
+ const a=analyzeSong('/first',first.signal,()=>{});const ar=expect(a).rejects.toMatchObject({name:'AbortError'})
+ for(let i=0;i<30&&decodes===0;i++) await Promise.resolve()
+ expect(decodes).toBe(1)
+ first.abort()
+ const b=analyzeSong('/skip',skipped.signal,()=>{});const br=expect(b).rejects.toMatchObject({name:'AbortError'});skipped.abort()
+ const c=analyzeSong('/last',last.signal,()=>{});const cr=expect(c).rejects.toMatchObject({name:'AbortError'})
+ expect(global.fetch).toHaveBeenCalledTimes(1)
+ finishDecode({duration:1,length:44100,numberOfChannels:1,getChannelData:()=>new Float32Array(44100)})
+ await ar;await br
+ for(let i=0;i<30&&decodes<2;i++) await Promise.resolve()
+ expect(decodes).toBe(2);expect(global.fetch).toHaveBeenCalledTimes(2)
+ last.abort();finishDecode({duration:1,length:44100,numberOfChannels:1,getChannelData:()=>new Float32Array(44100)})
+ await cr;expect(workers).toHaveLength(0)
+})
+
+test('decoded PCM budget is enforced before channel copies or worker creation',async()=>{
+ const copy=jest.fn()
+ Object.defineProperty(window,'OfflineAudioContext',{configurable:true,value:class {
+  decodeAudioData=async()=>({duration:500,length:44100*500,numberOfChannels:2,getChannelData:copy})
+ }})
+ await expect(analyzeSong('/large',new AbortController().signal,()=>{})).rejects.toThrow('128 MiB')
+ expect(copy).not.toHaveBeenCalled();expect(workers).toHaveLength(0)
+})

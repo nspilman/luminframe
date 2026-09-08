@@ -1,3 +1,4 @@
+import { resolveSoundBinding } from '@/domain/audio/resolveSoundBinding';
 import { soundDebug } from '@/infrastructure/diagnostics/SoundDebug';
 import { effectiveParameter } from '@/domain/audio/SoundBinding';
 import * as THREE from 'three';
@@ -11,8 +12,8 @@ import { chainIsAnimated } from '@/lib/shaders/animation';
 import { Color } from '@/domain/value-objects/Color';
 import { TextureAdapter } from './TextureAdapter';
 import { renderTextCanvas } from '@/lib/text/textTexture';
-import { containFit } from '@/lib/containFit';
-import { extendEffectSampling } from '@/shaders/extendEffectSampling';
+import { RenderLayout, IMAGE_LAYOUT } from '@/domain/rendering/RenderLayout';
+import { EffectSurfaceProgram, extendEffectSampling } from '@/shaders/extendEffectSampling';
 import { shaderBuilder } from '@/shaders/shaderBuilder';
 import { planPasses } from './renderChainPlan';
 import { scaleToLongestSide } from '@/lib/exportCanvasForUpload';
@@ -49,6 +50,9 @@ export class ThreeJSRenderingAdapter implements RenderingPort {
   private debugPixels = new Uint8Array(4);
   private soundInput: SoundRenderInput | null = null;
   private capturing = false;
+  private surfacePrograms = new WeakMap<ShaderEffect, EffectSurfaceProgram>();
+  private previewLayout: RenderLayout = IMAGE_LAYOUT;
+  private pendingDisplay?: {dimensions:Dimensions; layout:RenderLayout};
   private soundOffsets: Array<{ value: number; at: number; target: string }> = [];
   private passMaterials: Array<{ effect: ShaderEffect; params: ShaderInputVars; material: THREE.ShaderMaterial }> = [];
 
@@ -309,9 +313,10 @@ export class ThreeJSRenderingAdapter implements RenderingPort {
     return `
       varying vec2 vUv;
       uniform vec2 lfCanvasScale;
+      uniform vec2 lfCanvasOffset;
 
       void main() {
-        vUv = (uv - 0.5) * lfCanvasScale + 0.5;
+        vUv = uv * lfCanvasScale - lfCanvasOffset;
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
       }
     `;
@@ -360,6 +365,15 @@ export class ThreeJSRenderingAdapter implements RenderingPort {
         ? [{ effect: PASSTHROUGH_EFFECT, params: NO_PARAMS }]
         : params.passes;
 
+    const requestedLayout = this.capturing ? IMAGE_LAYOUT : this.previewLayout;
+    const boundedSurface = requestedLayout.edge === 'continue' && passes.some(pass => !this.surfaceProgram(pass.effect).supportsExpansion);
+    const layout = boundedSurface ? IMAGE_LAYOUT : requestedLayout;
+    const viewport = boundedSurface ? {
+      x: Math.round(this.currentDimensions.width * requestedLayout.photo.x),
+      y: Math.round(this.currentDimensions.height * requestedLayout.photo.y),
+      width: Math.max(1, Math.round(this.currentDimensions.width * requestedLayout.photo.width)),
+      height: Math.max(1, Math.round(this.currentDimensions.height * requestedLayout.photo.height)),
+    } : {x:0,y:0,width:this.currentDimensions.width,height:this.currentDimensions.height};
     const sourceTexture = this.textureAdapter.createTexture(source).texture;
     const plan = planPasses(passes.length);
     // Framebuffers are only needed when a pass feeds another; a lone pass goes
@@ -367,8 +381,8 @@ export class ThreeJSRenderingAdapter implements RenderingPort {
     const targets =
       passes.length > 1
         ? this.ensureRenderTargets(
-            this.currentDimensions.width,
-            this.currentDimensions.height
+            viewport.width,
+            viewport.height
           )
         : null;
 
@@ -377,8 +391,8 @@ export class ThreeJSRenderingAdapter implements RenderingPort {
     const usesFeedback = this.chainUsesFeedback(passes);
     if (usesFeedback) {
       this.ensureFeedbackTexture(
-        this.currentDimensions.width,
-        this.currentDimensions.height
+        viewport.width,
+        viewport.height
       );
     }
 
@@ -404,12 +418,9 @@ export class ThreeJSRenderingAdapter implements RenderingPort {
         this.passMaterials[i] = cached;
       }
       const material = cached.material;
-      const expanded = !!this.soundInput && !this.capturing;
-      const fit = containFit(this.currentDimensions.width, this.currentDimensions.height, sourceSize[0], sourceSize[1]);
-      material.uniforms.lfCanvasScale.value.set(
-        expanded && fit.width ? this.currentDimensions.width / fit.width : 1,
-        expanded && fit.height ? this.currentDimensions.height / fit.height : 1);
-      material.uniforms.lfExpanded.value = expanded;
+      material.uniforms.lfCanvasScale.value.set(1 / layout.photo.width, 1 / layout.photo.height);
+      material.uniforms.lfCanvasOffset.value.set(layout.photo.x / layout.photo.width, layout.photo.y / layout.photo.height);
+      material.uniforms.lfExpanded.value = layout.edge === 'continue';
       material.uniforms.lfInputIsSurface.value = i > 0;
       material.uniforms.imageTexture.value = inputTexture;
       material.uniforms.resolution.value.set(sourceSize[0], sourceSize[1]);
@@ -425,18 +436,13 @@ export class ThreeJSRenderingAdapter implements RenderingPort {
           material.uniforms[key].value = pass.params[key] ?? pass.effect.defaultValues[key];
         }
       }
-      const requestedTarget = pass.sound?.target ?? 'opacity';
-      const targetInput = pass.effect.inputs[requestedTarget];
-      const target = targetInput?.type === 'range' ? requestedTarget : 'opacity';
-      const input = pass.effect.inputs[target];
-      const min = input?.type === 'range' ? input.min : 0, max = input?.type === 'range' ? input.max : 1;
-      const base = Number(pass.params[target] ?? pass.effect.defaultValues[target] ?? 1);
-      if (material.uniforms[target]) {
+      const { target, min, max, base, binding, reason } = resolveSoundBinding(pass.effect, pass.params, pass.sound);
+      if (!reason && material.uniforms[target]) {
         if (this.capturing) material.uniforms[target].value = base;
         else {
           const previous = this.soundOffsets[i]?.target === target ? this.soundOffsets[i] : undefined;
-          let offset = this.soundInput && pass.sound?.enabled
-            ? effectiveParameter(base, pass.sound, signals!, min, max, this.soundInput.reducedMotion()) - base
+          let offset = this.soundInput && binding?.enabled
+            ? effectiveParameter(base, binding, signals!, min, max, this.soundInput.reducedMotion()) - base
             : (previous?.value ?? 0) * Math.exp(-Math.max(0, now - (previous?.at ?? now)) / 50);
           if (Math.abs(offset) < .0001) offset = 0;
           this.soundOffsets[i] = { value: offset, at: now, target };
@@ -463,6 +469,7 @@ export class ThreeJSRenderingAdapter implements RenderingPort {
       this.renderer.setRenderTarget(
         step.output === 'canvas' ? null : targets![step.output]
       );
+      this.renderer.setViewport(step.output === 'canvas' ? viewport.x : 0, step.output === 'canvas' ? viewport.y : 0, viewport.width, viewport.height);
       this.renderer.render(this.scene, this.camera);
     }
 
@@ -480,14 +487,18 @@ export class ThreeJSRenderingAdapter implements RenderingPort {
       soundDebug.event('renderer', { frames: this.debugFrames, canvasConnected: this.renderer.domElement.isConnected,
         contextLost: gl.isContextLost(), width: gl.drawingBufferWidth, height: gl.drawingBufferHeight,
         active: this.soundInput?.active(), reducedMotion: this.soundInput?.reducedMotion(),
-        signals, passes: tracedPasses, pixelFingerprint: (hash >>> 0).toString(16),
+        signals, surface: boundedSurface ? 'legacy-image' : layout.edge, surfaceReasons: passes.map(pass=>this.surfaceProgram(pass.effect).reason).filter(Boolean), passes: tracedPasses, pixelFingerprint: (hash >>> 0).toString(16),
       });
       this.debugRanges = [];
     }
 
     // Capture this frame's canvas so the next frame can read it as `prevFrame`.
     if (usesFeedback && this.feedbackTexture) {
-      this.renderer.copyFramebufferToTexture(this.feedbackTexture);
+      // Three r170's copy helper may reuse a cached unit-0 binding without
+      // activating it. Select that unit through Three's state cache first;
+      // otherwise it can copy into the source texture bound on another unit.
+      this.renderer.state.activeTexture(this.renderer.getContext().TEXTURE0);
+      this.renderer.copyFramebufferToTexture(this.feedbackTexture, new THREE.Vector2(viewport.x, viewport.y));
     }
   }
 
@@ -565,6 +576,15 @@ export class ThreeJSRenderingAdapter implements RenderingPort {
    * source, for later passes the previous pass's framebuffer — overriding
    * whatever imageTexture the params carried.
    */
+  private surfaceProgram(effect: ShaderEffect): EffectSurfaceProgram {
+    let program = this.surfacePrograms.get(effect);
+    if (!program) {
+      program = extendEffectSampling(shaderBuilder({vars:effect.declarationVars,getBody:effect.getBody}));
+      this.surfacePrograms.set(effect, program);
+    }
+    return program;
+  }
+
   private buildPassMaterial(
     effect: ShaderEffect,
     params: ShaderInputVars,
@@ -583,12 +603,10 @@ export class ThreeJSRenderingAdapter implements RenderingPort {
     }
 
     uniforms.lfCanvasScale = { value: new THREE.Vector2(1, 1) };
+    uniforms.lfCanvasOffset = { value: new THREE.Vector2(0, 0) };
     uniforms.lfExpanded = { value: false };
     uniforms.lfInputIsSurface = { value: false };
-    const fragmentShader = extendEffectSampling(shaderBuilder({
-      vars: effect.declarationVars,
-      getBody: effect.getBody,
-    }));
+    const { fragmentShader } = this.surfaceProgram(effect);
 
     return new THREE.ShaderMaterial({
       vertexShader: this.getVertexShader(),
@@ -711,6 +729,7 @@ export class ThreeJSRenderingAdapter implements RenderingPort {
     body: () => T | Promise<T>
   ): Promise<T> {
     const displayDimensions = this.currentDimensions;
+    const displayLayout = this.previewLayout;
     const wasAnimating = this.animationFrameId !== null;
     const liveFeedback = this.feedbackTexture;
     const liveClock = this.clockStartMs;
@@ -726,8 +745,11 @@ export class ThreeJSRenderingAdapter implements RenderingPort {
       this.feedbackTexture = liveFeedback;
       this.capturing = false;
       this.clockStartMs = liveClock;
-      this.currentDimensions = displayDimensions;
-      this.renderer!.setSize(displayDimensions.width, displayDimensions.height, false);
+      const restore = this.pendingDisplay ?? {dimensions:displayDimensions,layout:displayLayout};
+      this.pendingDisplay = undefined;
+      this.currentDimensions = restore.dimensions;
+      this.previewLayout = restore.layout;
+      this.renderer!.setSize(restore.dimensions.width, restore.dimensions.height, false);
       this.drawChain();
       if (wasAnimating) this.syncAnimation();
     }
@@ -819,8 +841,10 @@ export class ThreeJSRenderingAdapter implements RenderingPort {
   /**
    * Update canvas dimensions
    */
-  updateDimensions(dimensions: Dimensions): void {
+  updateDimensions(dimensions: Dimensions, layout: RenderLayout = IMAGE_LAYOUT): void {
+    if (this.capturing) { this.pendingDisplay = {dimensions,layout}; return; }
     this.currentDimensions = dimensions;
+    this.previewLayout = layout;
 
     if (this.renderer) {
       // Set size with updateStyle=false to prevent Three.js from overriding our CSS

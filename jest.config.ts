@@ -6,6 +6,8 @@ const config: Config = {
   moduleNameMapper: {
     '^@/(.*)$': '<rootDir>/src/$1',
   },
+  transformIgnorePatterns: ['/node_modules/(?!@shaderfrog/glsl-parser/)'],
+  testPathIgnorePatterns: ['/node_modules/', '/tests/browser/'],
   setupFilesAfterEnv: ['<rootDir>/jest.setup.ts'],
   testMatch: [
     '**/*.test.ts',
@@ -14,7 +16,8 @@ const config: Config = {
     '**/*.spec.tsx'
   ],
   transform: {
-    '^.+\\.(ts|tsx)$': 'ts-jest'
+    '^.+\\.(ts|tsx)$': 'ts-jest',
+    '^.+\\.js$': ['babel-jest', { plugins: ['@babel/plugin-transform-modules-commonjs'] }]
   }
 };
 

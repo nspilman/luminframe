@@ -6,3 +6,6 @@ dist-ssr
 
 coverage
 coverage/
+# Local browser verification artifacts
+/test-results/
+/playwright-report/

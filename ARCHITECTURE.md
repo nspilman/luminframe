@@ -566,3 +566,72 @@ The library and its license remain explicit in `package.json` and
 `THIRD_PARTY_NOTICES.md`. Verification lives in `superflux.html`, `HitTimeline.test.ts`,
 `OnsetClient.test.ts`, renderer and persistence tests. A passing fixture test does not
 establish instrument-specific accuracy on every recording.
+
+
+### 30. The Photo Has a Stable Place
+
+`RenderLayout` is an explicit normalized photo rectangle and edge policy, passed
+with drawing-buffer dimensions from layout to `RenderingPort`. Audio attachment
+has no say in that geometry. The photo retains its CSS contain fit; the buffer
+has a four-million-pixel / 4096-side budget independent of display size. Replacing
+a photo updates layout even if buffer dimensions do not change. Export uses the
+image layout and defers display resizes until capture finishes, then restores the
+latest display dimensions and rectangle.
+
+### 31. An Explicit Edge, a Conservative Legacy Path
+
+Surface interface v1 distinguishes photo coordinates, surface coordinates, and
+image/history sampling. `extendEffectSampling` uses the pinned ShaderFrog parser
+and its scope references. It changes only references to the global photo UV and
+direct calls using the image/history uniforms; comments and locally shadowed names
+remain intact. The parser owns GLSL syntax. Luminframe owns the small adaptation.
+
+Edge continuation evaluates displacement at the nearest photo edge and adds the
+outside distance during sampling. That preserves the interior while preventing
+Chromatic's cubic displacement from folding over in the gutters. Unsupported
+sampling, preprocessing, reserved names, or parser failures retain the original
+shader: the entire stack renders in the image viewport with correctly sized
+intermediate targets. Debug reports this compatibility choice. Programs are
+cached per immutable effect with a WeakMap, never reparsed per frame.
+
+The pinned Three r170 framebuffer-copy helper can reuse a cached unit-0 binding
+without activating it. Feedback explicitly selects unit 0 through Three's state
+cache before copying. The native GPU regression protects this compatibility fix;
+reassess it when upgrading Three rather than carrying it forever by assumption.
+
+### 32. One Connection, One Meaning
+
+`resolveSoundBinding` supplies the same target, bounds, resting value and inactive
+reason to UI and rendering. Missing legacy targets mean opacity; removed named
+targets are inactive, never silently redirected. New defaults use stable parameter
+keys (`soundTarget`, then `amount`, then `opacity`), not translated display labels.
+Signed depth remains the persisted direction representation. Detection and visual
+decay retain their existing responsibilities and the authored edit is unchanged.
+
+### 33. One Analysis Job Owns Its Work
+
+A serialized analysis queue prevents overlapping native decodes during rapid song
+changes. Fetch and worker computation are abortable. Native decoding is not: its
+job finishes and discards stale output before the next job starts; canceled queued
+jobs never fetch. The client enforces 64 MiB encoded, 15-minute duration, and 128 MiB
+decoded PCM limits before copying channels to a worker. Duration/PCM checks occur
+after native decode, so these limits do not constitute a hard browser peak-memory
+ceiling. A custom decoder is not introduced to conceal that limitation.
+
+Worker messages form a typed union. Each progress message sends newly finalized
+events and coverage, rather than retransmitting the full timeline. The session
+retains analyzed-through time and reports when playback is ahead of it. Failure,
+pending coverage, silence and detected events have distinct meanings. Essentia
+continues to own detection, filtering and peak picking.
+
+### 34. Every Extension Leaves a Protective Trace
+
+`npm run test:browser` builds production assets and uses Playwright to run native
+GPU/audio fixtures. The matrix includes real Chromatic monotonicity, legacy sampler
+helpers, multipass output, feedback, export/resize restoration, audio-independent
+layout, native decode, and detector events around eight-second chunk boundaries.
+It checks both development and packaged workers. Unit tests cover scope-aware
+adaptation, binding resolution, layout replacement, cancellation and decoded-input
+budgets. Browser/OS constraints can prevent launching the runner; document that
+separately from the results obtained through the in-app browser. Listening and
+visual judgment remain necessary for musical quality.

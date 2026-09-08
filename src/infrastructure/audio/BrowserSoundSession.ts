@@ -108,6 +108,7 @@ export class BrowserSoundSession implements SoundSessionPort {
         this.playRequested = false;
         this.hitRequest?.abort();
         this.hitRequest = undefined;
+        this.state.analyzedUntil = 0; this.state.analysisCoverage = 'unavailable';
         this.hits = []; this.lowHits = [];
         this.state.hitAnalysis = ''; this.state.hitCount = 0; this.state.lowHitCount = 0;
         this.request?.abort();
@@ -265,10 +266,12 @@ export class BrowserSoundSession implements SoundSessionPort {
             this.hitRequest = new AbortController();
             const hitSignal = this.hitRequest.signal;
             this.state.hitAnalysis = 'Preparing local hit detection…';
+            this.state.analyzedUntil = 0; this.state.analysisCoverage = 'pending';
             void import('./onsets/OnsetClient').then(({ analyzeSong }) => analyzeSong(media.src, hitSignal, (message, partial) => {
                 if (current()) {
                     this.state.hitAnalysis = message;
                     if (partial) {
+                        this.state.analyzedUntil = partial.analyzedUntil;
                         this.hits = partial.hits; this.lowHits = partial.lowHits;
                         this.state.hitCount = this.hits.length; this.state.lowHitCount = this.lowHits.length;
                         soundDebug.event('detector-progress', { analyzedUntil: partial.analyzedUntil, playhead: media.currentTime, hits: this.hits.length, lowHits: this.lowHits.length });
@@ -276,6 +279,7 @@ export class BrowserSoundSession implements SoundSessionPort {
                 }
             })).then(result => {
                 if (!current() || hitSignal.aborted) return;
+                this.state.analyzedUntil = result.analyzedUntil;
                 this.hits = result.hits; this.lowHits = result.lowHits;
                 this.state.hitCount = this.hits.length; this.state.lowHitCount = this.lowHits.length;
                 this.state.hitAnalysis = 'SuperFlux ready';
@@ -283,6 +287,7 @@ export class BrowserSoundSession implements SoundSessionPort {
                     hits: this.hits.length, lowHits: this.lowHits.length, firstLowHits: this.lowHits.slice(0, 20) });
             }).catch(error => {
                 if (current() && !hitSignal.aborted) {
+                    this.state.analysisCoverage = 'unavailable';
                     this.state.hitAnalysis = `Hit detection unavailable: ${String(error instanceof Error ? error.message : error)}`;
                     soundDebug.event('detector-error', { message: this.state.hitAnalysis });
                 }
@@ -389,8 +394,10 @@ export class BrowserSoundSession implements SoundSessionPort {
                 this.context.currentTime - (stamp.contextTime + (wall - stamp.performanceTime) / 1000)));
         }
         const time = (this.media?.currentTime ?? 0) - outputLag;
-        const hitAge = valid ? ageOfLastHit(this.hits, time) : Infinity;
-        const lowHitAge = valid ? ageOfLastHit(this.lowHits, time) : Infinity;
+        if (this.state.analysisCoverage !== 'unavailable') this.state.analysisCoverage = (this.state.analyzedUntil ?? 0) > time ? 'ready' : 'pending';
+        const covered = this.state.analysisCoverage === 'ready';
+        const hitAge = valid && covered ? ageOfLastHit(this.hits, time) : Infinity;
+        const lowHitAge = valid && covered ? ageOfLastHit(this.lowHits, time) : Infinity;
         Object.assign(this.state.signals, { hitAge, lowHitAge, hits: hitEnvelope(hitAge), accents: hitEnvelope(lowHitAge) });
         this.state.audioTime = this.context?.currentTime || 0;
         if (soundDebug.enabled) this.debugAccentPeak = Math.max(this.debugAccentPeak, this.state.signals.accents);

@@ -26,6 +26,8 @@ export interface SoundSnapshot {
     sequence: number;
     generation: number;
     hitAnalysis?: string;
+    analyzedUntil?: number;
+    analysisCoverage?: 'pending' | 'ready' | 'unavailable';
     hitCount?: number;
     lowHitCount?: number;
 }

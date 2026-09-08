@@ -1,23 +1,33 @@
+import type { DetectorMessage, HitMap } from './protocol'
 import { DETECTOR, detectChannel, mergeHits, releaseDetector } from './detect'
+const send = (message:DetectorMessage) => self.postMessage(message)
 self.onmessage = (event: MessageEvent<{ channels: Float32Array[] }>) => {
   const started = performance.now()
   try {
     const channels = event.data.channels
     const duration = channels[0].length / DETECTOR.sampleRate
-    const hits: number[] = [], lowHits: number[] = []
+    const timeline: HitMap = {hits:[],lowHits:[]}
     // Bounded WASM working sets; overlapping context avoids artificial chunk-edge attacks.
     for (let start = 0; start < duration; start += 8) {
       const end = Math.min(duration, start + 8), from = Math.max(0, start - 1), to = Math.min(duration, end + 1)
+      const chunk: HitMap = {hits:[],lowHits:[]}
       for (const channel of channels) {
         const result = detectChannel(channel.subarray(Math.round(from * DETECTOR.sampleRate), Math.round(to * DETECTOR.sampleRate)))
         for (const key of ['hits', 'lowHits'] as const) {
-          const target = key === 'hits' ? hits : lowHits
+          const target = chunk[key]
           for (const t of result[key]) if (t + from >= start && t + from < end) target.push(t + from)
         }
       }
-      self.postMessage({ type: 'progress', progress: end / duration, analyzedUntil: end, hits: mergeHits([...hits]), lowHits: mergeHits([...lowHits]) })
+      for (const key of ['hits','lowHits'] as const) {
+        const previous = timeline[key]
+        // Only the preceding retained event is needed to deduplicate this boundary.
+        const merged = mergeHits(previous.length ? [previous[previous.length-1], ...chunk[key]] : chunk[key])
+        chunk[key] = previous.length ? merged.slice(1) : merged
+        previous.push(...chunk[key])
+      }
+      send({type:'progress',progress:end/duration,analyzedUntil:end,...chunk})
     }
-    self.postMessage({ type: 'complete', hits: mergeHits(hits), lowHits: mergeHits(lowHits), elapsedMs: performance.now() - started, detector: DETECTOR })
-  } catch (error) { self.postMessage({ type: 'error', message: String(error) }) }
+    send({ type: 'complete', ...timeline, elapsedMs: performance.now() - started, analyzedUntil: duration, detector: DETECTOR })
+  } catch (error) { send({ type: 'error', message: String(error) }) }
   finally { releaseDetector() }
 }

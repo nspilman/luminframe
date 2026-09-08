@@ -50,3 +50,15 @@ Run `npm test -- --runInBand` and `npm run build`. The detector browser harness 
 - Expanded sampling now continues the displacement evaluated at the nearest photo edge; coordinates inside the photo are unchanged. The shared renderer correction also applies to saved copies of this shader.
 - Native GPU regression now uses the actual built-in Chromatic body: Amount 0 / 0.05 / 0.15 / 0.3 / 0.6 produced exterior fringe widths 0 / 2 / 5 / 10 / 19 pixels on a 64-pixel photo in a 320-pixel workspace. All six GPU checks passed; production build passed.
 - Full regression suite: 56 suites, 476 tests, one snapshot passed.
+
+
+## Architecture consolidation after the Alexander audit
+
+- Shared binding resolution now owns defaults, bounds, missing-target behavior, and the authored resting value. Labels no longer choose routing; removed named controls cannot silently drive opacity.
+- RenderLayout carries explicit photo bounds and edge policy independently of audio. GPU buffers have a 4-million-pixel / 4096-side budget. Portrait/landscape replacement updates bounds even with an unchanged canvas size. Resize requests during capture are deferred and restored afterward.
+- ShaderFrog 7.0.1 replaces regex-based shader adaptation with scoped parsing. Unsupported legacy sampling/preprocessing retains the original shader and an image-bounded stack. Compiled adaptations are cached per effect. A real feedback fixture also exposed and verified a Three r170 texture-unit compatibility correction.
+- Analysis jobs serialize native decoding, skip canceled queued jobs, enforce a 128 MiB decoded PCM budget before channel copies, and exchange typed messages containing incremental events and analyzed-through time. The UI distinguishes pending coverage from no detected hits.
+- Verification: 60 suites / 486 tests / one snapshot passed; production build passed. In-app browser: 11 GPU contract checks, six SuperFlux scenarios against each of development and packaged workers (including chunk-boundary attacks), and a native fetch/decode/worker/coverage integration check passed.
+- `npm run test:browser` now builds and runs four Playwright tests covering those fixtures. Test discovery succeeded. The standalone Chromium launch was blocked by this sandbox (SIGTRAP/process restrictions), so a successful unattended runner execution is not claimed. The same fixtures passed through the in-app browser.
+- Normal-editor smoke test: sample photo, Chromatic controls, and sound connection rendered without shader errors. Algorithm details now live under Listening settings; the main controls describe musical behavior.
+- Limits remain explicit: arbitrary legacy shaders may be image-bounded; native decoding cannot be interrupted and its peak allocation occurs before duration/PCM checks. Real-song kick precision, long-input peak-memory profiling, Safari/iOS, and musical listening judgments remain unverified. No deployment or external publication was performed.

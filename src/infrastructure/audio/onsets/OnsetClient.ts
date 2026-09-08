@@ -1,9 +1,21 @@
 import OnsetWorker from './onsets.worker?worker'
-import type { HitMap } from './detect'
+import type { DetectorMessage, AnalysisProgress, AnalysisResult } from './protocol'
 export const MAX_ANALYSIS_BYTES = 64 * 1024 * 1024
 export const MAX_ANALYSIS_SECONDS = 15 * 60
-/** Abort tears down fetch and the worker, even while WASM is computing. No background work survives a song change. */
-export async function analyzeSong(url: string, signal: AbortSignal, progress: (value: string, partial?: HitMap & { analyzedUntil: number }) => void): Promise<HitMap & { elapsedMs: number }> {
+export const MAX_DECODED_BYTES = 128 * 1024 * 1024
+let analysisTail: Promise<unknown> = Promise.resolve()
+const canceled = (signal:AbortSignal) => { if(signal.aborted) throw new DOMException('Analysis canceled','AbortError') }
+type Progress = (value:string, partial?:AnalysisProgress) => void
+/** Native decode cannot be interrupted. Serialize jobs so rapid source changes
+ * cannot overlap decodes; queued canceled jobs are skipped before downloading. */
+export function analyzeSong(url:string, signal:AbortSignal, progress:Progress): Promise<AnalysisResult> {
+  const job = analysisTail.catch(()=>{}).then(()=>{ canceled(signal); return runAnalysis(url,signal,progress) })
+  analysisTail = job.then(()=>{},()=>{})
+  return job
+}
+/** Abort cancels fetch/worker immediately; an in-flight native decode finishes
+ * under the single job owner and its stale output is discarded. */
+async function runAnalysis(url: string, signal: AbortSignal, progress: Progress): Promise<AnalysisResult> {
   progress('Downloading audio for local analysis…')
   const response = await fetch(url, { signal })
   if (!response.ok || !response.body) throw new Error('Could not load audio for hit detection.')
@@ -30,6 +42,7 @@ export async function analyzeSong(url: string, signal: AbortSignal, progress: (v
   const decoded = await context.decodeAudioData(encoded.buffer)
   if (signal.aborted) throw new DOMException('Analysis canceled', 'AbortError')
   if (decoded.duration > MAX_ANALYSIS_SECONDS) throw new Error('Hit analysis is limited to 15-minute songs.')
+  if (decoded.length * decoded.numberOfChannels * Float32Array.BYTES_PER_ELEMENT > MAX_DECODED_BYTES) throw new Error('Hit analysis exceeds the 128 MiB decoded-audio budget. Try a shorter song.');
   if (decoded.numberOfChannels > 2) throw new Error('Hit analysis currently supports mono/stereo audio.')
   const channels = Array.from({ length: decoded.numberOfChannels }, (_, c) => decoded.getChannelData(c).slice())
   return new Promise((resolve, reject) => {
@@ -39,11 +52,16 @@ export async function analyzeSong(url: string, signal: AbortSignal, progress: (v
     signal.addEventListener('abort', abort, { once: true })
     if (signal.aborted) { abort(); return }
     worker.onerror = event => { finish(); reject(new Error(event.message || 'Hit detector could not start.')) }
-    worker.onmessage = ({ data }) => {
-      if (data.type === 'progress') progress(`Detecting hits locally… ${Math.round(data.progress * 100)}%`, data)
+    const accumulated = {hits:[] as number[],lowHits:[] as number[]}
+    worker.onmessage = ({ data }: MessageEvent<DetectorMessage>) => {
+      if (data.type === 'progress') {
+        accumulated.hits.push(...data.hits); accumulated.lowHits.push(...data.lowHits)
+        progress(`Detecting hits locally… ${Math.round(data.progress * 100)}%`, {...accumulated,analyzedUntil:data.analyzedUntil})
+      }
       if (data.type === 'complete') { finish(); resolve(data) }
       if (data.type === 'error') { finish(); reject(new Error(data.message)) }
     }
-    worker.postMessage({ channels }, channels.map(c => c.buffer))
+    try { worker.postMessage({ channels }, channels.map(c => c.buffer)) }
+    catch(error) { finish(); reject(error) }
   })
 }

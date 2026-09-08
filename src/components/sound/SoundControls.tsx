@@ -1,3 +1,4 @@
+import { defaultSoundBinding, resolveSoundBinding } from '@/domain/audio/resolveSoundBinding'
 import { ShaderEffect, ShaderInputVars } from '@/types/shader'
 import { soundDebug } from '@/infrastructure/diagnostics/SoundDebug'
 import { SoundDebugPanel } from './SoundDebugPanel'
@@ -44,10 +45,12 @@ export function SoundPlayer({ audio, enabled, onEnabled, reducedMotion, onReduce
         <label><input type="checkbox" checked={reducedMotion} onChange={e => onReducedMotion(e.target.checked)}/> Reduced motion</label>
         <span>RMS {Number.isFinite(s.raw.dbFS) ? s.raw.dbFS.toFixed(1) : '−∞'} dBFS · sample peak {s.raw.peak.toFixed(3)}</span>
         <span>Analysis: {s.validity} · energy {s.signals.level.toFixed(2)}</span>
+        {s.hitAnalysis && <span>Hit detector: {s.hitAnalysis} · {s.hitCount ?? 0} hits / {s.lowHitCount ?? 0} low hits</span>}
         <p>Energy is measured signal level, not perceived loudness. Volume changes listening level only. Downloads and published images use your resting settings; music is not included.</p>
       </div></details>
     </div>}
-    {enabled && s.hitAnalysis && <p className="lf-sound-analysis" role="status">{s.hitAnalysis}{s.hitAnalysis === 'SuperFlux ready' && ` · ${s.hitCount} hits / ${s.lowHitCount} low hits`}</p>}
+    {enabled && s.hitAnalysis && <p className="lf-sound-analysis" role="status">{s.hitAnalysis === 'SuperFlux ready' ? 'Ready to follow the music' : s.hitAnalysis}</p>}
+    {enabled && s.playing && s.analysisCoverage === 'pending' && <p className="lf-sound-analysis" role="status">Hits are still being analyzed at this playback position. Energy and frequency bands remain available.</p>}
     {enabled && s.error && <p className="lf-sound-error" role="alert">{s.error}</p>}
   </section>
 }
@@ -56,14 +59,9 @@ export function SoundConnection({ binding, onChange, effect, values, signals, re
   binding?: SoundBinding; onChange: (v: SoundBinding) => void; effect: ShaderEffect; values: ShaderInputVars; signals: SoundSignals; reducedMotion: boolean
 }) {
   const targets = Object.entries(effect.inputs).filter(([, input]) => input.type === 'range')
-  const defaultTarget = targets.find(([, input]) => input.label.toLowerCase() === 'amount')?.[0] ?? 'opacity'
-  const b: SoundBinding = binding ?? { feature: 'accents', target: defaultTarget, depth: .65, decay: .18, enabled: false }
-  const target = b.target ?? 'opacity'
-  const input = effect.inputs[target]
-  const min = input?.type === 'range' ? input.min : 0, max = input?.type === 'range' ? input.max : 1
-  const label = target === 'opacity' ? 'Strength' : input?.label ?? target
-  const base = Number(values[target] ?? effect.defaultValues[target] ?? 0)
-  const live = effectiveParameter(base,b,signals,min,max,reducedMotion)
+  const b = binding ?? defaultSoundBinding(effect)
+  const { target, label, min, max, base, binding: resolved, reason } = resolveSoundBinding(effect, values, b)
+  const live = effectiveParameter(base,resolved,signals,min,max,reducedMotion)
   const percent = (value: number) => Math.max(0, Math.min(100, 100 * (value - min) / (max - min || 1)))
   useEffect(() => {
     if (soundDebug.due('binding-ui')) soundDebug.event('binding-ui', { base, binding: b, signals, expectedStrength: live, reducedMotion })
@@ -73,9 +71,9 @@ export function SoundConnection({ binding, onChange, effect, values, signals, re
   return <div className="lf-sound-connection">
     <label className="lf-sound-connect"><AudioLines size={13}/><span>Let sound move {label}</span><input type="checkbox" checked={b.enabled} onChange={e => onChange({...b,enabled:e.target.checked})}/></label>
     {b.enabled && <>
-      <label>Move <select aria-label="Sound target" value={target} onChange={e => onChange({...b,target:e.target.value})}>{targets.map(([key,v]) => <option key={key} value={key}>{key === 'opacity' ? 'Strength' : v.label}</option>)}</select></label>
+      <label>Move <select aria-label="Sound target" value={target} onChange={e => onChange({...b,target:e.target.value})}>{reason && <option value={target}>{target} (unavailable)</option>}{targets.map(([key,v]) => <option key={key} value={key}>{key === 'opacity' ? 'Strength' : v.label}</option>)}</select></label>
       <div className="lf-sound-features" aria-label="Audio attribute">{Object.entries(LABELS).map(([key,label]) => <button key={key} aria-pressed={b.feature===key} onClick={() => onChange({...b,feature:key as SoundBinding['feature']})}>{label}</button>)}</div>
-      {['accents','hits'].includes(b.feature) && <><p>SuperFlux-detected attacks{b.feature === 'accents' ? ' in low-pass audio' : ''}. Low hits can include bass notes; they are not isolated kick drums.</p><label>Decay <input aria-label="Hit decay" type="range" min="0.05" max="1" step="0.01" value={b.decay ?? .18} onChange={e => onChange({...b,decay:Number(e.target.value)})}/><output>{Math.round((b.decay ?? .18)*1000)} ms</output></label></>}
+      {['accents','hits'].includes(b.feature) && <><p>{b.feature === 'accents' ? 'Responds to low-frequency attacks, including kicks and bass notes.' : 'Responds to sharp attacks in the music.'}</p><label>Decay <input aria-label="Hit decay" type="range" min="0.05" max="1" step="0.01" value={b.decay ?? .18} onChange={e => onChange({...b,decay:Number(e.target.value)})}/><output>{Math.round((b.decay ?? .18)*1000)} ms</output></label></>}
       <div className="lf-sound-features" role="group" aria-label="Sound direction">
         <button type="button" aria-pressed={b.depth >= 0} disabled={b.depth === 0} onClick={() => onChange({...b,depth:Math.abs(b.depth)})}>↑ Increase with sound</button>
         <button type="button" aria-pressed={b.depth < 0} disabled={b.depth === 0} onClick={() => onChange({...b,depth:-Math.abs(b.depth)})}>↓ Decrease with sound</button>
@@ -84,6 +82,7 @@ export function SoundConnection({ binding, onChange, effect, values, signals, re
       <label className="lf-sound-depth">Response <output>{b.depth > 0 ? '+' : ''}{Math.round(b.depth*100)}%</output><input aria-label="Sound response depth" type="range" min="-1" max="1" step="0.01" value={b.depth} onChange={e => onChange({...b,depth:Number(e.target.value)})}/></label>
       <div className="lf-sound-strength" aria-label={`Resting ${label} ${base.toFixed(3)}; live ${live.toFixed(3)}`}><i style={{left:`${percent(base)}%`}}/><b style={{left:`${percent(live)}%`}}/></div>
       <p>Resting {base.toFixed(3)} <span>Live {live.toFixed(3)}</span></p>
+      {reason && <p role="status" className="lf-sound-error">{reason}</p>}
       {noRoom && <p className="lf-sound-error">No room in this direction. Choose the other direction or adjust the resting value.</p>}
     </>}
   </div>

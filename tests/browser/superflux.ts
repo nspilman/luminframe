@@ -4,11 +4,15 @@ button.onclick = async () => {
   button.disabled = true
   const lines: string[] = []
   try {
-    for (const mode of ['kick on sustained mix', 'constant RMS mix', 'opposite stereo', 'steady bass', 'silence']) {
-      const rate = 44100, duration = 4, expected = ['silence','steady bass'].includes(mode) ? [] : [1, 2, 3]
+    for (const mode of ['kick on sustained mix', 'constant RMS mix', 'opposite stereo', 'steady bass', 'silence', 'chunk boundary']) {
+      const rate = 44100, duration = mode === 'chunk boundary' ? 17 : 4, expected = ['silence','steady bass'].includes(mode) ? [] : mode === 'chunk boundary' ? [7.8,8,8.2,15.8,16,16.2] : [1, 2, 3]
       const samples = Float32Array.from({length: rate * duration}, (_,i) => {
         if (mode === 'silence') return 0
         const t = i / rate, age = t - Math.floor(t)
+        if (mode === 'chunk boundary') {
+          const kicks=expected.reduce((sum,hit)=>t>=hit ? sum+.4*Math.exp(-(t-hit)*25)*Math.sin(2*Math.PI*70*(t-hit)) : sum,0)
+          return .2*Math.sin(2*Math.PI*1000*t)+kicks
+        }
         if (mode === 'steady bass') return .2 * Math.sin(2*Math.PI*70*t)
         if (mode === 'constant RMS mix') {
           const low = .05 + (t >= 1 ? .4*Math.exp(-age*25) : 0)

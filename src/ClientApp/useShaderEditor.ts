@@ -1,3 +1,4 @@
+import { RenderLayout } from '@/domain/rendering/RenderLayout';
 import { useState, useCallback, useEffect, useMemo, useRef } from 'react'
 import { useRenderingEngine } from '@/hooks/useRenderingEngine'
 import { useImageLoader } from '@/hooks/useImageLoader'
@@ -271,8 +272,8 @@ export function useShaderEditor(registry: EffectRegistry, registryReady: boolean
 
   // handleCanvasResize updates the renderer to the actual canvas size; the
   // resulting canvasDimensions change drives the render effect above.
-  const handleCanvasResize = useCallback((dims: Dimensions) => {
-    updateDimensions(dims)
+  const handleCanvasResize = useCallback((dims: Dimensions, layout?: RenderLayout) => {
+    updateDimensions(dims, layout)
     setCanvasDimensions(dims)
   }, [updateDimensions])
 
