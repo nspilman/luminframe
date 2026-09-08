@@ -684,3 +684,21 @@ resources, layout and capture. The UI and bounded diagnostics observe these
 contracts. Future sources supply signals through the session port; future effects
 supply parameter declarations. Neither should introduce an independent detector,
 clock, routing rule, or copy of the authored state.
+
+
+### 37. Detection Sensitivity Belongs to the Shared Source
+
+Transient sensitivity is a persisted session preference, separate from continuous
+meter sensitivity and per-effect gesture shape. At 1×, SuperFlux retains its
+original ratio threshold 16 and difference threshold 0.05. Both thresholds are
+divided by sensitivity (bounded 0.25–4); higher values admit subtler full-band
+attacks. Low-pass detection retains its original parameters. This changes peak
+picking inside Essentia, without introducing a second detector.
+
+The session coalesces changes for 400 ms, cancels obsolete work, and restarts the
+existing serialized analysis pipeline. Every callback checks media identity and
+its abort signal before publishing progress or results. Stop/source replacement
+cancels pending timers. Playback is untouched. Hit maps are temporarily unavailable
+while reanalysis catches up; encoded audio is fetched and decoded again under the
+existing limits. There is no retained decoded-audio cache. Diagnostics include the
+selected sensitivity; worker metadata records the effective thresholds.

@@ -26,3 +26,10 @@ test('per-connection gesture drives actual pixels and returns home',async({page}
  await page.goto('/tests/browser/gesture.html');await page.getByRole('button').click()
  await expect(page.locator('#results')).toContainText('PASS GPU rest', {timeout:30000})
 })
+
+
+test('transient sensitivity changes real detector events while preserving Low hits', async ({ page }) => {
+  await page.goto('/tests/browser/transient.html')
+  await page.getByRole('button', { name: 'Run transient checks' }).click()
+  await expect(page.locator('#results')).toContainText('PASS sensitivity counts', { timeout: 60000 })
+})

@@ -228,7 +228,7 @@ test('analysis terminates at a permanently muted sink and disposal disconnects i
     }
 });
 
-test('only volume and sensitivity persist, without playback or track restoration', async () => {
+test('only listening preferences persist, without playback or track restoration', async () => {
     const first = new BrowserSoundSession();
     first.setVolume(.3);
     first.setSensitivity(1.7);
@@ -237,7 +237,7 @@ test('only volume and sensitivity persist, without playback or track restoration
     const second = new BrowserSoundSession();
     expect(second.snapshot()).toMatchObject({ volume: .3, sensitivity: 1.7, playing: false, title: '', status: 'idle' });
     expect(HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(1);
-    expect(JSON.parse(localStorage.getItem('luminframe.sound.preferences.v1')!)).toEqual({ volume: .3, sensitivity: 1.7 });
+    expect(JSON.parse(localStorage.getItem('luminframe.sound.preferences.v1')!)).toEqual({ volume: .3, sensitivity: 1.7, hitSensitivity: 1 });
     second.dispose();
 });
 test.each([
@@ -257,3 +257,38 @@ test('storage failures do not prevent playback or current-session controls', asy
     expect(session.snapshot()).toMatchObject({ volume: .2, playing: true });
     session.dispose();
 });
+
+test('transient sensitivity persists independently of continuous meter sensitivity', () => {
+ const session = new BrowserSoundSession()
+ session.setHitSensitivity(2.5)
+ expect(session.snapshot().sensitivity).toBe(1)
+ session.dispose()
+ const restored = new BrowserSoundSession()
+ expect(restored.snapshot().hitSensitivity).toBe(2.5)
+ restored.setHitSensitivity(NaN)
+ expect(restored.snapshot().hitSensitivity).toBe(1)
+ restored.dispose()
+})
+test('transient adjustment coalesces analysis without restarting playback and cancels on stop', async () => {
+ jest.useFakeTimers()
+ const session = new BrowserSoundSession()
+ const analyze = jest.spyOn(session as any, 'analyzeHits').mockImplementation(() => {})
+ try {
+  await session.playTrack(655)
+  analyze.mockClear()
+  const play = HTMLMediaElement.prototype.play as jest.Mock
+  play.mockClear()
+  session.setHitSensitivity(2)
+  session.setHitSensitivity(3)
+  jest.advanceTimersByTime(399)
+  expect(analyze).not.toHaveBeenCalled()
+  jest.advanceTimersByTime(1)
+  expect(analyze).toHaveBeenCalledTimes(1)
+  expect(play).not.toHaveBeenCalled()
+  expect(session.snapshot().hitSensitivity).toBe(3)
+  session.setHitSensitivity(4)
+  session.stop()
+  jest.advanceTimersByTime(500)
+  expect(analyze).toHaveBeenCalledTimes(1)
+ } finally { session.dispose(); jest.useRealTimers() }
+})

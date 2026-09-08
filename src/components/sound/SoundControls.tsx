@@ -56,8 +56,8 @@ export function SoundPlayer({ audio, enabled, onEnabled, reducedMotion, onReduce
   </section>
 }
 
-export function SoundConnection({ binding, onChange, effect, values, signals, reducedMotion }: {
-  binding?: SoundBinding; onChange: (v: SoundBinding) => void; effect: ShaderEffect; values: ShaderInputVars; signals: SoundSignals; reducedMotion: boolean
+export function SoundConnection({ binding, onChange, effect, values, signals, reducedMotion, hitSensitivity, onHitSensitivity }: {
+  binding?: SoundBinding; onChange: (v: SoundBinding) => void; effect: ShaderEffect; values: ShaderInputVars; signals: SoundSignals; reducedMotion: boolean; hitSensitivity: number; onHitSensitivity: (value:number) => void
 }) {
   const targets = Object.entries(effect.inputs).filter(([, input]) => input.type === 'range')
   const b = binding ?? defaultSoundBinding(effect)
@@ -78,6 +78,10 @@ export function SoundConnection({ binding, onChange, effect, values, signals, re
     {b.enabled && <>
       <label>Move <select aria-label="Sound target" value={target} onChange={e => onChange({...b,target:e.target.value,peak:undefined})}>{reason && <option value={target}>{target} (unavailable)</option>}{targets.map(([key,v]) => <option key={key} value={key}>{key === 'opacity' ? 'Strength' : v.label}</option>)}</select></label>
       <div className="lf-sound-features" aria-label="Audio attribute">{Object.entries(LABELS).map(([key,label]) => <button key={key} aria-pressed={b.feature===key} onClick={() => onChange({...b,feature:key as SoundBinding['feature']})}>{label}</button>)}</div>
+      {b.feature === 'hits' && <>
+        <label className="lf-sound-depth">Transient sensitivity <output>{hitSensitivity.toFixed(2)}×</output><input aria-label="Transient sensitivity" type="range" min="0.25" max="4" step="0.05" value={hitSensitivity} onChange={e => onHitSensitivity(Number(e.target.value))}/></label>
+        <p>Higher catches subtler attacks. Shared by all Hits connections; Low hits is unchanged. Reanalyzes the song after adjustment.</p>
+      </>}
       {['accents','hits'].includes(b.feature) && <>
         <p>{b.feature === 'accents' ? 'Responds to low-frequency attacks, including kicks and bass notes.' : 'Responds to sharp attacks in the music.'}</p>
         <GestureControls binding={b} signals={signals} onChange={onChange}/>

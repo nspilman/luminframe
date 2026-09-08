@@ -68,3 +68,11 @@ test('decoded PCM budget is enforced before channel copies or worker creation',a
  await expect(analyzeSong('/large',new AbortController().signal,()=>{})).rejects.toThrow('128 MiB')
  expect(copy).not.toHaveBeenCalled();expect(workers).toHaveLength(0)
 })
+
+test('passes transient sensitivity to the detector worker', async () => {
+ const result = analyzeSong('/audio',new AbortController().signal,()=>{},2.5)
+ const worker = await waitWorker()
+ expect(worker.postMessage.mock.calls[0][0].hitSensitivity).toBe(2.5)
+ worker.onmessage({data:{type:'complete',hits:[],lowHits:[],elapsedMs:1,analyzedUntil:1}})
+ await result
+})

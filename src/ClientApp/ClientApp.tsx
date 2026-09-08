@@ -139,7 +139,7 @@ export function ClientApp(): JSX.Element {
           a real, bookmarkable address. */}
       <div className={onEditor ? 'flex min-h-0 flex-1 flex-col md:flex-row' : 'hidden'}>
         <EditorSidebar
-          soundControl={soundEnabled && effect?.inputs.opacity?.type === 'range' ? <SoundConnection binding={draftSound} onChange={setDraftSound} effect={effect} values={varValues} signals={sound.snapshot.signals} reducedMotion={reducedMotion}/> : undefined}
+          soundControl={soundEnabled && effect?.inputs.opacity?.type === 'range' ? <SoundConnection binding={draftSound} onChange={setDraftSound} effect={effect} values={varValues} signals={sound.snapshot.signals} reducedMotion={reducedMotion} hitSensitivity={sound.snapshot.hitSensitivity} onHitSensitivity={sound.session.setHitSensitivity}/> : undefined}
           source={source}
           registry={registry}
           customEffects={customEffects}

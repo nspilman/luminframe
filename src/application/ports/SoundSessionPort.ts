@@ -22,6 +22,7 @@ export interface SoundSnapshot {
     error: string;
     volume: number;
     sensitivity: number;
+    hitSensitivity: number;
     audioTime: number;
     sequence: number;
     generation: number;
@@ -39,11 +40,12 @@ export interface SoundSessionPort {
     stop(): void;
     setVolume(volume: number): void;
     setSensitivity(sensitivity: number): void;
+    setHitSensitivity(sensitivity: number): void;
     sample(): SoundSignals;
     snapshot(): SoundSnapshot;
     dispose(): void;
 }
 
 export const initialSoundSnapshot = (): SoundSnapshot => ({
-    signals: zeroSignals(), raw: zeroRaw(), status: 'idle', validity: 'unavailable', title: '', artist: '', trackUrl: '', playing: false, position: 0, duration: 0, results: [], searching: false, searchMessage: '', error: '', volume: .65, sensitivity: 1, audioTime: 0, sequence: 0, generation: 0
+    signals: zeroSignals(), raw: zeroRaw(), status: 'idle', validity: 'unavailable', title: '', artist: '', trackUrl: '', playing: false, position: 0, duration: 0, results: [], searching: false, searchMessage: '', error: '', volume: .65, sensitivity: 1, hitSensitivity: 1, audioTime: 0, sequence: 0, generation: 0
 });

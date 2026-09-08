@@ -18,6 +18,11 @@ decay, and curve controls, or start with Snap, Bloom, or Drift. The curve previe
 follows the same gesture as the effect. Each new hit restarts it. Apply keeps the
 connection; existing saved responses retain their previous behavior until edited.
 
+**Hits → Transient sensitivity** adjusts detection from 0.25× to 4× (1× is the
+original calibration). Higher values catch subtler attacks. This saved listening
+preference is shared by all Hits connections; Low hits retains its calibration.
+Changes reanalyze after 400 ms without further adjustment while playback continues.
+
 Detection runs locally in a cancellable Web Worker, separate from drawing. The song is
 fetched for analysis and decoded to 44.1 kHz by Web Audio; eight-second sections with
 one-second overlap become usable progressively. Playback follows event timestamps,

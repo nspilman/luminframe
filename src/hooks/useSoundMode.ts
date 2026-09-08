@@ -29,6 +29,7 @@ export function useSoundMode(active: boolean) {
         stop: () => ref.current?.stop(),
         setVolume: v => ref.current?.setVolume(v),
         setSensitivity: v => ref.current?.setSensitivity(v),
+        setHitSensitivity: v => ref.current?.setHitSensitivity(v),
         sample: () => ref.current?.sample() || zeroSignals(),
         snapshot: () => ref.current?.snapshot() || initialSoundSnapshot(),
         dispose: () => ref.current?.dispose()

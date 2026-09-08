@@ -8,14 +8,14 @@ const canceled = (signal:AbortSignal) => { if(signal.aborted) throw new DOMExcep
 type Progress = (value:string, partial?:AnalysisProgress) => void
 /** Native decode cannot be interrupted. Serialize jobs so rapid source changes
  * cannot overlap decodes; queued canceled jobs are skipped before downloading. */
-export function analyzeSong(url:string, signal:AbortSignal, progress:Progress): Promise<AnalysisResult> {
-  const job = analysisTail.catch(()=>{}).then(()=>{ canceled(signal); return runAnalysis(url,signal,progress) })
+export function analyzeSong(url:string, signal:AbortSignal, progress:Progress, hitSensitivity = 1): Promise<AnalysisResult> {
+  const job = analysisTail.catch(()=>{}).then(()=>{ canceled(signal); return runAnalysis(url,signal,progress,hitSensitivity) })
   analysisTail = job.then(()=>{},()=>{})
   return job
 }
 /** Abort cancels fetch/worker immediately; an in-flight native decode finishes
  * under the single job owner and its stale output is discarded. */
-async function runAnalysis(url: string, signal: AbortSignal, progress: Progress): Promise<AnalysisResult> {
+async function runAnalysis(url: string, signal: AbortSignal, progress: Progress, hitSensitivity: number): Promise<AnalysisResult> {
   progress('Downloading audio for local analysis…')
   const response = await fetch(url, { signal })
   if (!response.ok || !response.body) throw new Error('Could not load audio for hit detection.')
@@ -61,7 +61,7 @@ async function runAnalysis(url: string, signal: AbortSignal, progress: Progress)
       if (data.type === 'complete') { finish(); resolve(data) }
       if (data.type === 'error') { finish(); reject(new Error(data.message)) }
     }
-    try { worker.postMessage({ channels }, channels.map(c => c.buffer)) }
+    try { worker.postMessage({ channels, hitSensitivity }, channels.map(c => c.buffer)) }
     catch(error) { finish(); reject(error) }
   })
 }

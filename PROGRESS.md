@@ -80,3 +80,11 @@ Run `npm test -- --runInBand` and `npm run build`. The detector browser harness 
 - New connections capture their absolute peak on enable. Legacy routes remain unchanged. Direction reversal preserves the requested excursion through clipping; a route at a boundary can recover movement. Debug warnings distinguish a resting gesture from a response blocked at a limit.
 - Regression coverage added for resting-value edits, clipped direction reversal, legacy preview/render agreement, and resting-gesture diagnostics. No new dependency or subsystem introduced.
 - Verification: 61 suites / 494 tests / one snapshot and production build passed. Native GPU gesture fixture passed again with 0 / 255 / 255 / 0 / 0 / 255 pixels and unchanged authored value. Local preview restarted on port 3012. Prior platform/source-separation limitations remain; no deployment performed.
+
+
+## Configurable Hits transient sensitivity
+
+- Added Transient sensitivity (0.25×–4×) under Hits, shared across Hits connections and persisted with listening preferences. 1× retains the original SuperFlux thresholds; higher values lower both peak-picking thresholds. Low hits calibration and per-effect gesture shape remain unchanged.
+- Adjustments coalesce for 400 ms, cancel obsolete analysis, clear stale maps, and reanalyze without restarting playback. Stop cancels pending changes. Reanalysis currently fetches/decodes again; hit-driven effects wait for new coverage, including Low hits while its unchanged analysis is recomputed.
+- Verified: 62 suites / 498 tests / one snapshot passed; production build passed. Native SuperFlux synthetic amplitude sweep detected 0 / 1 / 6 attacks at 0.25× / 1× / 4×, with identical Low hits timestamps. Normal editor Hits control rendered at 1× and a native slider click updated application state to 2.15×. Preference persistence, coalescing, cancellation on stop, and worker option forwarding are covered by tests.
+- Added a repeatable browser fixture at /tests/browser/transient.html and a sixth Playwright contract. The fixture ran in the in-app browser; unattended Playwright execution remains unverified. Real-song precision at different sensitivities still needs listening. Local only; no deployment.

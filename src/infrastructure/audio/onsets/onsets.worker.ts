@@ -1,7 +1,8 @@
+import { transientSensitivity, transientThresholds } from './settings'
 import type { DetectorMessage, HitMap } from './protocol'
 import { DETECTOR, detectChannel, mergeHits, releaseDetector } from './detect'
 const send = (message:DetectorMessage) => self.postMessage(message)
-self.onmessage = (event: MessageEvent<{ channels: Float32Array[] }>) => {
+self.onmessage = (event: MessageEvent<{ channels: Float32Array[]; hitSensitivity?: number }>) => {
   const started = performance.now()
   try {
     const channels = event.data.channels
@@ -12,7 +13,7 @@ self.onmessage = (event: MessageEvent<{ channels: Float32Array[] }>) => {
       const end = Math.min(duration, start + 8), from = Math.max(0, start - 1), to = Math.min(duration, end + 1)
       const chunk: HitMap = {hits:[],lowHits:[]}
       for (const channel of channels) {
-        const result = detectChannel(channel.subarray(Math.round(from * DETECTOR.sampleRate), Math.round(to * DETECTOR.sampleRate)))
+        const result = detectChannel(channel.subarray(Math.round(from * DETECTOR.sampleRate), Math.round(to * DETECTOR.sampleRate)), event.data.hitSensitivity)
         for (const key of ['hits', 'lowHits'] as const) {
           const target = chunk[key]
           for (const t of result[key]) if (t + from >= start && t + from < end) target.push(t + from)
@@ -27,7 +28,7 @@ self.onmessage = (event: MessageEvent<{ channels: Float32Array[] }>) => {
       }
       send({type:'progress',progress:end/duration,analyzedUntil:end,...chunk})
     }
-    send({ type: 'complete', ...timeline, elapsedMs: performance.now() - started, analyzedUntil: duration, detector: DETECTOR })
+    send({ type: 'complete', ...timeline, elapsedMs: performance.now() - started, analyzedUntil: duration, detector: {...DETECTOR, hitSensitivity: transientSensitivity(event.data.hitSensitivity ?? 1), hitThresholds: transientThresholds(event.data.hitSensitivity)} })
   } catch (error) { send({ type: 'error', message: String(error) }) }
   finally { releaseDetector() }
 }
