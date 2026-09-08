@@ -57,10 +57,7 @@ export function SoundConnection({ binding, onChange, effect, values, signals, re
 }) {
   const targets = Object.entries(effect.inputs).filter(([, input]) => input.type === 'range')
   const defaultTarget = targets.find(([, input]) => input.label.toLowerCase() === 'amount')?.[0] ?? 'opacity'
-  const defaultBase = Number(values[defaultTarget] ?? effect.defaultValues[defaultTarget] ?? 0)
-  const descriptor = effect.inputs[defaultTarget]
-  const nearTop = descriptor?.type === 'range' && defaultBase > descriptor.min + .85 * (descriptor.max - descriptor.min)
-  const b: SoundBinding = binding ?? { feature: 'accents', target: defaultTarget, depth: nearTop ? -.65 : .65, decay: .18, enabled: false }
+  const b: SoundBinding = binding ?? { feature: 'accents', target: defaultTarget, depth: .65, decay: .18, enabled: false }
   const target = b.target ?? 'opacity'
   const input = effect.inputs[target]
   const min = input?.type === 'range' ? input.min : 0, max = input?.type === 'range' ? input.max : 1
@@ -71,6 +68,7 @@ export function SoundConnection({ binding, onChange, effect, values, signals, re
   useEffect(() => {
     if (soundDebug.due('binding-ui')) soundDebug.event('binding-ui', { base, binding: b, signals, expectedStrength: live, reducedMotion })
   }, [base, b.feature, b.depth, b.enabled, signals, live, reducedMotion])
+  const trigger = ['accents', 'hits'].includes(b.feature) ? 'on each hit' : 'with the audio'
   const noRoom = (b.depth > 0 && base >= max) || (b.depth < 0 && base <= min)
   return <div className="lf-sound-connection">
     <label className="lf-sound-connect"><AudioLines size={13}/><span>Let sound move {label}</span><input type="checkbox" checked={b.enabled} onChange={e => onChange({...b,enabled:e.target.checked})}/></label>
@@ -78,10 +76,15 @@ export function SoundConnection({ binding, onChange, effect, values, signals, re
       <label>Move <select aria-label="Sound target" value={target} onChange={e => onChange({...b,target:e.target.value})}>{targets.map(([key,v]) => <option key={key} value={key}>{key === 'opacity' ? 'Strength' : v.label}</option>)}</select></label>
       <div className="lf-sound-features" aria-label="Audio attribute">{Object.entries(LABELS).map(([key,label]) => <button key={key} aria-pressed={b.feature===key} onClick={() => onChange({...b,feature:key as SoundBinding['feature']})}>{label}</button>)}</div>
       {['accents','hits'].includes(b.feature) && <><p>SuperFlux-detected attacks{b.feature === 'accents' ? ' in low-pass audio' : ''}. Low hits can include bass notes; they are not isolated kick drums.</p><label>Decay <input aria-label="Hit decay" type="range" min="0.05" max="1" step="0.01" value={b.decay ?? .18} onChange={e => onChange({...b,decay:Number(e.target.value)})}/><output>{Math.round((b.decay ?? .18)*1000)} ms</output></label></>}
+      <div className="lf-sound-features" role="group" aria-label="Sound direction">
+        <button type="button" aria-pressed={b.depth >= 0} disabled={b.depth === 0} onClick={() => onChange({...b,depth:Math.abs(b.depth)})}>↑ Increase with sound</button>
+        <button type="button" aria-pressed={b.depth < 0} disabled={b.depth === 0} onClick={() => onChange({...b,depth:-Math.abs(b.depth)})}>↓ Decrease with sound</button>
+      </div>
+      <p>{b.depth < 0 ? `${label} dips ${trigger}, then returns to your resting value.` : `${label} rises ${trigger}, then returns to your resting value.`}</p>
       <label className="lf-sound-depth">Response <output>{b.depth > 0 ? '+' : ''}{Math.round(b.depth*100)}%</output><input aria-label="Sound response depth" type="range" min="-1" max="1" step="0.01" value={b.depth} onChange={e => onChange({...b,depth:Number(e.target.value)})}/></label>
       <div className="lf-sound-strength" aria-label={`Resting ${label} ${base.toFixed(3)}; live ${live.toFixed(3)}`}><i style={{left:`${percent(base)}%`}}/><b style={{left:`${percent(live)}%`}}/></div>
       <p>Resting {base.toFixed(3)} <span>Live {live.toFixed(3)}</span></p>
-      {noRoom && <p className="lf-sound-error">No room in this direction. Reverse the response or adjust the resting strength.</p>}
+      {noRoom && <p className="lf-sound-error">No room in this direction. Choose the other direction or adjust the resting value.</p>}
     </>}
   </div>
 }

@@ -32,3 +32,8 @@
 Follow README for install and development commands. Open the editor at `http://127.0.0.1:3012/?debug=1`, select Chromatic Aberration, enable its sound connection, and use Low hits → Amount.
 
 Run `npm test -- --runInBand` and `npm run build`. The detector browser harness is `/tests/browser/superflux.html`; its optional `asset` query accepts the generated `/dist/assets/onsets.worker.<hash>.js` path to test the packaged worker. Native meter and renderer harnesses remain under `tests/browser/`.
+
+## Direction control
+
+- Added per-effect Increase with sound / Decrease with sound buttons using the existing signed response depth. Switching preserves magnitude, target, and decay; saved connections retain their direction. New connections default to increasing.
+- Browser check: Chromatic Aberration toggled +65% → −65% → +65%, with resting Amount unchanged at 0.15. Production build passed. Set resting Amount to zero for a hit-triggered burst.
