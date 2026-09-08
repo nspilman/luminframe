@@ -88,3 +88,10 @@ Run `npm test -- --runInBand` and `npm run build`. The detector browser harness 
 - Adjustments coalesce for 400 ms, cancel obsolete analysis, clear stale maps, and reanalyze without restarting playback. Stop cancels pending changes. Reanalysis currently fetches/decodes again; hit-driven effects wait for new coverage, including Low hits while its unchanged analysis is recomputed.
 - Verified: 62 suites / 498 tests / one snapshot passed; production build passed. Native SuperFlux synthetic amplitude sweep detected 0 / 1 / 6 attacks at 0.25× / 1× / 4×, with identical Low hits timestamps. Normal editor Hits control rendered at 1× and a native slider click updated application state to 2.15×. Preference persistence, coalescing, cancellation on stop, and worker option forwarding are covered by tests.
 - Added a repeatable browser fixture at /tests/browser/transient.html and a sixth Playwright contract. The fixture ran in the in-app browser; unattended Playwright execution remains unverified. Real-song precision at different sensitivities still needs listening. Local only; no deployment.
+
+
+## Two modes and compositions — step 1
+
+- Image (`/`) and Music (`/music`) now have explicit navigation. They share the mounted editor and authored effect stack; the music surface and sound controls appear only in Music. Leaving Music disposes its audio session and detaches live modulation without deleting effect connections.
+- Alexander-inspired review: two clear entrances strengthen the user's sense of place while one underlying editor avoids competing copies of the same work. Switching modes preserves the photo and effects. The sound ON/OFF control remains an instrument control within Music, rather than the only way to discover the mode.
+- Composition persistence is the next step; mode separation alone does not complete the goal.

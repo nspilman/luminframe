@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useMemo } from 'react'
+import { useCallback, useMemo, useEffect } from 'react'
 import { useLocation } from 'react-router-dom'
 import { HeaderBar } from '@/components/header-bar'
 import { CanvasWorkspace } from '@/components/CanvasWorkspace'
@@ -31,8 +31,10 @@ export function ClientApp(): JSX.Element {
   const onCreate = isCreatePath(pathname)
   // The editor is the fallback room for any unclaimed path, so every other
   // room must subtract itself here or the editor renders beneath it.
+  const onMusic = pathname === '/music'
   const onEditor = !onGallery && !onImage && !onCreate
-  const { audio: sound, enabled: soundEnabled, setEnabled: setSoundEnabled, reducedMotion, setReducedMotion } = useEditorSound(onEditor)
+  const { audio: sound, enabled: soundEnabled, setEnabled: setSoundEnabled, reducedMotion, setReducedMotion } = useEditorSound(onMusic)
+  useEffect(() => { setSoundEnabled(onMusic) }, [onMusic])
 
   // Keep share metadata in step with the URL. The shell owns every route except
   // the image page, which refines its own once its record loads — so this defers
@@ -139,7 +141,7 @@ export function ClientApp(): JSX.Element {
           a real, bookmarkable address. */}
       <div className={onEditor ? 'flex min-h-0 flex-1 flex-col md:flex-row' : 'hidden'}>
         <EditorSidebar
-          soundControl={soundEnabled && effect?.inputs.opacity?.type === 'range' ? <SoundConnection binding={draftSound} onChange={setDraftSound} effect={effect} values={varValues} signals={sound.snapshot.signals} reducedMotion={reducedMotion} hitSensitivity={sound.snapshot.hitSensitivity} onHitSensitivity={sound.session.setHitSensitivity}/> : undefined}
+          soundControl={onMusic && soundEnabled && effect?.inputs.opacity?.type === 'range' ? <SoundConnection binding={draftSound} onChange={setDraftSound} effect={effect} values={varValues} signals={sound.snapshot.signals} reducedMotion={reducedMotion} hitSensitivity={sound.snapshot.hitSensitivity} onHitSensitivity={sound.session.setHitSensitivity}/> : undefined}
           source={source}
           registry={registry}
           customEffects={customEffects}
@@ -171,12 +173,12 @@ export function ClientApp(): JSX.Element {
             (order-1) and stays stuck to the top while the tools scroll beneath
             it — the subject is the constant, the controls pass by. */}
         <div className="sticky top-0 z-10 order-1 min-h-0 md:static md:order-none md:flex-1 flex flex-col">
-          <SoundPlayer audio={sound} enabled={soundEnabled} onEnabled={setSoundEnabled} reducedMotion={reducedMotion} onReducedMotion={setReducedMotion}/>
+          {onMusic && <SoundPlayer audio={sound} enabled={soundEnabled} onEnabled={setSoundEnabled} reducedMotion={reducedMotion} onReducedMotion={setReducedMotion}/>}
           <div className="h-[45vh] md:h-auto md:min-h-0 md:flex-1">
             <CanvasWorkspace
               ref={canvasRef}
               dimensions={aspectRatioArray}
-              expanded={soundEnabled}
+              expanded={onMusic}
               hasImage={hasImage}
               sourceUrl={sourceUrl}
               isLoadingImage={isLoadingImage}

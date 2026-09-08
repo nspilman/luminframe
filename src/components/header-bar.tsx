@@ -6,7 +6,8 @@ import { AtprotoSession } from '@/hooks/useAtprotoSession'
 import { CREATE_ROOT, GALLERY_ROOT } from '@/lib/galleryRoute'
 
 const NAV: { to: string; label: string; end: boolean }[] = [
-  { to: '/', label: 'Editor', end: true },
+  { to: '/', label: 'Image', end: true },
+  { to: '/music', label: 'Music', end: true },
   { to: CREATE_ROOT, label: 'Shader Editor', end: false },
   { to: GALLERY_ROOT, label: 'Gallery', end: false },
 ]
@@ -18,7 +19,7 @@ interface HeaderBarProps {
 export function HeaderBar({ session }: HeaderBarProps) {
   return (
     <header className="relative z-50 border-b border-zinc-800/50 bg-black/20 backdrop-blur-xl p-4">
-      <div className="container mx-auto flex items-center justify-between">
+      <div className="container mx-auto flex flex-wrap gap-2 items-center justify-between">
         {/* On a phone the header keeps only what identifies and navigates: the
             mark, the two views, sign-in. The wordmark and the GitHub label
             return as the width affords them. */}
@@ -29,7 +30,7 @@ export function HeaderBar({ session }: HeaderBarProps) {
           </h1>
         </div>
 
-        <nav className="flex items-center gap-2 md:gap-4">
+        <nav className="flex flex-wrap items-center gap-2 md:gap-4">
           <div className="flex gap-1 rounded-md border border-zinc-800 bg-zinc-900/50 p-1">
             {NAV.map((item) => (
               <NavLink
