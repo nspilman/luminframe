@@ -1,0 +1,46 @@
+# Image and Music: one workspace, two intentions
+
+Image is the existing photo editor. Music opens the same photo and effect stack
+as an audiovisual composition, with its transport, audio connections, expanded
+surface, and named composition controls. Switching away stops audio and retains
+authored work. There is one renderer and one edit pipeline.
+
+A composition v1 is a named, versioned document. It holds the existing editor
+snapshot v4 (embedded photo assets, ordered effects, hidden state, parameters,
+sound connections, and the active draft), plus a public plyr track ID and title,
+volume, continuous sensitivity, transient sensitivity, and reduced motion. It
+contains no audio samples and never automatically starts playback on restoration.
+Effect identifiers remain references: missing effects cause opening to fail before
+changing the workspace. Embedded shader definitions and migration between changed
+versions of custom shaders are not yet supported.
+
+Local Save composition commits a complete document to IndexedDB. Export backup
+produces the same document as JSON, including the photo; Import validates before
+restoring it. Local data belongs to this browser/origin and may be evicted or
+cleared, so a portable backup matters. The limit is 32 MiB per document.
+
+## AT Protocol boundary
+
+`lexicons/com/luminframe/composition.json` defines a separate record containing a
+name, version, and application/json blob for the composition document. The
+rendered image record remains unchanged. A blob allows the self-contained assets
+to stay outside the record-size budget and avoids losing image-valued parameters.
+A public song reference is attribution and a locator, not an audio license or copy.
+
+The lexicon is a proposed local schema, not registered or published. Authenticated
+upload, remote listing/opening, OAuth scope changes, and lexicon authority checks
+must be verified before enabling public composition publishing. Local saving and
+portable backup do not require that external step.
+
+## Alexander-inspired review log
+
+1. Two entrances: Image and Music make the user's intention visible. One mounted
+   workspace preserves continuity; switching modes does not fork the photo.
+2. A composition has a name and a home: save/open belongs beside music controls,
+   separate from rendered-image publication. Store full authored state, including
+   the draft. Missing dependencies are visible, never silently erased. Music waits
+   for a deliberate Play action. Local storage has a portable escape route.
+
+Each step is reviewed through Alexander's principles, not attributed as a literal
+review by Christopher Alexander. Browser persistence and mode-switch verification
+remain required before declaring the user goal complete.

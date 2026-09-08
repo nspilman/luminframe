@@ -22,6 +22,7 @@ import {
   canRedo,
 } from '@/lib/history'
 import {
+  SerializedSession,
   serializeSession,
   deserializeSession,
   saveEditorSession,
@@ -497,6 +498,26 @@ export function useShaderEditor(registry: EffectRegistry, registryReady: boolean
     [hasImage, cancelEdit]
   )
 
+  const captureComposition = useCallback(async () => {
+    if (!source) throw new Error('Choose a photo before saving a composition.')
+    return serializeSession({ source, selectedShader, draftVars: varValues, draftSound, editingIndex, effects: pipeline.effects })
+  }, [source, selectedShader, varValues, draftSound, editingIndex, pipeline.effects])
+
+  const restoreComposition = useCallback(async (document: SerializedSession) => {
+    const keys = [...document.effects.map(e => e.type), ...(document.selectedShader ? [document.selectedShader] : [])]
+    const missing = keys.filter(key => !(key in registry))
+    if (missing.length) throw new Error(`This composition needs unavailable effects: ${[...new Set(missing)].join(', ')}. Your current work was kept.`)
+    const restored = await deserializeSession(document)
+    setSource(restored.source)
+    setRemixParent(null)
+    pendingRecipeRef.current = null
+    setSelectedShader(restored.selectedShader)
+    setVarValues(restored.draftVars)
+    setDraftSound(restored.draftSound)
+    setEditingIndex(restored.editingIndex ?? null)
+    setHistory(initHistory(restored.effects.reduce((p,e) => p.append(e.type,e.params,e.hidden,e.sound),EditPipeline.empty())))
+  }, [registry])
+
   return {
     canvasRef,
     selectedShader,
@@ -540,5 +561,7 @@ export function useShaderEditor(registry: EffectRegistry, registryReady: boolean
     remixParent,
     handleCanvasResize,
     captureSession,
+    captureComposition,
+    restoreComposition,
   }
 }

@@ -1,0 +1,22 @@
+{
+  "lexicon": 1,
+  "id": "com.luminframe.composition",
+  "defs": {
+    "main": {
+      "type": "record",
+      "key": "tid",
+      "description": "A reusable music animation composition, separate from a rendered com.luminframe.image. The versioned document contains source images, effect references and parameters, sound connections, and playback preferences. Referenced audio is not uploaded.",
+      "record": {
+        "type": "object",
+        "required": ["name", "document", "documentVersion", "createdAt"],
+        "properties": {
+          "name": {"type": "string", "maxLength": 100},
+          "documentVersion": {"type": "integer", "minimum": 1, "maximum": 1},
+          "document": {"type": "blob", "accept": ["application/json"], "maxSize": 33554432},
+          "track": {"type": "string", "format": "uri", "maxLength": 2048, "description": "Optional public plyr.fm track reference; never an expiring stream URL."},
+          "createdAt": {"type": "string", "format": "datetime"}
+        }
+      }
+    }
+  }
+}
