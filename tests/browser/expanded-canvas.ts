@@ -1,3 +1,4 @@
+import chromaticBody from '../../effects/chromatic-aberration/body.glsl?raw'
 import { ThreeJSRenderingAdapter } from '../../src/infrastructure/adapters/ThreeJSRenderingAdapter'
 import { Image as SourceImage } from '../../src/domain/models/Image'
 import { Dimensions } from '../../src/domain/value-objects/Dimensions'
@@ -23,5 +24,18 @@ document.querySelector<HTMLButtonElement>('#run')!.onclick = async () => {
   check((await sample(52))[0]>240 && (await sample(20))[3]===0,'Second pass preserves spill and photo coordinates')
   await renderer.exportAtSourceSize(async exported => { check(exported.width===32 && exported.height===32,'Still export retains source dimensions') })
   check(canvas.width===64 && (await sample(52))[0]>240,'Preview restored after export')
+  renderer.updateDimensions(new Dimensions(320,64))
+  const chromatic = createShaderRecord({name:'Chromatic regression',variables:[createShaderVariable('imageTexture').asImage('Image'),createShaderVariable('amount').asRange('Amount',.15,0,.6,.005)],body:chromaticBody})
+  const extents:number[] = []
+  for (const amount of [0,.05,.15,.3,.6]) {
+   renderer.renderChain(source,[{effect:chromatic,params:{opacity:1,amount}}],[32,32])
+   const img=new Image();img.src=canvas.toDataURL();await img.decode()
+   const c=document.createElement('canvas');c.width=320;c.height=64;const ctx=c.getContext('2d')!;ctx.drawImage(img,0,0)
+   const row=ctx.getImageData(0,32,320,1).data
+   let right=191; for(let x=192;x<320;x++) if(row[x*4]>30) right=x
+   extents.push(right-191)
+  }
+  check(extents[0]===0 && extents.every((v,i)=>i===0 || v>extents[i-1]) && extents[4]<25,`Real Chromatic shader fringe grows monotonically with Amount: ${extents.join(', ')} px`)
+
  } catch(e) { checks.push(String(e)) } finally { renderer.dispose(); results.textContent=checks.join('\n') }
 }

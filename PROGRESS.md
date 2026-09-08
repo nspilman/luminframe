@@ -43,3 +43,10 @@ Run `npm test -- --runInBand` and `npm run build`. The detector browser harness 
 - Sound mode now fills the available workspace with its effect surface while preserving the original photo contain fit. Source samples outside the photo are transparent; intermediate and feedback sampling use the expanded surface coordinates. Compare covers the expanded surface and shows the original at the same size. Downloads retain existing framing.
 - Native GPU harness `/tests/browser/expanded-canvas.html`: five checks passed for unchanged photo size, displacement beyond the photo edge, two-pass coordinate preservation, source-sized still export, and restored expanded preview after export. Full suite: 56 suites, 476 tests, one snapshot passed; production build passed.
 - Extra room is limited to the existing workspace; a photo that fills one axis still reaches that workspace boundary. Arbitrary custom shader sampling through aliases or other sampling functions is not rewritten by this integration.
+
+## Chromatic spill correction
+
+- The initial expanded surface evaluated nonlinear shader coordinates outside the photo domain. Chromatic Aberration’s cubic displacement folded back through the image there, causing excessive fringes and an inverted apparent Amount response.
+- Expanded sampling now continues the displacement evaluated at the nearest photo edge; coordinates inside the photo are unchanged. The shared renderer correction also applies to saved copies of this shader.
+- Native GPU regression now uses the actual built-in Chromatic body: Amount 0 / 0.05 / 0.15 / 0.3 / 0.6 produced exterior fringe widths 0 / 2 / 5 / 10 / 19 pixels on a 64-pixel photo in a 320-pixel workspace. All six GPU checks passed; production build passed.
+- Full regression suite: 56 suites, 476 tests, one snapshot passed.
