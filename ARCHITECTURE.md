@@ -702,3 +702,19 @@ cancels pending timers. Playback is untouched. Hit maps are temporarily unavaila
 while reanalysis catches up; encoded audio is fetched and decoded again under the
 existing limits. There is no retained decoded-audio cache. Diagnostics include the
 selected sensitivity; worker metadata records the effective thresholds.
+
+
+### 38. Two Intentions, One Workbench
+
+Image and Music are explicit routes over one mounted editor. Only Music owns an
+active listening session and expanded sound surface. Switching modes retains
+source and authored effects; leaving Music disposes audio. Image publishing still
+means a rendered image. Music composition saving means reusable authored state.
+
+A composition document owns a named editor snapshot and music preferences. The
+session serializer continues to own typed parameters and deduplicated photo assets;
+IndexedDB owns durable local transactions. Portable JSON uses the same validated
+document, not a second serialization. Restoration waits for effect-library loading,
+fails on missing effects, and never autoplays. The proposed composition lexicon
+references a versioned JSON blob to keep floats and embedded assets outside the
+AT record data model. See docs/compositions.md for public integration boundaries.

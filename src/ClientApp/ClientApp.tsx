@@ -180,6 +180,7 @@ export function ClientApp(): JSX.Element {
           {onMusic && <SoundPlayer audio={sound} enabled={soundEnabled} onEnabled={setSoundEnabled} reducedMotion={reducedMotion} onReducedMotion={setReducedMotion}/>}
           <div className="h-[45vh] md:h-auto md:min-h-0 md:flex-1">
             <CanvasWorkspace
+              mode={onMusic ? 'music' : 'image'}
               ref={canvasRef}
               dimensions={aspectRatioArray}
               expanded={onMusic}

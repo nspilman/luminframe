@@ -33,3 +33,9 @@ test('transient sensitivity changes real detector events while preserving Low hi
   await page.getByRole('button', { name: 'Run transient checks' }).click()
   await expect(page.locator('#results')).toContainText('PASS sensitivity counts', { timeout: 60000 })
 })
+
+test('composition persists complete authored state through native storage and portable JSON',async({page})=>{
+ await page.goto('/tests/browser/composition.html')
+ await page.getByRole('button',{name:'Run composition checks'}).click()
+ await expect(page.locator('#results')).toContainText('PASS native IndexedDB', {timeout:30000})
+})

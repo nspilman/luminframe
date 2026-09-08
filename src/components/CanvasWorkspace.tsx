@@ -18,6 +18,7 @@ import { SAMPLE_IMAGE_URL } from '@/lib/sampleImage'
 
 interface CanvasWorkspaceProps {
   dimensions: [number, number]
+  mode?: 'image' | 'music'
   expanded?: boolean
   hasImage: boolean
   sourceUrl: string | null
@@ -36,7 +37,7 @@ interface CanvasWorkspaceProps {
  * Handles the rendering area and save controls.
  */
 export const CanvasWorkspace = forwardRef<HTMLCanvasElement, CanvasWorkspaceProps>(
-  ({ dimensions, expanded = false, hasImage, sourceUrl, isLoadingImage, loadError = null, isSignedIn, publish, onDownload, onImageDrop, onCanvasResize }, ref) => {
+  ({ dimensions, mode = 'image', expanded = false, hasImage, sourceUrl, isLoadingImage, loadError = null, isSignedIn, publish, onDownload, onImageDrop, onCanvasResize }, ref) => {
     // Press-and-hold the compare button to swap the live render for the
     // untouched source — a glance back at where the edit started.
     const [isComparing, setIsComparing] = useState(false)
@@ -131,10 +132,9 @@ export const CanvasWorkspace = forwardRef<HTMLCanvasElement, CanvasWorkspaceProp
             <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/60 to-black/40" />
             <div className="relative max-w-md space-y-6 text-center">
               <div className="space-y-2">
-                <h2 className="text-2xl font-semibold text-white">Edit a photo with live looks</h2>
+                <h2 className="text-2xl font-semibold text-white">{mode === 'music' ? 'Let a photo move with music' : 'Edit a photo with live looks'}</h2>
                 <p className="text-sm leading-relaxed text-zinc-300">
-                  Stack shader effects on any image in real time — then save it to your own
-                  repo on the AT&nbsp;Protocol, yours to keep, share, and remix.
+                  {mode === 'music' ? 'Choose a photo, find a song, and connect sound to your effects. Save the whole composition to return to it later.' : 'Stack shader effects on any image in real time — then save it to your own repo on the AT Protocol, yours to keep, share, and remix.'}
                 </p>
               </div>
               <div className="flex flex-col items-center gap-3">
@@ -213,8 +213,8 @@ export const CanvasWorkspace = forwardRef<HTMLCanvasElement, CanvasWorkspaceProp
             <Button
               onClick={handleDownloadClick}
               disabled={downloading}
-              aria-label="Download"
-              title="Download"
+              aria-label={mode === 'music' ? 'Export resting image' : 'Download'}
+              title={mode === 'music' ? 'Export without sound modulation' : 'Download'}
               className="bg-violet-600 hover:bg-violet-700 text-white"
             >
               {downloading ? (
@@ -225,7 +225,7 @@ export const CanvasWorkspace = forwardRef<HTMLCanvasElement, CanvasWorkspaceProp
               ) : (
                 <>
                   <Download className="h-4 w-4 sm:mr-2" />
-                  <span className="hidden sm:inline">Download</span>
+                  <span className="hidden sm:inline">{mode === 'music' ? 'Export image' : 'Download'}</span>
                 </>
               )}
             </Button>
@@ -235,7 +235,7 @@ export const CanvasWorkspace = forwardRef<HTMLCanvasElement, CanvasWorkspaceProp
               className="bg-zinc-900/50 hover:bg-zinc-900/70"
             >
               <Send className="w-4 h-4 mr-2" />
-              Save
+              {mode === 'music' ? 'Publish image' : 'Save'}
             </Button>
           </div>
         )}

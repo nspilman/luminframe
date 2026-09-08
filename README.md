@@ -6,10 +6,10 @@ stack real-time WebGL effects on it, and publish the result to the AT Protocol
 
 ![Luminframe Screenshot](public/luminframe-ui.png)
 
-## Sound mode (local integration)
+## Image and Music modes (local integration)
 
-Load a photo or use **Try a sample**, turn on **Sound** above the canvas, and search
-plyr.fm for a public song. Enable **Let sound move Amount** on Chromatic Aberration,
+Choose **Image** for photo editing or **Music** (`/music`) for sound-driven animation.
+Load a photo or use **Try a sample**, then search plyr.fm for a public song. Enable **Let sound move Amount** on Chromatic Aberration,
 or choose a numeric target on another effect. **Hits** and **Low hits** use
 **Essentia.js 0.1.3 / SuperFlux**; Energy and frequency bands remain continuous meters.
 Choose a direction and **Peak** value; the authored slider remains the resting value.
@@ -22,6 +22,14 @@ connection; existing saved responses retain their previous behavior until edited
 original calibration). Higher values catch subtler attacks. This saved listening
 preference is shared by all Hits connections; Low hits retains its calibration.
 Changes reanalyze after 400 ms without further adjustment while playback continues.
+
+In Music, name your work and choose **Save composition**. **Open saved** restores
+it after reload, including the photo, effect stack, active draft, sound mappings,
+and music preferences. **Save a copy** creates another composition. **Export backup**
+and **Import backup** provide portable JSON files; browser storage is local and
+can be cleared. Saved songs wait for **Play saved song**. Image exports do not
+include music modulation. See [composition architecture](docs/compositions.md)
+for the separate proposed AT Protocol lexicon and current limits.
 
 Detection runs locally in a cancellable Web Worker, separate from drawing. The song is
 fetched for analysis and decoded to 44.1 kHz by Web Audio; eight-second sections with

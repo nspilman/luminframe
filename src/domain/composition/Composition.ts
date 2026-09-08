@@ -1,3 +1,5 @@
+import { readSoundBinding } from '@/lib/editorSession'
+import { readGesture } from '@/domain/audio/SoundGesture'
 import type { SerializedSession } from '@/lib/editorSession'
 
 export const COMPOSITION_TYPE = 'com.luminframe.composition'
@@ -39,6 +41,23 @@ export function readComposition(value: unknown): Composition {
       !Number.isFinite(m.volume) || m.volume < 0 || m.volume > 1 ||
       !Number.isFinite(m.sensitivity) || m.sensitivity < .25 || m.sensitivity > 4 ||
       !Number.isFinite(m.hitSensitivity) || m.hitSensitivity < .25 || m.hitSensitivity > 4) fail()
+  const validVars = (vars:unknown) => {
+    if (!vars || typeof vars !== 'object' || Array.isArray(vars) || Object.keys(vars).length > 200) return false
+    return Object.values(vars).every((v:any) => {
+      if (!v || typeof v !== 'object') return false
+      if (v.t === 'null') return true
+      if (v.t === 'num') return typeof v.v === 'number' && Number.isFinite(v.v)
+      if (v.t === 'bool') return typeof v.v === 'boolean'
+      if (v.t === 'str') return typeof v.v === 'string' && v.v.length <= 100000
+      if (v.t === 'imageRef') return e.images.some(i => i.id === v.id)
+      if (['color','numArr','f32'].includes(v.t)) return Array.isArray(v.v) && v.v.length <= 100000 && (v.t !== 'color' || v.v.length === 3) && v.v.every((n:unknown)=>typeof n === 'number' && Number.isFinite(n))
+      return false
+    })
+  }
+  const validSound = (sound:any) => sound === undefined || (!!readSoundBinding(sound) &&
+    (sound.gesture === undefined || !!readGesture(sound.gesture)) &&
+    (sound.peak === undefined || Number.isFinite(sound.peak)))
+  if (!validVars(e.draft) || !validSound(e.draftSound) || e.effects.some(step => !validVars(step.params) || !validSound(step.sound))) fail()
   return c
 }
 export function compositionJson(c: Composition): string {

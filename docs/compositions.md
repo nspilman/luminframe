@@ -42,5 +42,10 @@ portable backup do not require that external step.
    for a deliberate Play action. Local storage has a portable escape route.
 
 Each step is reviewed through Alexander's principles, not attributed as a literal
-review by Christopher Alexander. Browser persistence and mode-switch verification
-remain required before declaring the user goal complete.
+review by Christopher Alexander. Browser persistence and mode-switch verification passed for the local workflow;
+see PROGRESS.md for the evidence and limitations.
+
+3. Faithful reopening: typed parameters and gestures are checked before replacing
+   work. Image actions are labeled separately in Music. The native round trip
+   verifies the source and full authored state, and mode switching leaves the
+   applied stack intact. The public lexicon boundary remains explicit and inactive.

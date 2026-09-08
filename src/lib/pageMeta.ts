@@ -185,6 +185,8 @@ export function staticPageMeta(pathname: string, url: string): PageMeta {
   }
   const p = pathname.replace(/\/+$/, '') || '/'
 
+  if (p === '/music') return { ...base, title: 'Music — Luminframe', description: 'Compose photo effects that respond to music. Save your composition and return to it later.' }
+
   if (p === '/gallery' || p.startsWith('/gallery/')) {
     const mine = p === '/gallery/mine'
     return {

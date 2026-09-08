@@ -15,3 +15,9 @@ test('rejects unsupported versions, remote image fetches and invalid music setti
  expect(()=>readComposition({...c,music:{...c.music,hitSensitivity:Infinity}})).toThrow()
  expect(()=>readComposition({...c,music:{...c.music,trackId:'../private'}})).toThrow()
 })
+
+test('malformed typed parameters and gestures fail instead of silently losing authored behavior',()=>{
+ const c=document()
+ expect(()=>readComposition({...c,editor:{...c.editor,draft:{amount:{t:'num',v:NaN}}}})).toThrow()
+ expect(()=>readComposition({...c,editor:{...c.editor,draftSound:{feature:'hits',depth:.5,enabled:true,gesture:{attack:-1}}}})).toThrow()
+})

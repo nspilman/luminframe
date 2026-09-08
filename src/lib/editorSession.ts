@@ -79,7 +79,7 @@ export interface EditorSessionState {
 }
 
 /** Reject malformed stored connections; never let invalid numbers enter modulation. */
-function readSoundBinding(value: unknown): SoundBinding | undefined {
+export function readSoundBinding(value: unknown): SoundBinding | undefined {
   if (!value || typeof value !== 'object') return undefined
   const binding = value as SoundBinding
   if (!['level', 'bass', 'mids', 'highs', 'accents', 'hits'].includes(binding.feature) ||
