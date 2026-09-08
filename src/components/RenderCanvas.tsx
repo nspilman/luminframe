@@ -5,6 +5,7 @@ import { containFit } from '@/lib/containFit';
 interface RenderCanvasProps {
   dimensions: [number, number];
   className?: string;
+  expanded?: boolean;
   onCanvasResize?: (dimensions: Dimensions) => void;
   // When set, an image drawn over the canvas at the same box — used by
   // hold-to-compare to show the untouched source in place of the render.
@@ -20,14 +21,14 @@ interface RenderCanvasProps {
  * for crisp output), and the hold-to-compare overlay.
  */
 export const RenderCanvas = forwardRef<HTMLCanvasElement, RenderCanvasProps>(
-  ({ dimensions, className = '', onCanvasResize, overlayUrl = null }, ref) => {
+  ({ dimensions, className = '', onCanvasResize, overlayUrl = null, expanded = false }, ref) => {
     const [imageWidth, imageHeight] = dimensions;
     const containerRef = useRef<HTMLDivElement>(null);
     const lastBufferRef = useRef<{ width: number; height: number } | null>(null);
     const onCanvasResizeRef = useRef(onCanvasResize);
 
     // The letterboxed CSS size the canvas is displayed at; the drawing buffer is
-    // this × devicePixelRatio. Null until the container has been measured.
+    // the photo keeps this fit even when the effect surface fills the container.
     const [displaySize, setDisplaySize] = useState<{ width: number; height: number } | null>(null);
 
     useEffect(() => {
@@ -50,12 +51,13 @@ export const RenderCanvas = forwardRef<HTMLCanvasElement, RenderCanvasProps>(
         const fit = containFit(rect.width, rect.height, imageWidth, imageHeight);
         if (fit.width <= 0 || fit.height <= 0) return;
         setDisplaySize({ width: fit.width, height: fit.height });
+        const surface = expanded ? rect : fit;
 
-        // Drawing buffer = displayed CSS size × devicePixelRatio → crisp on
-        // HiDPI, and its ratio equals the image ratio so nothing is distorted.
+        // Expanded preview uses the whole workspace. The renderer maps photo UVs
+        // independently, keeping the original contain fit unchanged.
         const dpr = window.devicePixelRatio || 1;
-        const bufferWidth = Math.round(fit.width * dpr);
-        const bufferHeight = Math.round(fit.height * dpr);
+        const bufferWidth = Math.round(surface.width * dpr);
+        const bufferHeight = Math.round(surface.height * dpr);
         if (lastBufferRef.current?.width === bufferWidth && lastBufferRef.current?.height === bufferHeight) {
           return;
         }
@@ -70,7 +72,7 @@ export const RenderCanvas = forwardRef<HTMLCanvasElement, RenderCanvasProps>(
       const observer = new ResizeObserver(measure);
       observer.observe(container);
       return () => observer.disconnect();
-    }, [ref, imageWidth, imageHeight]);
+    }, [ref, imageWidth, imageHeight, expanded]);
 
     return (
       <div
@@ -79,15 +81,18 @@ export const RenderCanvas = forwardRef<HTMLCanvasElement, RenderCanvasProps>(
       >
         <div
           className="relative"
-          style={{ width: displaySize?.width ?? 0, height: displaySize?.height ?? 0 }}
+          style={{ width: expanded ? '100%' : displaySize?.width ?? 0, height: expanded ? '100%' : displaySize?.height ?? 0 }}
         >
           <canvas ref={ref} className={`block h-full w-full ${className}`} style={{ display: 'block' }} />
           {overlayUrl && (
+            <div className="absolute inset-0 flex items-center justify-center bg-black">
             <img
               src={overlayUrl}
               alt="Original source"
-              className="absolute inset-0 block h-full w-full"
+              className="block"
+              style={{ width: displaySize?.width ?? 0, height: displaySize?.height ?? 0 }}
             />
+            </div>
           )}
         </div>
       </div>

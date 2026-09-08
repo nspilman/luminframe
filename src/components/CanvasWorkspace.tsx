@@ -17,6 +17,7 @@ import { SAMPLE_IMAGE_URL } from '@/lib/sampleImage'
 
 interface CanvasWorkspaceProps {
   dimensions: [number, number]
+  expanded?: boolean
   hasImage: boolean
   sourceUrl: string | null
   isLoadingImage: boolean
@@ -34,7 +35,7 @@ interface CanvasWorkspaceProps {
  * Handles the rendering area and save controls.
  */
 export const CanvasWorkspace = forwardRef<HTMLCanvasElement, CanvasWorkspaceProps>(
-  ({ dimensions, hasImage, sourceUrl, isLoadingImage, loadError = null, isSignedIn, publish, onDownload, onImageDrop, onCanvasResize }, ref) => {
+  ({ dimensions, expanded = false, hasImage, sourceUrl, isLoadingImage, loadError = null, isSignedIn, publish, onDownload, onImageDrop, onCanvasResize }, ref) => {
     // Press-and-hold the compare button to swap the live render for the
     // untouched source — a glance back at where the edit started.
     const [isComparing, setIsComparing] = useState(false)
@@ -102,6 +103,7 @@ export const CanvasWorkspace = forwardRef<HTMLCanvasElement, CanvasWorkspaceProp
           <RenderCanvas
             ref={ref}
             dimensions={dimensions}
+            expanded={expanded}
             onCanvasResize={onCanvasResize}
             overlayUrl={isComparing ? sourceUrl : null}
           />

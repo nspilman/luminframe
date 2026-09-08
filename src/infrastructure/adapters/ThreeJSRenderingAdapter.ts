@@ -11,6 +11,8 @@ import { chainIsAnimated } from '@/lib/shaders/animation';
 import { Color } from '@/domain/value-objects/Color';
 import { TextureAdapter } from './TextureAdapter';
 import { renderTextCanvas } from '@/lib/text/textTexture';
+import { containFit } from '@/lib/containFit';
+import { extendEffectSampling } from '@/shaders/extendEffectSampling';
 import { shaderBuilder } from '@/shaders/shaderBuilder';
 import { planPasses } from './renderChainPlan';
 import { scaleToLongestSide } from '@/lib/exportCanvasForUpload';
@@ -306,9 +308,10 @@ export class ThreeJSRenderingAdapter implements RenderingPort {
   private getVertexShader(): string {
     return `
       varying vec2 vUv;
+      uniform vec2 lfCanvasScale;
 
       void main() {
-        vUv = uv;
+        vUv = (uv - 0.5) * lfCanvasScale + 0.5;
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
       }
     `;
@@ -401,6 +404,13 @@ export class ThreeJSRenderingAdapter implements RenderingPort {
         this.passMaterials[i] = cached;
       }
       const material = cached.material;
+      const expanded = !!this.soundInput && !this.capturing;
+      const fit = containFit(this.currentDimensions.width, this.currentDimensions.height, sourceSize[0], sourceSize[1]);
+      material.uniforms.lfCanvasScale.value.set(
+        expanded && fit.width ? this.currentDimensions.width / fit.width : 1,
+        expanded && fit.height ? this.currentDimensions.height / fit.height : 1);
+      material.uniforms.lfExpanded.value = expanded;
+      material.uniforms.lfInputIsSurface.value = i > 0;
       material.uniforms.imageTexture.value = inputTexture;
       material.uniforms.resolution.value.set(sourceSize[0], sourceSize[1]);
       material.uniforms.time.value = this.elapsedSeconds();
@@ -572,10 +582,13 @@ export class ThreeJSRenderingAdapter implements RenderingPort {
       uniforms.prevFrame = { value: this.feedbackTexture };
     }
 
-    const fragmentShader = shaderBuilder({
+    uniforms.lfCanvasScale = { value: new THREE.Vector2(1, 1) };
+    uniforms.lfExpanded = { value: false };
+    uniforms.lfInputIsSurface = { value: false };
+    const fragmentShader = extendEffectSampling(shaderBuilder({
       vars: effect.declarationVars,
       getBody: effect.getBody,
-    });
+    }));
 
     return new THREE.ShaderMaterial({
       vertexShader: this.getVertexShader(),

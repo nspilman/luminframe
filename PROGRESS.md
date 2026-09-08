@@ -37,3 +37,9 @@ Run `npm test -- --runInBand` and `npm run build`. The detector browser harness 
 
 - Added per-effect Increase with sound / Decrease with sound buttons using the existing signed response depth. Switching preserves magnitude, target, and decay; saved connections retain their direction. New connections default to increasing.
 - Browser check: Chromatic Aberration toggled +65% → −65% → +65%, with resting Amount unchanged at 0.15. Production build passed. Set resting Amount to zero for a hit-triggered burst.
+
+## Expanded Sound preview
+
+- Sound mode now fills the available workspace with its effect surface while preserving the original photo contain fit. Source samples outside the photo are transparent; intermediate and feedback sampling use the expanded surface coordinates. Compare covers the expanded surface and shows the original at the same size. Downloads retain existing framing.
+- Native GPU harness `/tests/browser/expanded-canvas.html`: five checks passed for unchanged photo size, displacement beyond the photo edge, two-pass coordinate preservation, source-sized still export, and restored expanded preview after export. Full suite: 56 suites, 476 tests, one snapshot passed; production build passed.
+- Extra room is limited to the existing workspace; a photo that fills one axis still reaches that workspace boundary. Arbitrary custom shader sampling through aliases or other sampling functions is not rewritten by this integration.

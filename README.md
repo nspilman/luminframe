@@ -174,3 +174,5 @@ Analysis currently limits encoded files to 64 MB and decoded duration to 15 minu
 A separate analysis fetch/decode costs bandwidth and memory; long songs and mobile
 performance need further profiling. Playback continues if analysis is unavailable.
 Essentia.js is AGPL-3.0; see THIRD_PARTY_NOTICES.md before distributing this integration.
+
+Sound mode uses the full preview workspace for effects while keeping the photo at its usual fitted size. Displaced pixels can enter the surrounding gutters. Still and animation downloads retain their existing framing.

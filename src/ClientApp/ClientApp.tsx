@@ -176,6 +176,7 @@ export function ClientApp(): JSX.Element {
             <CanvasWorkspace
               ref={canvasRef}
               dimensions={aspectRatioArray}
+              expanded={soundEnabled}
               hasImage={hasImage}
               sourceUrl={sourceUrl}
               isLoadingImage={isLoadingImage}
