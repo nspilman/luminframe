@@ -662,3 +662,25 @@ This boundary can later accept stem-derived events without changing effect code.
 Instrument separation, stem selection, alternative retrigger policies, and per-route
 continuous-signal followers remain future work. Low-frequency attacks are not
 presented as isolated kicks.
+
+### 36. One Meaning Across Every View
+
+SoundBinding owns event selection, envelope evaluation, endpoint editing, and
+bounded direction changes. UI components present those rules; renderer diagnostics
+report the same shaped response as the shader receives. Raw band measurements
+remain separately visible. A resting gesture is not evidence of a failed route.
+New connections capture an explicit peak on enable. Existing connections retain
+legacy depth semantics until their peak is edited. When a direction clips at a
+parameter boundary, depth retains the requested excursion so reversal can recover
+it. Changing the peak deliberately resets that excursion.
+
+The complete path remains:
+
+`source/session → shared signals and event ages → per-effect binding → resolved parameter → renderer`
+
+The session owns source lifecycle and cancellation. The binding owns expression.
+The editor owns authored values and persisted connections. The renderer owns GPU
+resources, layout and capture. The UI and bounded diagnostics observe these
+contracts. Future sources supply signals through the session port; future effects
+supply parameter declarations. Neither should introduce an independent detector,
+clock, routing rule, or copy of the authored state.

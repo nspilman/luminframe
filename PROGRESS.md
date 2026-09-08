@@ -72,3 +72,11 @@ Run `npm test -- --runInBand` and `npm run build`. The detector browser harness 
 - Verification: 61 suites / 490 tests / one snapshot passed; production build passed. Native GPU gesture fixture passed rest → peak → hold → decay end → pause → seek with sampled red values 0 / 255 / 255 / 0 / 0 / 255 and unchanged authored shift. In the normal editor, Bloom showed 0.20 s attack, 0.05 s hold, 0.80 s decay, Rounded curve; Apply/reopen retained its 1.05 s shape and Amount resting 0.150 / peak 0.540. Visual layout inspected in the in-app browser.
 - The Playwright suite now includes a fifth gesture fixture; an unattended run remains unverified due to the previously observed standalone Chromium sandbox restriction. This milestone used the in-app browser for the GPU/UI checks.
 - Scope: instrument isolation, stem import, alternate retrigger policies, and independent continuous-signal follower timing are not implemented. No deployment or publication performed.
+
+## Whole-path architecture follow-up
+
+- Audited session lifecycle, shared event timing, per-effect expression, editor persistence, renderer restoration/export, and bounded diagnostics.
+- Consolidated event age/envelope/response selection and endpoint/direction edits in SoundBinding. Preview, rendering, and diagnostics share the shaped-response contract. Stored gestures are validated once when read.
+- New connections capture their absolute peak on enable. Legacy routes remain unchanged. Direction reversal preserves the requested excursion through clipping; a route at a boundary can recover movement. Debug warnings distinguish a resting gesture from a response blocked at a limit.
+- Regression coverage added for resting-value edits, clipped direction reversal, legacy preview/render agreement, and resting-gesture diagnostics. No new dependency or subsystem introduced.
+- Verification: 61 suites / 494 tests / one snapshot and production build passed. Native GPU gesture fixture passed again with 0 / 255 / 255 / 0 / 0 / 255 pixels and unchanged authored value. Local preview restarted on port 3012. Prior platform/source-separation limitations remain; no deployment performed.

@@ -31,8 +31,7 @@ export function effectiveStrength(
 export function effectiveParameter(base: number, binding: SoundBinding | undefined, signals: SoundSignals, min: number, max: number, reducedMotion = false): number {
   const home = bounded(base, min, max);
   if (!binding?.enabled) return home;
-  const age = binding.feature === 'accents' ? signals.lowHitAge : binding.feature === 'hits' ? signals.hitAge : undefined;
-  const signal = age === undefined ? bounded(signals[binding.feature] ?? 0, 0, 1) : binding.gesture ? gestureEnvelope(age, binding.gesture) : hitEnvelope(age, binding.decay);
+  const signal = soundResponse(binding, signals);
   const distance = Number.isFinite(binding.peak) ? bounded(binding.peak!, min, max)-home : bounded(binding.depth, -1, 1)*(max-min);
   return bounded(home + distance * signal * (reducedMotion ? .25 : 1), min, max);
 }
@@ -40,4 +39,28 @@ export function effectiveParameter(base: number, binding: SoundBinding | undefin
 /** The displayed endpoint and renderer share the same bounds. */
 export function soundPeak(base:number, binding:SoundBinding, min:number, max:number):number {
   return bounded(Number.isFinite(binding.peak) ? binding.peak! : base+binding.depth*(max-min), min, max)
+}
+
+/** Preview, diagnostics, and rendering evaluate the same event response. */
+export function soundEventAge(binding: SoundBinding, signals: SoundSignals): number | undefined {
+  return binding.feature === 'accents' ? signals.lowHitAge : binding.feature === 'hits' ? signals.hitAge : undefined;
+}
+export function soundEnvelope(binding: SoundBinding, age: number): number {
+  return binding.gesture ? gestureEnvelope(age, binding.gesture) : hitEnvelope(age, binding.decay);
+}
+export function soundResponse(binding: SoundBinding, signals: SoundSignals): number {
+  const age = soundEventAge(binding, signals);
+  return age === undefined ? bounded(signals[binding.feature] ?? 0, 0, 1) : soundEnvelope(binding, age);
+}
+
+/** Editing endpoints is domain behavior, independent of the control presenting it. */
+export function withSoundPeak(binding: SoundBinding, base: number, value: number, min: number, max: number): SoundBinding {
+  const peak = bounded(value, min, max);
+  return { ...binding, peak, depth: bounded((peak - base) / (max - min || 1), -1, 1) };
+}
+export function withSoundDirection(binding: SoundBinding, base: number, direction: 1 | -1, min: number, max: number): SoundBinding {
+  if (!Number.isFinite(binding.peak)) return { ...binding, depth: direction * Math.abs(binding.depth) };
+  // Retain the requested excursion when one side is clipped, so reversing can recover it.
+  const distance = Math.max(Math.abs(soundPeak(base, binding, min, max) - base), Math.abs(binding.depth) * (max - min));
+  return { ...binding, peak: bounded(base + direction * distance, min, max), depth: direction * distance / (max - min || 1) };
 }

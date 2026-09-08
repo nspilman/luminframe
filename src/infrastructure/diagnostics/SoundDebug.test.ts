@@ -36,3 +36,15 @@ test('reports frozen audio clocks even when the browser says playing', () => {
   now = 3000; log.event('audio', { ...state, generation: 2 })
   expect(log.snapshot().health.audioClockAdvance).toBeNull()
 })
+
+
+test('a gesture resting between hits is not diagnosed as a clipped response', () => {
+  const log = new SoundDebugLog(() => 10)
+  log.setEnabled(true)
+  log.event('audio', { playing: true, signals: { level: .5 } })
+  const pass = { binding: { enabled: true, depth: -.5 }, base: 0, min: 0, max: 1, uniformValue: 0 }
+  log.event('renderer', { passes: [{ ...pass, response: 0 }] })
+  expect(log.snapshot().health.warnings).toEqual([])
+  log.event('renderer', { passes: [{ ...pass, response: 1 }] })
+  expect(log.snapshot().health.warnings).toContain('A responding parameter is at its resting limit; inspect response direction and peak.')
+})

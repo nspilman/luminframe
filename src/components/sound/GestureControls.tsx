@@ -1,6 +1,5 @@
-import { SoundBinding, SoundSignals } from '@/domain/audio/SoundBinding'
-import { DEFAULT_GESTURE, SoundGesture, gestureEnvelope } from '@/domain/audio/SoundGesture'
-import { hitEnvelope } from '@/domain/audio/HitTimeline'
+import { SoundBinding, SoundSignals, soundEnvelope, soundEventAge } from '@/domain/audio/SoundBinding'
+import { DEFAULT_GESTURE, SoundGesture } from '@/domain/audio/SoundGesture'
 
 const presets: Record<string,SoundGesture> = {
   Snap:{attack:0,hold:.02,decay:.4,curve:'exponential'},
@@ -10,8 +9,8 @@ const presets: Record<string,SoundGesture> = {
 export function GestureControls({binding,signals,onChange}:{binding:SoundBinding;signals:SoundSignals;onChange:(binding:SoundBinding)=>void}) {
   const g=binding.gesture ?? {...DEFAULT_GESTURE,decay:Math.min(4,(binding.decay??.18)*5)}
   const duration=binding.gesture ? g.attack+g.hold+g.decay : 2
-  const at=(age:number)=>binding.gesture ? gestureEnvelope(age,g) : hitEnvelope(age,binding.decay)
-  const age=binding.feature==='accents' ? signals.lowHitAge : signals.hitAge
+  const at=(age:number)=>soundEnvelope(binding,age)
+  const age=soundEventAge(binding,signals)
   const active=age!==undefined && Number.isFinite(age) && age>=0 && age<duration
   const path=Array.from({length:101},(_,i)=>`${i?'L':'M'}${8+i*2.84},${50-at(duration*i/100)*40}`).join(' ')
   return <div className="lf-gesture">

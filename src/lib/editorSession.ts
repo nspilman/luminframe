@@ -85,9 +85,10 @@ function readSoundBinding(value: unknown): SoundBinding | undefined {
   if (!['level', 'bass', 'mids', 'highs', 'accents', 'hits'].includes(binding.feature) ||
       typeof binding.enabled !== 'boolean' || !Number.isFinite(binding.depth) ||
       binding.depth < -1 || binding.depth > 1) return undefined
+  const gesture = readGesture(binding.gesture)
   return { feature: binding.feature, depth: binding.depth, enabled: binding.enabled,
     ...(Number.isFinite(binding.peak) ? { peak:binding.peak } : {}),
-    ...(readGesture(binding.gesture) ? { gesture:readGesture(binding.gesture) } : {}),
+    ...(gesture ? { gesture } : {}),
     ...(typeof binding.target === 'string' && /^[A-Za-z_]\w{0,63}$/.test(binding.target) ? { target: binding.target } : {}),
     ...(typeof binding.decay === 'number' && Number.isFinite(binding.decay) && binding.decay >= .05 && binding.decay <= 1 ? { decay: binding.decay } : {}) }
 }

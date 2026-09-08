@@ -5,7 +5,7 @@ import { soundDebug } from '@/infrastructure/diagnostics/SoundDebug'
 import { SoundDebugPanel } from './SoundDebugPanel'
 import { useEffect, useState } from 'react'
 import { AudioLines, ChevronDown, ExternalLink, Pause, Play, Search, X } from 'lucide-react'
-import { SoundBinding, SoundSignals, effectiveParameter, soundPeak } from '@/domain/audio/SoundBinding'
+import { SoundBinding, SoundSignals, effectiveParameter, soundPeak, withSoundPeak, withSoundDirection, soundResponse } from '@/domain/audio/SoundBinding'
 import { useSoundMode } from '@/hooks/useSoundMode'
 import './sound.css'
 
@@ -65,18 +65,16 @@ export function SoundConnection({ binding, onChange, effect, values, signals, re
   const live = effectiveParameter(base,resolved,signals,min,max,reducedMotion)
   const percent = (value: number) => Math.max(0, Math.min(100, 100 * (value - min) / (max - min || 1)))
   useEffect(() => {
-    if (soundDebug.due('binding-ui')) soundDebug.event('binding-ui', { base, binding: b, signals, expectedStrength: live, reducedMotion })
+    if (soundDebug.due('binding-ui')) soundDebug.event('binding-ui', { base, binding: b, signals, response: soundResponse(b, signals), expectedParameter: live, reducedMotion })
   }, [base, b.feature, b.depth, b.enabled, signals, live, reducedMotion])
   const peak = soundPeak(base,b,min,max)
   const rising = Number.isFinite(b.peak) ? peak >= base : b.depth >= 0
-  const setPeak = (value:number) => onChange({...b,peak:Math.max(min,Math.min(max,value)),depth:(value-base)/(max-min || 1)})
-  const reverse = (direction:number) => Number.isFinite(b.peak)
-    ? setPeak(Math.max(min,Math.min(max,base+direction*Math.abs(peak-base))))
-    : onChange({...b,depth:direction*Math.abs(b.depth)})
+  const setPeak = (value:number) => onChange(withSoundPeak(b,base,value,min,max))
+  const reverse = (direction:1 | -1) => onChange(withSoundDirection(b,base,direction,min,max))
   const trigger = ['accents', 'hits'].includes(b.feature) ? 'on each hit' : 'with the audio'
   const noRoom = peak === base
   return <div className="lf-sound-connection">
-    <label className="lf-sound-connect"><AudioLines size={13}/><span>Let sound move {label}</span><input type="checkbox" checked={b.enabled} onChange={e => onChange({...b,enabled:e.target.checked})}/></label>
+    <label className="lf-sound-connect"><AudioLines size={13}/><span>Let sound move {label}</span><input type="checkbox" checked={b.enabled} onChange={e => onChange({...(!binding ? withSoundPeak(b,base,peak,min,max) : b),enabled:e.target.checked})}/></label>
     {b.enabled && <>
       <label>Move <select aria-label="Sound target" value={target} onChange={e => onChange({...b,target:e.target.value,peak:undefined})}>{reason && <option value={target}>{target} (unavailable)</option>}{targets.map(([key,v]) => <option key={key} value={key}>{key === 'opacity' ? 'Strength' : v.label}</option>)}</select></label>
       <div className="lf-sound-features" aria-label="Audio attribute">{Object.entries(LABELS).map(([key,label]) => <button key={key} aria-pressed={b.feature===key} onClick={() => onChange({...b,feature:key as SoundBinding['feature']})}>{label}</button>)}</div>
@@ -85,8 +83,8 @@ export function SoundConnection({ binding, onChange, effect, values, signals, re
         <GestureControls binding={b} signals={signals} onChange={onChange}/>
       </>}
       <div className="lf-sound-features" role="group" aria-label="Sound direction">
-        <button type="button" aria-pressed={rising} disabled={peak === base} onClick={() => reverse(1)}>↑ Increase with sound</button>
-        <button type="button" aria-pressed={!rising} disabled={peak === base} onClick={() => reverse(-1)}>↓ Decrease with sound</button>
+        <button type="button" aria-pressed={rising} disabled={base === max} onClick={() => reverse(1)}>↑ Increase with sound</button>
+        <button type="button" aria-pressed={!rising} disabled={base === min} onClick={() => reverse(-1)}>↓ Decrease with sound</button>
       </div>
       <p>{!rising ? `${label} dips ${trigger}, then returns to your resting value.` : `${label} rises ${trigger}, then returns to your resting value.`}</p>
       <label className="lf-sound-depth">Peak {label} <output>{peak.toFixed(3)}</output><input aria-label={`Peak ${label}`} type="range" min={min} max={max} step={(max-min)/200 || .01} value={peak} onChange={e => setPeak(Number(e.target.value))}/></label>

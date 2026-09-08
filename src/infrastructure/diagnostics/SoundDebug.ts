@@ -45,9 +45,9 @@ export function soundHealth(entries: Entry[], now: number) {
   if (a?.data.playing && elapsed >= 2 && mediaAdvance === 0) warnings.push('Media playback position is stalled.')
   const signals = a?.data.signals as { level?: number } | undefined
   if (a?.data.playing && !signals?.level) warnings.push('No measured energy; inspect stream, audio clock and browser errors.')
-  const passes = r?.data.passes as Array<{ binding?: { enabled: boolean; depth: number }; uniformValue?: number; min: number; max: number; base: number }> | undefined
+  const passes = r?.data.passes as Array<{ binding?: { enabled: boolean; depth: number }; uniformValue?: number; response?: number; min: number; max: number; base: number }> | undefined
   if (passes && !passes.some(p => p.binding?.enabled)) warnings.push('No sound-enabled effect reaches the renderer.')
-  if (passes?.some(p => p.binding?.enabled && p.binding.depth !== 0 && p.uniformValue === p.base && (p.base === p.min || p.base === p.max)) && signals?.level) warnings.push('A bound strength is at its resting limit; inspect response direction and selected band.')
+  if (passes?.some(p => p.binding?.enabled && p.binding.depth !== 0 && (p.response ?? 0) > 0 && p.uniformValue === p.base && (p.base === p.min || p.base === p.max)) && signals?.level) warnings.push('A responding parameter is at its resting limit; inspect response direction and peak.')
   const lastRender = [...entries].reverse().find(e => e.stage === 'renderer')
   if (a?.data.playing && lastRender && now - lastRender.at > 2000) warnings.push('No recent renderer sample; the render loop may have stopped.')
   return { windowSeconds: 5, audioClockAdvance: clockAdvance, mediaAdvance,

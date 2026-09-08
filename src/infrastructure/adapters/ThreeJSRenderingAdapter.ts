@@ -1,6 +1,6 @@
 import { resolveSoundBinding } from '@/domain/audio/resolveSoundBinding';
 import { soundDebug } from '@/infrastructure/diagnostics/SoundDebug';
-import { effectiveParameter } from '@/domain/audio/SoundBinding';
+import { effectiveParameter, soundResponse } from '@/domain/audio/SoundBinding';
 import * as THREE from 'three';
 import { RenderingPort, RenderPass, SoundRenderInput } from '@/application/ports/RenderingPort';
 import { Image } from '@/domain/models/Image';
@@ -459,6 +459,7 @@ export class ThreeJSRenderingAdapter implements RenderingPort {
       if (trace) tracedPasses.push({ index: i, effect: pass.effect.name,
         base, target, min, max, binding: pass.sound ?? null,
         signal: pass.sound && signals ? signals[pass.sound.feature] : null,
+        response: pass.sound && signals ? soundResponse(pass.sound, signals) : null,
         uniformValue: material.uniforms[target]?.value,
         uniformStrength: material.uniforms.opacity?.value,
         strengthMinSinceSample: this.debugRanges[i]?.min, strengthMaxSinceSample: this.debugRanges[i]?.max,
