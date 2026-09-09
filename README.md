@@ -12,6 +12,9 @@ Choose **Image** for photo editing or **Music** (`/music`) for sound-driven anim
 Load a photo or use **Try a sample**, then search plyr.fm for a public song. Enable **Let sound move Amount** on Chromatic Aberration,
 or choose a numeric target on another effect. **Hits** and **Low hits** use
 **Essentia.js 0.1.3 / SuperFlux**; Energy and frequency bands remain continuous meters.
+**Add sound mapping** connects another numeric parameter on the same effect to its
+own audio source. For example, Low hits can move Amount while Highs moves Strength.
+Each parameter has one mapping, with independent direction, peak, and gesture.
 Choose a direction and **Peak** value; the authored slider remains the resting value.
 For Hits and Low hits, open **Shape the movement** for independent attack, hold,
 decay, and curve controls, or start with Snap, Bloom, or Drift. The curve preview

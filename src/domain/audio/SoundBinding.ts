@@ -15,6 +15,13 @@ export interface SoundBinding {
   gesture?: SoundGesture;
 }
 
+/** Legacy single routes remain readable; new edits use a bounded route list. */
+export type SoundRouting = SoundBinding | readonly SoundBinding[];
+export const MAX_SOUND_ROUTES = 32;
+export function soundRoutes(routing?: SoundRouting): readonly SoundBinding[] {
+  return routing ? (Array.isArray(routing) ? routing : [routing as SoundBinding]) : [];
+}
+
 const bounded = (n: number, min: number, max: number): number =>
   Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : 0;
 

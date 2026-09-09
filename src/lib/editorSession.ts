@@ -1,5 +1,5 @@
 import { readGesture } from '@/domain/audio/SoundGesture'
-import { SoundBinding } from '@/domain/audio/SoundBinding'
+import { SoundBinding, SoundRouting, MAX_SOUND_ROUTES } from '@/domain/audio/SoundBinding'
 import { Image } from '@/domain/models/Image'
 import { Color } from '@/domain/value-objects/Color'
 import { EffectKey, ShaderInputVars } from '@/types/shader'
@@ -51,7 +51,7 @@ interface SerializedEffect {
   type: EffectKey
   params: SerializedVars
   hidden?: boolean
-  sound?: SoundBinding
+  sound?: SoundRouting
 }
 
 export interface SerializedSession {
@@ -60,7 +60,7 @@ export interface SerializedSession {
   sourceId: string
   /** The selected effect, or null when none is chosen (the pristine landing). */
   selectedShader: EffectKey | null
-  draftSound?: SoundBinding
+  draftSound?: SoundRouting
   editingIndex?: number | null
   draft: SerializedVars
   effects: SerializedEffect[]
@@ -72,10 +72,10 @@ export interface EditorSessionState {
   /** The photo. Never null — a snapshot without one has nothing worth restoring. */
   source: Image
   selectedShader: EffectKey | null
-  draftSound?: SoundBinding
+  draftSound?: SoundRouting
   editingIndex?: number | null
   draftVars: ShaderInputVars
-  effects: ReadonlyArray<{ type: EffectKey; params: ShaderInputVars; hidden?: boolean; sound?: SoundBinding }>
+  effects: ReadonlyArray<{ type: EffectKey; params: ShaderInputVars; hidden?: boolean; sound?: SoundRouting }>
 }
 
 /** Reject malformed stored connections; never let invalid numbers enter modulation. */
@@ -91,6 +91,17 @@ export function readSoundBinding(value: unknown): SoundBinding | undefined {
     ...(gesture ? { gesture } : {}),
     ...(typeof binding.target === 'string' && /^[A-Za-z_]\w{0,63}$/.test(binding.target) ? { target: binding.target } : {}),
     ...(typeof binding.decay === 'number' && Number.isFinite(binding.decay) && binding.decay >= .05 && binding.decay <= 1 ? { decay: binding.decay } : {}) }
+}
+
+/** Preserve old records and empty lists (explicit removal) without changing routes. */
+export function readSoundRouting(value: unknown): SoundRouting | undefined {
+  if (!Array.isArray(value)) return readSoundBinding(value)
+  if (value.length > MAX_SOUND_ROUTES) return undefined
+  const routes = value.map(readSoundBinding)
+  if (routes.some(route => !route)) return undefined
+  const targets = routes.map(route => route!.target ?? 'opacity')
+  if (new Set(targets).size !== targets.length) return undefined
+  return routes as SoundBinding[]
 }
 
 // --- pure value (de)serialization -----------------------------------------
@@ -184,9 +195,9 @@ export async function serializeSession(state: EditorSessionState): Promise<Seria
     sourceId: state.source.id,
     selectedShader: state.selectedShader,
     draft: serializeVars(state.draftVars),
-    draftSound: readSoundBinding(state.draftSound),
+    draftSound: readSoundRouting(state.draftSound),
     editingIndex: state.editingIndex ?? null,
-    effects: state.effects.map((e) => ({ type: e.type, params: serializeVars(e.params), hidden: e.hidden, sound: readSoundBinding(e.sound) })),
+    effects: state.effects.map((e) => ({ type: e.type, params: serializeVars(e.params), hidden: e.hidden, sound: readSoundRouting(e.sound) })),
     images,
   }
 }
@@ -211,9 +222,9 @@ export async function deserializeSession(s: SerializedSession): Promise<EditorSe
     source,
     selectedShader: s.selectedShader,
     draftVars: deserializeVars(s.draft, imagesById),
-    draftSound: readSoundBinding(s.draftSound),
+    draftSound: readSoundRouting(s.draftSound),
     editingIndex: Number.isInteger(s.editingIndex) && s.editingIndex! >= 0 && s.editingIndex! < s.effects.length ? s.editingIndex : null,
-    effects: s.effects.map((e) => ({ type: e.type, params: deserializeVars(e.params, imagesById), hidden: e.hidden, sound: readSoundBinding(e.sound) })),
+    effects: s.effects.map((e) => ({ type: e.type, params: deserializeVars(e.params, imagesById), hidden: e.hidden, sound: readSoundRouting(e.sound) })),
   }
 }
 

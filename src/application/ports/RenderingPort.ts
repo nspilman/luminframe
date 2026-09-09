@@ -1,5 +1,5 @@
 import { RenderLayout } from '@/domain/rendering/RenderLayout';
-import { SoundBinding, SoundSignals } from '@/domain/audio/SoundBinding';
+import { SoundRouting, SoundSignals } from '@/domain/audio/SoundBinding';
 import { Image } from '@/domain/models/Image';
 import { Dimensions } from '@/domain/value-objects/Dimensions';
 import { ImageFormat } from '@/domain/value-objects/ImageFormat';
@@ -14,7 +14,7 @@ import { ShaderInputVars } from '@/types/shader';
 export interface RenderPass {
   readonly effect: ShaderEffect;
   readonly params: ShaderInputVars;
-  readonly sound?: SoundBinding;
+  readonly sound?: SoundRouting;
 }
 
 /**

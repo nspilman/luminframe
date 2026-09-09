@@ -718,3 +718,24 @@ document, not a second serialization. Restoration waits for effect-library loadi
 fails on missing effects, and never autoplays. The proposed composition lexicon
 references a versioned JSON blob to keep floats and embedded assets outside the
 AT record data model. See docs/compositions.md for public integration boundaries.
+
+
+### 39. Many Connections, One Writer Per Parameter
+
+An effect's sound field accepts its legacy single binding or a bounded list of up
+to 32 bindings. soundRoutes is the compatibility boundary; each binding retains
+its existing response semantics. One target has one writer. The UI excludes
+occupied targets, persistence rejects duplicate targets, and rendering ignores
+unexpected duplicates defensively. An empty list explicitly removes modulation.
+
+The renderer evaluates every route from one shared signal sample and tracks
+release offsets and diagnostic ranges per effect and target. Removing or changing
+a target restores its authored value immediately; disabling a route uses its
+existing short release. Capture suppresses all routes and restores preview state.
+No route owns an audio session, detector, or render loop. Applied state, undo,
+drafts, and composition documents carry the same route list.
+
+Alexander-inspired review: each connection is a small, complete relationship with
+its own source, destination, and movement. Grouping them inside the effect keeps
+the whole understandable. One writer per parameter avoids hidden mixing rules.
+New mappings at an upper bound start downward so their initial excursion is useful.

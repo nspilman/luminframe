@@ -1,3 +1,4 @@
+import { soundRoutes } from '@/domain/audio/SoundBinding'
 import { serializeValue, deserializeValue, deserializeSession, serializeSession, loadEditorSession } from './editorSession'
 import { Image } from '@/domain/models/Image'
 import { Color } from '@/domain/value-objects/Color'
@@ -86,7 +87,7 @@ describe('sound session persistence', () => {
       effects: [{ type: 'wave', params: {}, sound: binding, hidden: true }],
       images: [{ id: 'source', url: image.data.url }],
     });
-    expect(restored.draftSound?.enabled).toBe(false);
+    expect(soundRoutes(restored.draftSound)[0]?.enabled).toBe(false);
     expect(restored.effects[0]).toMatchObject({ hidden: true, sound: binding });
     expect(restored.editingIndex).toBe(0);
   });
@@ -101,7 +102,7 @@ describe('sound session persistence', () => {
       });
       expect(snapshot.version).toBe(4);
       expect(snapshot.effects[0].sound).toEqual(binding);
-      expect(snapshot.draftSound?.enabled).toBe(false);
+      expect(soundRoutes(snapshot.draftSound)[0]?.enabled).toBe(false);
       expect(snapshot.editingIndex).toBe(0);
       expect(snapshot.effects[0].params.strength).toEqual({ t: 'num', v: 0.3 });
       localStorage.setItem('luminframe:editor-session', JSON.stringify({ ...snapshot, version: 3 }));
@@ -122,3 +123,14 @@ describe('sound session persistence', () => {
     expect(restored.editingIndex).toBeNull();
   });
 });
+
+test('multiple mappings survive draft and applied session serialization including explicit removal', async()=>{
+ const originalFetch=global.fetch
+ global.fetch=jest.fn().mockResolvedValue({blob:async()=>new Blob(['pixels'],{type:'image/png'})})
+ const routes=[{target:'amount',feature:'accents' as const,enabled:true,depth:.5,peak:.7},{target:'opacity',feature:'highs' as const,enabled:true,depth:-.5,peak:.3}]
+ try {
+  const source=new Image('source',new Dimensions(2,2),{url:'blob:source'})
+  const saved=await serializeSession({source,selectedShader:null,draftVars:{},draftSound:routes,effects:[{type:'wave',params:{},sound:routes},{type:'dream',params:{},sound:[]}]})
+  expect(saved.draftSound).toEqual(routes);expect(saved.effects[0].sound).toEqual(routes);expect(saved.effects[1].sound).toEqual([])
+ }finally{global.fetch=originalFetch}
+})

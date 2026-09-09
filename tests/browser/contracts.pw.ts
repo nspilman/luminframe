@@ -39,3 +39,8 @@ test('composition persists complete authored state through native storage and po
  await page.getByRole('button',{name:'Run composition checks'}).click()
  await expect(page.locator('#results')).toContainText('PASS native IndexedDB', {timeout:30000})
 })
+
+test('two sound mappings independently affect real GPU pixels and remove cleanly',async({page})=>{
+ await page.goto('/tests/browser/mappings.html');await page.getByRole('button').click()
+ await expect(page.locator('#results')).toContainText('PASS independent', {timeout:30000})
+})

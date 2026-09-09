@@ -1,3 +1,4 @@
+import { soundRoutes } from '@/domain/audio/SoundBinding'
 import { reconcileShaderParams } from './useShaderEditor';
 import { Image } from '@/domain/models/Image';
 import { Dimensions } from '@/domain/value-objects/Dimensions';
@@ -67,11 +68,11 @@ describe('sound draft lifecycle', () => {
     act(() => result.current.handleMoveEffect(0, 1));
     expect(result.current.editingIndex).toBe(1);
     act(() => result.current.handleApply());
-    expect(result.current.appliedEffects.map(e => e.sound?.depth)).toEqual([0.1, -0.4]);
+    expect(result.current.appliedEffects.map(e => soundRoutes(e.sound)[0]?.depth)).toEqual([0.1, -0.4]);
     act(() => result.current.handleUndo());
-    expect(result.current.appliedEffects.map(e => e.sound?.depth)).toEqual([0.1, 0.2]);
+    expect(result.current.appliedEffects.map(e => soundRoutes(e.sound)[0]?.depth)).toEqual([0.1, 0.2]);
     act(() => result.current.handleRedo());
-    expect(result.current.appliedEffects[1].sound?.depth).toBe(-0.4);
+    expect(soundRoutes(result.current.appliedEffects[1].sound)[0]?.depth).toBe(-0.4);
   });
   it('undo leaves an independent new draft intact', () => {
     const { result } = renderHook(() => useShaderEditor(registry, false));

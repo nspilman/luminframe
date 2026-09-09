@@ -1,4 +1,4 @@
-import { readSoundBinding } from '@/lib/editorSession'
+import { readSoundBinding, readSoundRouting } from '@/lib/editorSession'
 import { readGesture } from '@/domain/audio/SoundGesture'
 import type { SerializedSession } from '@/lib/editorSession'
 
@@ -54,9 +54,10 @@ export function readComposition(value: unknown): Composition {
       return false
     })
   }
-  const validSound = (sound:any) => sound === undefined || (!!readSoundBinding(sound) &&
+  const validSingleSound = (sound:any) => sound === undefined || (!!readSoundBinding(sound) &&
     (sound.gesture === undefined || !!readGesture(sound.gesture)) &&
     (sound.peak === undefined || Number.isFinite(sound.peak)))
+  const validSound = (sound:any) => Array.isArray(sound) ? !!readSoundRouting(sound) && sound.every(validSingleSound) : validSingleSound(sound)
   if (!validVars(e.draft) || !validSound(e.draftSound) || e.effects.some(step => !validVars(step.params) || !validSound(step.sound))) fail()
   return c
 }

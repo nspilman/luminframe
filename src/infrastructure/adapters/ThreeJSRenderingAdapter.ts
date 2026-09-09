@@ -1,6 +1,6 @@
 import { resolveSoundBinding } from '@/domain/audio/resolveSoundBinding';
 import { soundDebug } from '@/infrastructure/diagnostics/SoundDebug';
-import { effectiveParameter, soundResponse } from '@/domain/audio/SoundBinding';
+import { effectiveParameter, soundResponse, soundRoutes } from '@/domain/audio/SoundBinding';
 import * as THREE from 'three';
 import { RenderingPort, RenderPass, SoundRenderInput } from '@/application/ports/RenderingPort';
 import { Image } from '@/domain/models/Image';
@@ -46,14 +46,14 @@ const deliberatelyLostCanvases = new WeakSet<HTMLCanvasElement>();
  */
 export class ThreeJSRenderingAdapter implements RenderingPort {
   private debugFrames = 0;
-  private debugRanges: Array<{ effect: ShaderEffect; min: number; max: number }> = [];
+  private debugRanges: Array<Record<string, { effect: ShaderEffect; min: number; max: number }>> = [];
   private debugPixels = new Uint8Array(4);
   private soundInput: SoundRenderInput | null = null;
   private capturing = false;
   private surfacePrograms = new WeakMap<ShaderEffect, EffectSurfaceProgram>();
   private previewLayout: RenderLayout = IMAGE_LAYOUT;
   private pendingDisplay?: {dimensions:Dimensions; layout:RenderLayout};
-  private soundOffsets: Array<{ value: number; at: number; target: string }> = [];
+  private soundOffsets: Array<Record<string, { value: number; at: number; target: string }>> = [];
   private passMaterials: Array<{ effect: ShaderEffect; params: ShaderInputVars; material: THREE.ShaderMaterial }> = [];
 
   setSoundInput(input: SoundRenderInput | null): void {
@@ -429,42 +429,55 @@ export class ThreeJSRenderingAdapter implements RenderingPort {
         if (material.uniforms.prevFrame) material.uniforms.prevFrame.value = this.feedbackTexture;
         else material.uniforms.prevFrame = { value: this.feedbackTexture };
       }
-      // Restore authored numeric parameters before applying the one live route.
+      // Restore authored numeric parameters before applying independent live routes.
       // This also clears an old target when the route changes and isolates exports.
       for (const [key, input] of Object.entries(pass.effect.inputs)) {
         if (input.type === 'range' && material.uniforms[key]) {
           material.uniforms[key].value = pass.params[key] ?? pass.effect.defaultValues[key];
         }
       }
-      const { target, min, max, base, binding, reason } = resolveSoundBinding(pass.effect, pass.params, pass.sound);
+      const routes = [...soundRoutes(pass.sound)];
+      const previousOffsets = this.soundOffsets[i] ?? {};
+      const occupied = new Set(routes.map(route => route.target ?? 'opacity'));
+      for (const target of Object.keys(previousOffsets)) if (!pass.sound && !occupied.has(target)) routes.push({ target, enabled:false, feature:'level', depth:0 });
+      const nextOffsets: typeof previousOffsets = {};
+      const visited = new Set<string>();
+      for (const route of routes) {
+      const { target, min, max, base, binding, reason } = resolveSoundBinding(pass.effect, pass.params, route);
+      // Invalid external duplicate routes never compete to write the same uniform.
+      if (visited.has(target)) continue;
+      visited.add(target);
       if (!reason && material.uniforms[target]) {
         if (this.capturing) material.uniforms[target].value = base;
         else {
-          const previous = this.soundOffsets[i]?.target === target ? this.soundOffsets[i] : undefined;
+          const previous = previousOffsets[target];
           let offset = this.soundInput && binding?.enabled
             ? effectiveParameter(base, binding, signals!, min, max, this.soundInput.reducedMotion()) - base
             : (previous?.value ?? 0) * Math.exp(-Math.max(0, now - (previous?.at ?? now)) / 50);
           if (Math.abs(offset) < .0001) offset = 0;
-          this.soundOffsets[i] = { value: offset, at: now, target };
+          if (offset) nextOffsets[target] = { value: offset, at: now, target };
           material.uniforms[target].value = Math.max(min, Math.min(max, base + offset));
         }
       }
       if (soundDebug.enabled && this.soundInput) {
         const value = Number(material.uniforms[target]?.value);
-        const previous = this.debugRanges[i];
-        this.debugRanges[i] = previous?.effect === pass.effect
+        this.debugRanges[i] ??= {};
+        const previous = this.debugRanges[i][target];
+        this.debugRanges[i][target] = previous?.effect === pass.effect
           ? { effect: pass.effect, min: Math.min(previous.min, value), max: Math.max(previous.max, value) }
           : { effect: pass.effect, min: value, max: value };
       }
       if (trace) tracedPasses.push({ index: i, effect: pass.effect.name,
-        base, target, min, max, binding: pass.sound ?? null,
-        signal: pass.sound && signals ? signals[pass.sound.feature] : null,
-        response: pass.sound && signals ? soundResponse(pass.sound, signals) : null,
+        base, target, min, max, binding: route,
+        signal: signals ? signals[route.feature] : null,
+        response: signals ? soundResponse(route, signals) : null,
         uniformValue: material.uniforms[target]?.value,
         uniformStrength: material.uniforms.opacity?.value,
-        strengthMinSinceSample: this.debugRanges[i]?.min, strengthMaxSinceSample: this.debugRanges[i]?.max,
+        strengthMinSinceSample: this.debugRanges[i]?.[target]?.min, strengthMaxSinceSample: this.debugRanges[i]?.[target]?.max,
         shaderUsesStrength: /mix\(lfSrcColor, lfFragColor, opacity\)/.test(material.fragmentShader),
       });
+      }
+      if (!this.capturing) this.soundOffsets[i] = nextOffsets;
       this.setMeshMaterial(material);
 
       this.renderer.setRenderTarget(
@@ -542,9 +555,9 @@ export class ThreeJSRenderingAdapter implements RenderingPort {
   private syncAnimation(): void {
     const needsLoop = !this.capturing && !!this.lastChainParams && (
       chainIsAnimated(this.lastChainParams.passes) ||
-      this.soundOffsets.some(offset => !!offset?.value && !this.soundInput) ||
-      this.lastChainParams.passes.some((pass, i) => !pass.sound?.enabled && !!this.soundOffsets[i]?.value) ||
-      (!!this.soundInput?.active() && this.lastChainParams.passes.some(p => p.sound?.enabled))
+      this.soundOffsets.some(offsets => Object.values(offsets ?? {}).some(offset => !!offset.value) && !this.soundInput) ||
+      this.lastChainParams.passes.some((pass, i) => Object.keys(this.soundOffsets[i] ?? {}).some(target => !soundRoutes(pass.sound).some(route => route.enabled && (route.target ?? 'opacity') === target))) ||
+      (!!this.soundInput?.active() && this.lastChainParams.passes.some(p => soundRoutes(p.sound).some(route => route.enabled)))
     );
 
     if (needsLoop) {

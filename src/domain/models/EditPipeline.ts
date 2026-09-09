@@ -1,4 +1,4 @@
-import { SoundBinding } from '@/domain/audio/SoundBinding';
+import { SoundRouting } from '@/domain/audio/SoundBinding';
 import { Image } from './Image';
 import { EffectKey, ShaderInputVars } from '@/types/shader';
 
@@ -11,7 +11,7 @@ export interface AppliedEffect {
   readonly params: ShaderInputVars;
   /** Muted: the effect keeps its place and params but is skipped when rendering. */
   readonly hidden?: boolean;
-  readonly sound?: SoundBinding;
+  readonly sound?: SoundRouting;
 }
 
 /**
@@ -45,7 +45,7 @@ export class EditPipeline {
   }
 
   /** Commit an effect on top of the pipeline. */
-  append(type: EffectKey, params: ShaderInputVars, hidden?: boolean, sound?: SoundBinding): EditPipeline {
+  append(type: EffectKey, params: ShaderInputVars, hidden?: boolean, sound?: SoundRouting): EditPipeline {
     return new EditPipeline(this.source, [
       ...this.effects,
       { type, params, ...(hidden ? { hidden } : {}), ...(sound ? { sound } : {}) },
@@ -61,7 +61,7 @@ export class EditPipeline {
    * Revising also clears `hidden`: retuning a step you cannot see is
    * meaningless, so touching its knobs is the gesture that reveals it.
    */
-  replaceAt(index: number, params: ShaderInputVars, sound?: SoundBinding): EditPipeline {
+  replaceAt(index: number, params: ShaderInputVars, sound?: SoundRouting): EditPipeline {
     if (index < 0 || index >= this.effects.length) {
       return this;
     }

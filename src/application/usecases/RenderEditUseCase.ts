@@ -1,4 +1,4 @@
-import { SoundBinding } from '@/domain/audio/SoundBinding';
+import { SoundRouting } from '@/domain/audio/SoundBinding';
 import { RenderingPort, RenderPass } from '@/application/ports/RenderingPort';
 import { ShaderRepositoryPort } from '@/application/ports/ShaderRepositoryPort';
 import { EditPipeline } from '@/domain/models/EditPipeline';
@@ -12,7 +12,7 @@ import { EffectKey, ShaderInputVars } from '@/types/shader';
 export interface DraftEffect {
   type: EffectKey;
   params: ShaderInputVars;
-  sound?: SoundBinding;
+  sound?: SoundRouting;
 }
 
 /**

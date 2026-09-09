@@ -5,7 +5,7 @@ import { soundDebug } from '@/infrastructure/diagnostics/SoundDebug'
 import { SoundDebugPanel } from './SoundDebugPanel'
 import { useEffect, useState } from 'react'
 import { AudioLines, ChevronDown, ExternalLink, Pause, Play, Search, X } from 'lucide-react'
-import { SoundBinding, SoundSignals, effectiveParameter, soundPeak, withSoundPeak, withSoundDirection, soundResponse } from '@/domain/audio/SoundBinding'
+import { SoundBinding, SoundRouting, soundRoutes, MAX_SOUND_ROUTES, SoundSignals, effectiveParameter, soundPeak, withSoundPeak, withSoundDirection, soundResponse } from '@/domain/audio/SoundBinding'
 import { useSoundMode } from '@/hooks/useSoundMode'
 import './sound.css'
 
@@ -56,8 +56,8 @@ export function SoundPlayer({ audio, enabled, onEnabled, reducedMotion, onReduce
   </section>
 }
 
-export function SoundConnection({ binding, onChange, effect, values, signals, reducedMotion, hitSensitivity, onHitSensitivity }: {
-  binding?: SoundBinding; onChange: (v: SoundBinding) => void; effect: ShaderEffect; values: ShaderInputVars; signals: SoundSignals; reducedMotion: boolean; hitSensitivity: number; onHitSensitivity: (value:number) => void
+function SingleSoundConnection({ binding, onChange, effect, values, signals, reducedMotion, hitSensitivity, onHitSensitivity, occupied = [] }: {
+  binding?: SoundBinding; onChange: (v: SoundBinding) => void; effect: ShaderEffect; values: ShaderInputVars; signals: SoundSignals; reducedMotion: boolean; hitSensitivity: number; onHitSensitivity: (value:number) => void; occupied?: string[]
 }) {
   const targets = Object.entries(effect.inputs).filter(([, input]) => input.type === 'range')
   const b = binding ?? defaultSoundBinding(effect)
@@ -76,7 +76,7 @@ export function SoundConnection({ binding, onChange, effect, values, signals, re
   return <div className="lf-sound-connection">
     <label className="lf-sound-connect"><AudioLines size={13}/><span>Let sound move {label}</span><input type="checkbox" checked={b.enabled} onChange={e => onChange({...(!binding ? withSoundPeak(b,base,peak,min,max) : b),enabled:e.target.checked})}/></label>
     {b.enabled && <>
-      <label>Move <select aria-label="Sound target" value={target} onChange={e => onChange({...b,target:e.target.value,peak:undefined})}>{reason && <option value={target}>{target} (unavailable)</option>}{targets.map(([key,v]) => <option key={key} value={key}>{key === 'opacity' ? 'Strength' : v.label}</option>)}</select></label>
+      <label>Move <select aria-label="Sound target" value={target} onChange={e => onChange({...b,target:e.target.value,peak:undefined})}>{reason && <option value={target}>{target} (unavailable)</option>}{targets.map(([key,v]) => <option key={key} value={key} disabled={occupied.includes(key)}>{key === 'opacity' ? 'Strength' : v.label}</option>)}</select></label>
       <div className="lf-sound-features" aria-label="Audio attribute">{Object.entries(LABELS).map(([key,label]) => <button key={key} aria-pressed={b.feature===key} onClick={() => onChange({...b,feature:key as SoundBinding['feature']})}>{label}</button>)}</div>
       {b.feature === 'hits' && <>
         <label className="lf-sound-depth">Transient sensitivity <output>{hitSensitivity.toFixed(2)}×</output><input aria-label="Transient sensitivity" type="range" min="0.25" max="4" step="0.05" value={hitSensitivity} onChange={e => onHitSensitivity(Number(e.target.value))}/></label>
@@ -97,5 +97,32 @@ export function SoundConnection({ binding, onChange, effect, values, signals, re
       {reason && <p role="status" className="lf-sound-error">{reason}</p>}
       {noRoom && <p className="lf-sound-error">Peak and resting values are the same. Move the peak or adjust the resting value to create movement.</p>}
     </>}
+  </div>
+}
+
+
+type ConnectionProps = Parameters<typeof SingleSoundConnection>[0]
+export function SoundConnection(props: Omit<ConnectionProps, 'binding' | 'onChange' | 'occupied'> & {
+  binding?: SoundRouting; onChange:(routing:SoundRouting)=>void
+}) {
+  const routes = soundRoutes(props.binding)
+  const targets = Object.entries(props.effect.inputs).filter(([,input])=>input.type==='range').map(([key])=>key)
+  const used = routes.map(route=>route.target ?? 'opacity')
+  const available = targets.filter(target=>!used.includes(target))
+  if (!routes.length) return <SingleSoundConnection {...props} binding={undefined} onChange={route=>props.onChange([route])}/>
+  return <div aria-label="Sound mappings">
+    {routes.map((route,index)=><section key={index} aria-label={`Sound mapping ${index+1}`} className="border-b border-white/10 pb-3 mb-3">
+      <div className="flex justify-between text-xs text-zinc-400"><span>Mapping {index+1}</span><button type="button" aria-label={`Remove sound mapping ${index+1}`} onClick={()=>props.onChange(routes.filter((_,i)=>i!==index))}>Remove</button></div>
+      <SingleSoundConnection {...props} binding={route} occupied={used.filter((_,i)=>i!==index)} onChange={next=>props.onChange(routes.map((r,i)=>i===index?next:r))}/>
+    </section>)}
+    <button type="button" disabled={!available.length || routes.length>=MAX_SOUND_ROUTES} onClick={()=>{
+      const target=available[0]
+      if(!target)return
+      const route={...defaultSoundBinding(props.effect),target,enabled:true}
+      const {base,min,max}=resolveSoundBinding(props.effect,props.values,route)
+      if (base === max) route.depth = -Math.abs(route.depth)
+      props.onChange([...routes,withSoundPeak(route,base,soundPeak(base,route,min,max),min,max)])
+    }}>Add sound mapping</button>
+    <p className="text-xs text-zinc-400">Each parameter has its own source and movement.</p>
   </div>
 }

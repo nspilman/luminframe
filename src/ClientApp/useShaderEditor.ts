@@ -7,7 +7,7 @@ import { useAsyncStatus } from '@/hooks/useAsyncStatus'
 import { EffectKey, EffectRegistry, ShaderInputVars, ShaderInputDefinition } from '@/types/shader'
 import { Dimensions } from '@/domain/value-objects/Dimensions'
 import { Image } from '@/domain/models/Image'
-import { SoundBinding } from '@/domain/audio/SoundBinding'
+import { SoundRouting } from '@/domain/audio/SoundBinding'
 import { EditPipeline } from '@/domain/models/EditPipeline'
 import { HydratedStep } from '@/lib/shaders/hydrateRecipe'
 import { StrongRef } from '@/types/atproto'
@@ -85,7 +85,7 @@ export function useShaderEditor(registry: EffectRegistry, registryReady: boolean
   // this with its saved selection.
   const [selectedShader, setSelectedShader] = useState<EffectKey | null>(null)
   const [varValues, setVarValues] = useState<ShaderInputVars>(() => ({}))
-  const [draftSound, setDraftSound] = useState<SoundBinding | undefined>()
+  const [draftSound, setDraftSound] = useState<SoundRouting | undefined>()
   const [canvasDimensions, setCanvasDimensions] = useState<Dimensions | null>(null)
 
   // Which committed effect the live draft is revising, or null when the draft
