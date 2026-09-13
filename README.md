@@ -30,7 +30,7 @@ In Music, name your work and choose **Save composition**. **Open saved** restore
 it after reload, including the photo, effect stack, active draft, sound mappings,
 and music preferences. **Save a copy** creates another composition. **Export backup**
 and **Import backup** provide portable JSON files; browser storage is local and
-can be cleared. Saved songs wait for **Play saved song**. Image exports do not
+can be cleared. Saved songs wait for **Play**. Image exports do not
 include music modulation. See [composition architecture](docs/compositions.md)
 for the separate proposed AT Protocol lexicon and current limits.
 

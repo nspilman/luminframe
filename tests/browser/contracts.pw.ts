@@ -44,3 +44,8 @@ test('two sound mappings independently affect real GPU pixels and remove cleanly
  await page.goto('/tests/browser/mappings.html');await page.getByRole('button').click()
  await expect(page.locator('#results')).toContainText('PASS independent', {timeout:30000})
 })
+
+test('legacy composition storage migrates and isolates damaged records',async({page})=>{
+ await page.goto('/tests/browser/composition-recovery.html');await page.getByRole('button').click()
+ await expect(page.locator('#results')).toContainText('PASS v1 migration', {timeout:30000})
+})

@@ -1,3 +1,4 @@
+import * as sessionCodec from '@/lib/editorSession'
 import { soundRoutes } from '@/domain/audio/SoundBinding'
 import { reconcileShaderParams } from './useShaderEditor';
 import { Image } from '@/domain/models/Image';
@@ -101,4 +102,17 @@ describe('sound draft lifecycle', () => {
     expect(result.current.selectedShader).toBeNull();
     expect(result.current.draftSound).toBeUndefined();
   });
+});
+
+test('a slow composition open cannot overwrite a newer parameter edit',async()=>{
+ let finish!: (value:any)=>void;
+ const decode=jest.spyOn(sessionCodec,'deserializeSession').mockImplementation(()=>new Promise(resolve=>{finish=resolve}));
+ const {result,unmount}=renderHook(()=>useShaderEditor(registry,false));
+ let opening!:Promise<void>;
+ act(()=>{opening=result.current.restoreComposition({effects:[],selectedShader:null} as any)});
+ const rejected=expect(opening).rejects.toThrow('workspace changed');
+ act(()=>result.current.updateVarValue('strength',.9));
+ await act(async()=>{finish({source:new Image('old',new Dimensions(2,2),{url:'blob:old'}),effects:[],selectedShader:null,draftVars:{strength:.1}});await rejected});
+ expect(result.current.varValues.strength).toBe(.9);expect(result.current.source).toBeNull();
+ decode.mockRestore();unmount();
 });

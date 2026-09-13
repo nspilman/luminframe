@@ -113,3 +113,12 @@ leaves that code unchanged and does not claim fullscreen completion.
 QWAN review of this audit: prioritize continuity of the user's work and honest
 boundaries. The mapping engine needs no replacement; the document lifecycle needs
 a clearer center and protective transitions.
+
+
+## Cleanup follow-through
+
+The concrete identity, song continuity, mapping validation, superseded-open, and
+library recovery findings were addressed after this audit. The interrupted
+fullscreen change was completed and Escape was verified in the native browser.
+See PROGRESS.md entries dated 2026-09-13 for test evidence and remaining limits.
+The original findings above are preserved as the audit record.

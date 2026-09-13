@@ -1,10 +1,10 @@
 import { RenderLayout } from '@/domain/rendering/RenderLayout';
 'use client'
 
-import { forwardRef, useState } from 'react'
+import { forwardRef, useState, useEffect } from 'react'
 import { useDropzone } from 'react-dropzone'
 import { RenderCanvas } from './RenderCanvas'
-import { Upload, Download, Eye, EyeOff, Send, Sparkles, Shuffle, Images, ImagePlus } from 'lucide-react'
+import { Upload, Download, Eye, EyeOff, Send, Sparkles, Shuffle, Images, ImagePlus, Maximize, Minimize } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { LoadingOverlay, Spinner } from '@/components/ui/spinner'
 import { Dimensions } from '@/domain/value-objects/Dimensions'
@@ -40,6 +40,8 @@ export const CanvasWorkspace = forwardRef<HTMLCanvasElement, CanvasWorkspaceProp
   ({ dimensions, mode = 'image', expanded = false, hasImage, sourceUrl, isLoadingImage, loadError = null, isSignedIn, publish, onDownload, onImageDrop, onCanvasResize }, ref) => {
     // Press-and-hold the compare button to swap the live render for the
     // untouched source — a glance back at where the edit started.
+    const [fullscreen, setFullscreen] = useState(false)
+    const [fullscreenError, setFullscreenError] = useState('')
     const [isComparing, setIsComparing] = useState(false)
     const [publishOpen, setPublishOpen] = useState(false)
     const [loadingSample, setLoadingSample] = useState(false)
@@ -84,7 +86,7 @@ export const CanvasWorkspace = forwardRef<HTMLCanvasElement, CanvasWorkspaceProp
 
     // The whole workspace is a drop target. noClick keeps clicks free for the
     // action buttons; the empty state opens the file dialog via open().
-    const { getRootProps, getInputProps, open, isDragActive } = useDropzone({
+    const { getRootProps, getInputProps, open, isDragActive, rootRef } = useDropzone({
       accept: { 'image/*': ['.png', '.jpg', '.jpeg', '.webp', '.heic', '.heif'] },
       maxFiles: 1,
       noClick: true,
@@ -95,10 +97,31 @@ export const CanvasWorkspace = forwardRef<HTMLCanvasElement, CanvasWorkspaceProp
       },
     })
 
+    useEffect(() => {
+      const sync = () => setFullscreen(document.fullscreenElement === rootRef.current)
+      const escape = (event: KeyboardEvent) => {
+        if (event.key === 'Escape' && document.fullscreenElement === rootRef.current) void document.exitFullscreen().catch(() => {})
+      }
+      document.addEventListener('fullscreenchange', sync)
+      document.addEventListener('keydown', escape)
+      return () => { document.removeEventListener('fullscreenchange', sync); document.removeEventListener('keydown', escape) }
+    }, [rootRef])
+
+    const toggleFullscreen = async () => {
+      setFullscreenError('')
+      try {
+        if (document.fullscreenElement === rootRef.current) await document.exitFullscreen()
+        else if (rootRef.current?.requestFullscreen) await rootRef.current.requestFullscreen()
+        else setFullscreenError('Fullscreen is unavailable in this browser.')
+      } catch {
+        setFullscreenError('Could not enter fullscreen. Try opening this page in a separate browser window.')
+      }
+    }
+
     return (
       <div
         {...getRootProps()}
-        className="relative h-full rounded-xl border border-zinc-800/50 bg-black/20 backdrop-blur-sm shadow-2xl overflow-hidden"
+        className="relative h-full rounded-xl border border-zinc-800/50 bg-black backdrop-blur-sm shadow-2xl overflow-hidden"
       >
         <input {...getInputProps()} />
         <div className="absolute inset-0">
@@ -193,6 +216,10 @@ export const CanvasWorkspace = forwardRef<HTMLCanvasElement, CanvasWorkspaceProp
             >
               <ImagePlus className="h-4 w-4" />
             </Button>
+            <Button onClick={toggleFullscreen} variant="secondary" aria-label={fullscreen ? 'Exit fullscreen' : 'Enter fullscreen'} title={fullscreen ? 'Exit fullscreen (Esc)' : 'Fullscreen'} className="bg-zinc-900/70 hover:bg-zinc-800">
+              {fullscreen ? <Minimize className="h-4 w-4 mr-2"/> : <Maximize className="h-4 w-4 mr-2"/>}
+              {fullscreen ? 'Exit fullscreen' : 'Fullscreen'}
+            </Button>
             {/* Hold-to-peek at the untouched original: an icon is enough — the
                 action is momentary and the label was the widest thing here. */}
             <Button
@@ -242,6 +269,7 @@ export const CanvasWorkspace = forwardRef<HTMLCanvasElement, CanvasWorkspaceProp
         {/* A failed load must say so where the image would have appeared —
             the silent alternative reads as "nothing happened". Clears itself
             when the next load starts. */}
+        {fullscreenError && <p role="alert" className="absolute bottom-4 left-4 right-4 z-20 rounded bg-zinc-900 p-3 text-sm text-white">{fullscreenError}</p>}
         {loadError && !isLoadingImage && (
           <div className="absolute inset-x-0 bottom-4 z-20 flex justify-center px-4">
             <p role="alert" className="max-w-md rounded-lg border border-red-500/40 bg-red-950/80 px-4 py-2 text-center text-sm text-red-200 backdrop-blur-sm">

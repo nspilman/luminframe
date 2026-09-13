@@ -16,7 +16,7 @@ versions of custom shaders are not yet supported.
 
 Local Save composition commits a complete document to IndexedDB. Export backup
 produces the same document as JSON, including the photo; Import validates before
-restoring it. Local data belongs to this browser/origin and may be evicted or
+saving and restoring a new copy with its own identity. Local data belongs to this browser/origin and may be evicted or
 cleared, so a portable backup matters. The limit is 32 MiB per document.
 
 ## AT Protocol boundary
@@ -49,3 +49,13 @@ see PROGRESS.md for the evidence and limitations.
    work. Image actions are labeled separately in Music. The native round trip
    verifies the source and full authored state, and mode switching leaves the
    applied stack intact. The public lexicon boundary remains explicit and inactive.
+
+4. Durable continuity: song selection belongs to the workspace; the disposable
+   playback session owns audio resources. Leaving Music stops playback but retains
+   the selected song and preferences. Saving also works with Sound off.
+5. Local repair: IndexedDB v2 stores summaries beside documents in one transaction.
+   Migration inspects records individually; unreadable documents remain available
+   for raw recovery export without blocking valid work. Backup imports get new IDs.
+6. Respect the present: restoring a document is canceled if an edit or a newer
+   source operation overtakes decoding. Malformed mapping targets are rejected at
+   the document boundary instead of silently changing which control receives sound.

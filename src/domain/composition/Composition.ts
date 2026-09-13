@@ -56,7 +56,9 @@ export function readComposition(value: unknown): Composition {
   }
   const validSingleSound = (sound:any) => sound === undefined || (!!readSoundBinding(sound) &&
     (sound.gesture === undefined || !!readGesture(sound.gesture)) &&
-    (sound.peak === undefined || Number.isFinite(sound.peak)))
+    (sound.peak === undefined || Number.isFinite(sound.peak)) &&
+    (sound.target === undefined || (typeof sound.target === 'string' && /^[A-Za-z_]\w{0,63}$/.test(sound.target))) &&
+    (sound.decay === undefined || (Number.isFinite(sound.decay) && sound.decay >= .05 && sound.decay <= 1)))
   const validSound = (sound:any) => Array.isArray(sound) ? !!readSoundRouting(sound) && sound.every(validSingleSound) : validSingleSound(sound)
   if (!validVars(e.draft) || !validSound(e.draftSound) || e.effects.some(step => !validVars(step.params) || !validSound(step.sound))) fail()
   return c
@@ -65,4 +67,10 @@ export function compositionJson(c: Composition): string {
   const text = JSON.stringify(readComposition(c))
   if (new Blob([text]).size > MAX_COMPOSITION_BYTES) throw new Error('This composition exceeds the 32 MiB document limit. Try a smaller photo.')
   return text
+}
+
+/** Import never reuses the identity of the backup's original local document. */
+export function importedComposition(value: unknown, id: string, now: string): Composition {
+  const document = readComposition(value)
+  return { ...document, id, createdAt: now, updatedAt: now }
 }

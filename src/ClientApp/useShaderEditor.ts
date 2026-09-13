@@ -181,6 +181,9 @@ export function useShaderEditor(registry: EffectRegistry, registryReady: boolean
   // resolve after that (the record was deleted) are dropped with one warning —
   // this is the door that keeps unresolvable keys out of the pipeline, so the
   // render path never needs to guard.
+  const documentRevision = useRef(0)
+  const sourceOperation = useRef(0)
+  useEffect(() => () => { documentRevision.current++; sourceOperation.current++ }, [])
   const restoredRef = useRef(false)
   useEffect(() => {
     if (!registryReady || restoredRef.current) return
@@ -451,7 +454,10 @@ export function useShaderEditor(registry: EffectRegistry, registryReady: boolean
   // task, the same slot the sidebar's upload fills (one door, two doorways).
   const loadImage = useAsyncStatus(
     useCallback(async (file: File, parent?: StrongRef) => {
+      const operation = ++sourceOperation.current
+      documentRevision.current++
       const image = await loadFromFile(file)
+      if (operation !== sourceOperation.current) return
       // The stack survives the swap. It holds no source of its own — it borrows
       // one at render time — so it belongs to the session, not to the photo, and
       // trying the same look on a second photo costs one drop rather than a
@@ -507,7 +513,10 @@ export function useShaderEditor(registry: EffectRegistry, registryReady: boolean
     const keys = [...document.effects.map(e => e.type), ...(document.selectedShader ? [document.selectedShader] : [])]
     const missing = keys.filter(key => !(key in registry))
     if (missing.length) throw new Error(`This composition needs unavailable effects: ${[...new Set(missing)].join(', ')}. Your current work was kept.`)
+    const revision = ++documentRevision.current
+    sourceOperation.current++
     const restored = await deserializeSession(document)
+    if (revision !== documentRevision.current) throw new Error('Opening was canceled because the workspace changed. Your newer work was kept.')
     setSource(restored.source)
     setRemixParent(null)
     pendingRecipeRef.current = null
@@ -518,19 +527,39 @@ export function useShaderEditor(registry: EffectRegistry, registryReady: boolean
     setHistory(initHistory(restored.effects.reduce((p,e) => p.append(e.type,e.params,e.hidden,e.sound),EditPipeline.empty())))
   }, [registry])
 
+  const edit = <A extends unknown[], R>(action:(...args:A)=>R) => (...args:A):R => {
+    documentRevision.current++
+    return action(...args)
+  }
+
+  const guarded_selectShader = useMemo(() => edit(selectShader), [selectShader])
+  const guarded_updateVarValue = useMemo(() => edit(updateVarValue), [updateVarValue])
+  const guarded_setDraftSound = useMemo(() => edit(setDraftSound), [setDraftSound])
+  const guarded_editAppliedEffect = useMemo(() => edit(editAppliedEffect), [editAppliedEffect])
+  const guarded_cancelEdit = useMemo(() => edit(cancelEdit), [cancelEdit])
+  const guarded_handleApply = useMemo(() => edit(handleApply), [handleApply])
+  const guarded_handleRemoveEffect = useMemo(() => edit(handleRemoveEffect), [handleRemoveEffect])
+  const guarded_handleMoveEffect = useMemo(() => edit(handleMoveEffect), [handleMoveEffect])
+  const guarded_handleToggleEffectVisibility = useMemo(() => edit(handleToggleEffectVisibility), [handleToggleEffectVisibility])
+  const guarded_handleUndo = useMemo(() => edit(handleUndo), [handleUndo])
+  const guarded_handleRedo = useMemo(() => edit(handleRedo), [handleRedo])
+  const guarded_handleImageDrop = useMemo(() => edit(handleImageDrop), [handleImageDrop])
+  const guarded_handleRemixLoad = useMemo(() => edit(handleRemixLoad), [handleRemixLoad])
+  const guarded_applyRecipe = useMemo(() => edit(applyRecipe), [applyRecipe])
+
   return {
     canvasRef,
     selectedShader,
-    selectShader,
+    selectShader: guarded_selectShader,
     recentShaders,
     effect,
     varValues,
     draftSound,
-    setDraftSound,
+    setDraftSound: guarded_setDraftSound,
     // Named for the uniform here because that is what the sidebar merges it in
     // as: an effect declaring a `resolution` input reads this live value.
     resolution: sourceSize,
-    updateVarValue,
+    updateVarValue: guarded_updateVarValue,
     aspectRatioArray,
     hasImage,
     source,
@@ -541,23 +570,23 @@ export function useShaderEditor(registry: EffectRegistry, registryReady: boolean
     imageLoadError: loadImage.status === 'error' ? loadImage.error?.message ?? 'Couldn\u2019t load that image.' : null,
     appliedEffects: pipeline.effects,
     editingIndex,
-    editAppliedEffect,
-    cancelEdit,
-    handleApply,
-    handleRemoveEffect,
-    handleMoveEffect,
-    handleToggleEffectVisibility,
-    handleUndo,
-    handleRedo,
+    editAppliedEffect: guarded_editAppliedEffect,
+    cancelEdit: guarded_cancelEdit,
+    handleApply: guarded_handleApply,
+    handleRemoveEffect: guarded_handleRemoveEffect,
+    handleMoveEffect: guarded_handleMoveEffect,
+    handleToggleEffectVisibility: guarded_handleToggleEffectVisibility,
+    handleUndo: guarded_handleUndo,
+    handleRedo: guarded_handleRedo,
     canUndo: canUndo(history),
     canRedo: canRedo(history),
     handleUseRenderAsImageParam,
     handleDownload,
     encodeAnimatedEdit,
     exportAtSourceSize,
-    handleImageDrop,
-    handleRemixLoad,
-    applyRecipe,
+    handleImageDrop: guarded_handleImageDrop,
+    handleRemixLoad: guarded_handleRemixLoad,
+    applyRecipe: guarded_applyRecipe,
     remixParent,
     handleCanvasResize,
     captureSession,

@@ -120,3 +120,21 @@ Run `npm test -- --runInBand` and `npm run build`. The detector browser harness 
 - QWAN review recorded in architecture section 39: complete relationships belong inside the effect; one writer per parameter makes behavior clear without a mixer, additional clocks or duplicated detection. Upper-bound defaults move downward to avoid a motionless starting point.
 - Verification: 63 suites / 503 tests / one snapshot passed; production build passed. GPU fixture /tests/browser/mappings.html passed independent low-hit displacement/high-band brightness and removal with pixels 255 / 64 / 0 / 255 / 0 (fixture waits for initial texture upload). Native UI saved and reopened a composition after reload with Hits → Amount peak 0.540 and Highs → Strength peak 0.500 intact. Tests cover two uniforms, export restoration, removing one/all routes, and serialized route arrays/empty lists.
 - Added eighth Playwright contract; native in-app execution verified, unattended runner remains unverified. Low hits still means low-frequency attacks, not isolated kick drums. No deployment performed.
+
+
+## Architecture cleanup — 2026-09-13
+
+- Backup imports now create new identities, preserving newer local originals. Validation rejects malformed mapping targets and invalid decay values instead of silently changing their meaning.
+- Workspace song selection and preferences survive disposal of playback resources. Returning to Music waits for Play; composition saving and restoration work with Sound off.
+- A document revision check cancels composition decoding when newer editor work overtakes it. Source operation generations also prevent an older image load from replacing a newer source.
+- IndexedDB v2 atomically maintains lightweight summaries with documents. Its migration handles each record independently; unreadable records remain listed and can be exported raw for recovery. Listing no longer retrieves every embedded photo.
+- QWAN review, persistence step: preserve the identity and continuity of a person's work; allow local repair without forcing the whole library to fail. Playback lifetime and document lifetime now have distinct ownership. One shared renderer, analysis pipeline, and mapping model remain intact.
+- QWAN review, restoration step: newer deliberate edits take precedence over delayed loading. Invalid relationships fail visibly at the document boundary. No additional event bus, rendering system, or generalized controller framework was introduced.
+- Verification: 63 suites / 508 tests / one snapshot passed; production build passed. New regressions cover imported identity, malformed targets, song retention, restoration with Sound off, and superseded composition opens. Native browser fixtures passed v1 storage migration, mixed-validity recovery, metadata-only listing, non-overwriting imports, and full composition/photo roundtrip. Native UI confirmed Save composition remains enabled with Sound off.
+- Limits: unattended Playwright was not rerun; native fixtures are separate evidence. A broad browser/mobile matrix and fresh real-track listening test were not performed in this cleanup. The shared durable schema still resides in the editor-session module; extracting it is a future boundary improvement, not required for these fixes. Existing dependency bundling warnings remain.
+
+## Fullscreen completion — 2026-09-13
+
+- Canvas fullscreen uses the existing mounted renderer, with visible entry/exit controls, Escape exit, browser-state synchronization, and an actionable error if entry fails.
+- QWAN review: the photo remains the center; expanding its room does not create a second scene or discard state. An obvious return keeps immersion reversible. Event listeners are removed when the canvas unmounts.
+- Verification: native browser entered fullscreen, displayed Exit fullscreen, and returned to Enter fullscreen after Escape. Production build and the 508-test suite include the final code. Broader browser fullscreen behavior remains unverified.

@@ -1,4 +1,4 @@
-import { COMPOSITION_TYPE, Composition, readComposition, compositionJson } from './Composition'
+import { COMPOSITION_TYPE, Composition, readComposition, compositionJson, importedComposition } from './Composition'
 const document = ():Composition => ({
  $type:COMPOSITION_TYPE,version:1,id:'test',name:'Atmosphere',createdAt:'2026-09-08T00:00:00Z',updatedAt:'2026-09-08T00:00:00Z',
  editor:{version:4,sourceId:'photo',images:[{id:'photo',url:'data:image/png;base64,AAAA'}],selectedShader:null,draft:{},effects:[{type:'chromatic',params:{amount:{t:'num',v:.15}},sound:{feature:'hits',depth:.5,peak:.4,enabled:true,gesture:{attack:.2,hold:.1,decay:.8,curve:'ease'}}}]},
@@ -21,3 +21,13 @@ test('malformed typed parameters and gestures fail instead of silently losing au
  expect(()=>readComposition({...c,editor:{...c.editor,draft:{amount:{t:'num',v:NaN}}}})).toThrow()
  expect(()=>readComposition({...c,editor:{...c.editor,draftSound:{feature:'hits',depth:.5,enabled:true,gesture:{attack:-1}}}})).toThrow()
 })
+
+test('rejects malformed target and decay rather than silently rerouting or changing the envelope',()=>{
+ const c=document();const sound={feature:'hits',enabled:true,depth:.5};
+ for(const extra of [{target:'amount-invalid'},{target:5},{decay:9}])expect(()=>readComposition({...c,editor:{...c.editor,draftSound:{...sound,...extra}}})).toThrow();
+});
+
+test('importing an older backup creates a new identity and leaves the original untouched',()=>{
+ const original=document();const copy=importedComposition(original,'new-id','2026-09-13T00:00:00Z');
+ expect(copy.id).toBe('new-id');expect(original.id).toBe('test');expect(copy.editor).toEqual(original.editor);
+});
