@@ -5,7 +5,7 @@ import {initialSoundSnapshot, SoundSessionPort} from '@/application/ports/SoundS
 import {zeroSignals} from '@/domain/audio/SoundAnalysis';
 jest.mock('@/application/createSoundSession');
 const makeSession=():SoundSessionPort=>({
- search:jest.fn(async()=>{}),playTrack:jest.fn(async()=>{}),pause:jest.fn(),resume:jest.fn(async()=>{}),stop:jest.fn(),setVolume:jest.fn(),setSensitivity:jest.fn(),setHitSensitivity:jest.fn(),sample:jest.fn(zeroSignals),snapshot:jest.fn(initialSoundSnapshot),dispose:jest.fn(),
+ search:jest.fn(async()=>{}),playTrack:jest.fn(async()=>{}),pause:jest.fn(),resume:jest.fn(async()=>{}),seek:jest.fn(),stop:jest.fn(),setVolume:jest.fn(),setSensitivity:jest.fn(),setHitSensitivity:jest.fn(),sample:jest.fn(zeroSignals),snapshot:jest.fn(initialSoundSnapshot),dispose:jest.fn(),
 });
 beforeEach(()=>{jest.useFakeTimers();jest.clearAllMocks();});
 afterEach(()=>jest.useRealTimers());

@@ -18,6 +18,7 @@
 @media(prefers-reduced-motion:reduce){.lf-sound *{transition:none!important}}
 
 .lf-sound-debug{position:fixed;right:12px;top:80px;z-index:150;width:min(490px,calc(100vw - 24px));max-height:75vh;overflow:auto;background:#17131ff5;color:#dfd6e8;border:1px solid #897397;padding:14px;border-radius:8px;font:11px/1.5 monospace}.lf-sound-debug header{display:flex;justify-content:space-between;gap:12px}.lf-sound-debug button{padding:5px 9px;background:#40304c;border-radius:4px}.lf-sound-debug p{margin:12px 0;color:#b9a9c4}.lf-sound-debug pre{white-space:pre-wrap;overflow-wrap:anywhere;margin-top:12px}.lf-sound-debug textarea{width:100%;height:200px;background:#09070c;color:#eee}.lf-sound-foot{flex-wrap:wrap}
+.lf-sound-seek{flex:1 0 100%;display:block}.lf-sound-seek input{display:block;width:100%;margin:0}
 
 .lf-sound-analysis{padding:0 18px 9px;font-size:10px;color:#baa7c7}.lf-sound-connection select{background:#302437;color:#eddfed;padding:4px;margin-left:8px;border-radius:4px}.lf-sound-features{flex-wrap:wrap}.lf-sound-features button{min-width:45px}
 

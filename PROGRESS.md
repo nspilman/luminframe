@@ -155,3 +155,16 @@ Run `npm test -- --runInBand` and `npm run build`. The detector browser harness 
 - Verification: 63 suites / 510 tests / one snapshot passed; production build
   passed. The native persistence fixture now verifies an empty image list and
   restores against the current source image.
+
+## Track scrubbing — 2026-09-16
+
+- Music transport now exposes a track-position slider once plyr metadata is
+  available. Seeking uses the existing HTML audio element, clamps to duration,
+  and preserves whether playback was paused or running.
+- Seeking resets live meters and transient envelopes at the new playhead so the
+  visual response does not carry stale audio from the previous position.
+- QWAN review: the listener can move through a song directly from the same quiet
+  transport, with no second clock or hidden playback path. The position control
+  remains available to keyboard users and is absent until a real duration exists.
+- Verification: 63 suites / 511 tests / one snapshot passed; production build
+  passed. Browser-level drag behavior remains a native interaction check.

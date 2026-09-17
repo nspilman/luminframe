@@ -50,6 +50,7 @@ export function useSoundMode(active: boolean) {
         return {
             search:q=>ref.current?.search(q) || Promise.resolve(),playTrack,
             pause:()=>{ref.current?.pause();publish();},
+            seek:(position:number)=>{ref.current?.seek(position);publish();},
             resume:async()=>{
                 const current=ref.current;if(!current)throw new Error('Turn Sound on to play music.');
                 const id=retained.current?.trackUrl.match(/\/track\/(\d+)$/)?.[1];

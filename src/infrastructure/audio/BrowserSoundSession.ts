@@ -375,6 +375,18 @@ export class BrowserSoundSession implements SoundSessionPort {
                 this.failure(error, generation);
         }
     }
+    seek(position: number) {
+        const media = this.media;
+        if (this.disposed || !media || !Number.isFinite(position) || media.readyState < 1) return;
+        const duration = Number.isFinite(media.duration) && media.duration > 0 ? media.duration : position;
+        const next = Math.max(0, Math.min(duration, position));
+        try {
+            media.currentTime = next;
+            this.state.position = next;
+        } catch {
+            // A stream can lose its metadata while buffering; the next snapshot will recover.
+        }
+    }
     stop() {
         ++this.transportGeneration;
         ++this.state.generation;

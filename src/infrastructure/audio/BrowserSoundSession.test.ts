@@ -207,6 +207,19 @@ test('late playing event after pause cannot revive the transport', async () => {
     expect(session.snapshot().status).toBe('paused');
     session.dispose();
 });
+test('seek moves the media playhead, clamps to duration, and preserves transport ownership', async () => {
+    const session = new BrowserSoundSession();
+    await session.playTrack(1);
+    const media = contexts[0].media[0];
+    Object.defineProperty(media, 'duration', { configurable: true, value: 120 });
+    session.seek(42.5);
+    expect(media.currentTime).toBe(42.5);
+    expect(session.snapshot().position).toBe(42.5);
+    session.seek(999);
+    expect(media.currentTime).toBe(120);
+    expect(session.snapshot().playing).toBe(true);
+    session.dispose();
+});
 
 test('analysis terminates at a permanently muted sink and disposal disconnects it', async () => {
     const session = new BrowserSoundSession();

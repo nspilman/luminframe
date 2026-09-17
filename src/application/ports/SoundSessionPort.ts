@@ -37,6 +37,8 @@ export interface SoundSessionPort {
     playTrack(id: string | number): Promise<void>;
     pause(): void;
     resume(): Promise<void>;
+    /** Move the playhead without changing whether the track is playing. */
+    seek(position: number): void;
     stop(): void;
     setVolume(volume: number): void;
     setSensitivity(sensitivity: number): void;
