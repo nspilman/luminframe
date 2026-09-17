@@ -138,3 +138,20 @@ Run `npm test -- --runInBand` and `npm run build`. The detector browser harness 
 - Canvas fullscreen uses the existing mounted renderer, with visible entry/exit controls, Escape exit, browser-state synchronization, and an actionable error if entry fails.
 - QWAN review: the photo remains the center; expanding its room does not create a second scene or discard state. An obvious return keeps immersion reversible. Event listeners are removed when the canvas unmounts.
 - Verification: native browser entered fullscreen, displayed Exit fullscreen, and returned to Enter fullscreen after Escape. Production build and the 508-test suite include the final code. Broader browser fullscreen behavior remains unverified.
+
+## Music records without embedded images — 2026-09-16
+
+- New composition v2 records store the reusable effect stack, sound routes,
+  listening preferences, and plyr track metadata without embedding a source image.
+  Opening one applies it to the image already in the workspace; legacy v1
+  image-backed records remain readable.
+- Image-valued effect parameters are rejected for v2 so a reusable music record
+  cannot carry a hidden image dependency. The AT Protocol lexicon now describes
+  the image-free record and requires its public track reference.
+- QWAN review: the music arrangement is now the center of the saved object. A
+  song can travel between images, while the image editor remains the place that
+  owns pixels. The boundary is explicit and reversible rather than silently
+  dropping an image during serialization.
+- Verification: 63 suites / 510 tests / one snapshot passed; production build
+  passed. The native persistence fixture now verifies an empty image list and
+  restores against the current source image.

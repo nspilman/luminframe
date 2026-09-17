@@ -5,26 +5,31 @@ as an audiovisual composition, with its transport, audio connections, expanded
 surface, and named composition controls. Switching away stops audio and retains
 authored work. There is one renderer and one edit pipeline.
 
-A composition v1 is a named, versioned document. It holds the existing editor
-snapshot v4 (embedded photo assets, ordered effects, hidden state, parameters,
-sound connections, and the active draft), plus a public plyr track ID and title,
-volume, continuous sensitivity, transient sensitivity, and reduced motion. It
-contains no audio samples and never automatically starts playback on restoration.
+A composition v1 is a legacy named document that holds the editor snapshot v4,
+including embedded photo assets. New Music records use composition v2: they hold
+the ordered effects, hidden state, parameters, sound connections, active draft,
+and a public plyr track ID and title, volume, continuous sensitivity, transient
+sensitivity, and reduced motion, but deliberately contain no image. Opening a v2
+record applies its reusable setup to the image already in the workspace. Image
+valued effect parameters cannot be saved in a v2 music record. Records contain no
+audio samples and never automatically start playback on restoration.
 Effect identifiers remain references: missing effects cause opening to fail before
 changing the workspace. Embedded shader definitions and migration between changed
 versions of custom shaders are not yet supported.
 
-Local Save composition commits a complete document to IndexedDB. Export backup
-produces the same document as JSON, including the photo; Import validates before
-saving and restoring a new copy with its own identity. Local data belongs to this browser/origin and may be evicted or
-cleared, so a portable backup matters. The limit is 32 MiB per document.
+Local Save composition commits a complete music document to IndexedDB. Export
+backup produces the same song-and-effects document as JSON; it does not include
+the image. Import validates before saving and restoring a new copy with its own
+identity. Local data belongs to this browser/origin and may be evicted or cleared,
+so a portable backup matters. The limit is 32 MiB per document.
 
 ## AT Protocol boundary
 
 `lexicons/com/luminframe/composition.json` defines a separate record containing a
 name, version, and application/json blob for the composition document. The
-rendered image record remains unchanged. A blob allows the self-contained assets
-to stay outside the record-size budget and avoids losing image-valued parameters.
+rendered image record remains unchanged. A blob keeps the reusable music document
+compact and versioned; image-valued parameters are intentionally excluded from v2
+rather than silently losing them.
 A public song reference is attribution and a locator, not an audio license or copy.
 
 The lexicon is a proposed local schema, not registered or published. Authenticated

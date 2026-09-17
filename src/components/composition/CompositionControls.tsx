@@ -22,8 +22,12 @@ export function CompositionControls({ capture, restore, snapshot, reducedMotion,
   }
   const captureDocument = async ():Promise<Composition> => {
     const now=new Date().toISOString()
-    return readComposition({$type:COMPOSITION_TYPE,version:1,id:current?.id ?? crypto.randomUUID(),name:name.trim() || 'Untitled composition',createdAt:current?.createdAt ?? now,updatedAt:now,
-      editor:await capture(), music:{trackId:snapshot.trackUrl.match(/\/track\/(\d+)$/)?.[1],title:snapshot.title,artist:snapshot.artist,volume:snapshot.volume,sensitivity:snapshot.sensitivity,hitSensitivity:snapshot.hitSensitivity,reducedMotion}})
+    const editor=await capture()
+    const hasImageValue=[...Object.values(editor.draft), ...editor.effects.flatMap(step => Object.values(step.params))].some((v:any) => v?.t === 'imageRef')
+    if (hasImageValue) throw new Error('This music record uses an image-valued effect parameter. Remove that parameter before saving a reusable music record.')
+    const musicEditor:SerializedSession={...editor,sourceId:'',images:[]}
+    return readComposition({$type:COMPOSITION_TYPE,version:2,id:current?.id ?? crypto.randomUUID(),name:name.trim() || 'Untitled composition',createdAt:current?.createdAt ?? now,updatedAt:now,
+      editor:musicEditor, music:{trackId:snapshot.trackUrl.match(/\/track\/(\d+)$/)?.[1],title:snapshot.title,artist:snapshot.artist,volume:snapshot.volume,sensitivity:snapshot.sensitivity,hitSensitivity:snapshot.hitSensitivity,reducedMotion}})
   }
   const open = async (c:Composition) => {
     await restore(readComposition(c).editor)

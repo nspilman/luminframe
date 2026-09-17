@@ -515,7 +515,7 @@ export function useShaderEditor(registry: EffectRegistry, registryReady: boolean
     if (missing.length) throw new Error(`This composition needs unavailable effects: ${[...new Set(missing)].join(', ')}. Your current work was kept.`)
     const revision = ++documentRevision.current
     sourceOperation.current++
-    const restored = await deserializeSession(document)
+    const restored = await deserializeSession(document, document.images?.length ? undefined : source ?? undefined)
     if (revision !== documentRevision.current) throw new Error('Opening was canceled because the workspace changed. Your newer work was kept.')
     setSource(restored.source)
     setRemixParent(null)

@@ -207,7 +207,7 @@ export async function serializeSession(state: EditorSessionState): Promise<Seria
  * photo is nothing to restore, and the caller's catch already treats a failed
  * restore as "start clean".
  */
-export async function deserializeSession(s: SerializedSession): Promise<EditorSessionState> {
+export async function deserializeSession(s: SerializedSession, fallbackSource?: Image): Promise<EditorSessionState> {
   const imagesById = new Map<string, Image>()
   await Promise.all(
     s.images.map(async (si) => {
@@ -215,7 +215,7 @@ export async function deserializeSession(s: SerializedSession): Promise<EditorSe
     })
   )
 
-  const source = imagesById.get(s.sourceId)
+  const source = imagesById.get(s.sourceId) ?? fallbackSource
   if (!source) throw new Error('Snapshot has no source image')
 
   return {

@@ -8,6 +8,17 @@ test('portable composition preserves source, routes, gestures and music preferen
  const c=document()
  expect(readComposition(JSON.parse(compositionJson(c)))).toEqual(c)
 })
+
+test('music records contain the song and no embedded image',()=>{
+ const base=document();const c={...base,version:2 as const,editor:{...base.editor,sourceId:'',images:[]}}
+ const read=readComposition(JSON.parse(compositionJson(c)))
+ expect(read.version).toBe(2);expect(read.editor.images).toEqual([]);expect(read.music.trackId).toBe('1247')
+})
+
+test('music records reject image-valued effect parameters',()=>{
+ const base=document();const c={...base,version:2 as const,editor:{...base.editor,sourceId:'',images:[],draft:{image:{t:'imageRef',id:'photo'}}}}
+ expect(()=>readComposition(c)).toThrow()
+})
 test('rejects unsupported versions, remote image fetches and invalid music settings before restore',()=>{
  const c=document()
  expect(()=>readComposition({...c,version:2})).toThrow()

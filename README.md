@@ -26,9 +26,10 @@ original calibration). Higher values catch subtler attacks. This saved listening
 preference is shared by all Hits connections; Low hits retains its calibration.
 Changes reanalyze after 400 ms without further adjustment while playback continues.
 
-In Music, name your work and choose **Save composition**. **Open saved** restores
-it after reload, including the photo, effect stack, active draft, sound mappings,
-and music preferences. **Save a copy** creates another composition. **Export backup**
+In Music, name your work and choose **Save composition**. Music records contain the
+reusable effect stack, active draft, sound mappings, and selected plyr song, but no
+embedded image. **Open saved** applies one to the image already in the workspace;
+**Save a copy** creates another composition. **Export backup**
 and **Import backup** provide portable JSON files; browser storage is local and
 can be cleared. Saved songs wait for **Play**. Image exports do not
 include music modulation. See [composition architecture](docs/compositions.md)
