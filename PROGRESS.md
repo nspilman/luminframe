@@ -239,3 +239,21 @@ Run `npm test -- --runInBand` and `npm run build`. The detector browser harness 
 - Verification: 65 suites / 514 tests / one snapshot passed; production build
   passed. Lexicon registration and remote listing still require the authority
   account and a later read-side implementation.
+
+## Musical reactivity audit after cleanup — 2026-09-19
+
+- Audited the recent composition/audio-boundary cleanup against the live path:
+  `BrowserSoundSession` → `SoundSessionPort` → `useEditorSound` → renderer
+  `sample()` → `effectiveParameter()` → shader uniform. The cleanup changed
+  durable selection ownership and UI disclosures; it did not change signal
+  calibration, hit envelopes, sound-response math, or the GPU modulation loop.
+- Focused verification passed: 5 suites / 47 tests covering renderer pixels,
+  independent mappings, gestures, hit envelopes, transport lifecycle, and song
+  retention across mode switches. Full-suite coverage remains 65 suites / 514
+  tests.
+- Debug checkpoint for a native run: `renderer-input attached` confirms the
+  bridge; `audio` must show `playing:true`, `validity:"valid"`, and nonzero
+  `signals`; `renderer` must show an enabled route with changing `response` and
+  `uniformValue`. A zero at each stage identifies the failing boundary.
+- Browser integration verification remains pending because the Playwright
+  harness could not bind its configured localhost port in this environment.
