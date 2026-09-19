@@ -193,3 +193,19 @@ Run `npm test -- --runInBand` and `npm run build`. The detector browser harness 
   owns pixels, while Music owns arrangement and song.
 - Verification: the arrangement boundary has direct regression coverage; the
   focused transport/composition tests (33 tests) and production build passed.
+
+## Bringing shared audio concepts home — 2026-09-18
+
+- Moved the complete sound-route wire grammar into `domain/audio/SoundBinding`.
+  Editor snapshots and composition validation now use the same strict parser for
+  targets, peaks, decay, gestures, route counts, and duplicate targets.
+- `useSoundMode` now retains only `SoundSelection` (song identity and listening
+  preferences). Playback position, meters, hit timelines, and analysis validity
+  remain ephemeral session state and are no longer copied across mode lifetimes.
+- QWAN review: each musical idea has one home. A route is an audio-domain value;
+  a saved song choice is durable selection; a running audio graph is a disposable
+  instrument. The boundaries are smaller without introducing a second event bus
+  or state system.
+- Verification: focused routing, composition, and lifecycle tests passed; the
+  production build passed. Full-suite verification remains the final step for
+  this cleanup.

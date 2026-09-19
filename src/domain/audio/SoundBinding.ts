@@ -1,6 +1,7 @@
 import { SoundGesture, gestureEnvelope } from './SoundGesture';
 import { hitEnvelope } from './HitTimeline';
 import { SoundSignals } from './SoundAnalysis';
+import { readGesture } from './SoundGesture';
 export type { SoundSignals } from './SoundAnalysis';
 
 /** A musical connection belongs to one effect, independently of its authored values. */
@@ -18,6 +19,39 @@ export interface SoundBinding {
 /** Legacy single routes remain readable; new edits use a bounded route list. */
 export type SoundRouting = SoundBinding | readonly SoundBinding[];
 export const MAX_SOUND_ROUTES = 32;
+
+/** Read the complete wire grammar for one route. Invalid optional fields fail closed. */
+export function readSoundBinding(value: unknown): SoundBinding | undefined {
+  if (!value || typeof value !== 'object') return undefined
+  const binding = value as SoundBinding
+  if (!['level', 'bass', 'mids', 'highs', 'accents', 'hits'].includes(binding.feature) ||
+      typeof binding.enabled !== 'boolean' || !Number.isFinite(binding.depth) || binding.depth < -1 || binding.depth > 1 ||
+      (binding.target !== undefined && (typeof binding.target !== 'string' || !/^[A-Za-z_]\w{0,63}$/.test(binding.target))) ||
+      (binding.peak !== undefined && !Number.isFinite(binding.peak)) ||
+      (binding.decay !== undefined && (!Number.isFinite(binding.decay) || binding.decay < .05 || binding.decay > 1)) ||
+      (binding.gesture !== undefined && !readGesture(binding.gesture))) return undefined
+  return { feature: binding.feature, depth: binding.depth, enabled: binding.enabled,
+    ...(binding.peak !== undefined ? { peak: binding.peak } : {}),
+    ...(binding.gesture ? { gesture: readGesture(binding.gesture) } : {}),
+    ...(binding.target !== undefined ? { target: binding.target } : {}),
+    ...(binding.decay !== undefined ? { decay: binding.decay } : {}) }
+}
+
+/** Preserve legacy single routes and explicit empty route lists. */
+export function readSoundRouting(value: unknown): SoundRouting | undefined {
+  if (!Array.isArray(value)) return readSoundBinding(value)
+  if (value.length > MAX_SOUND_ROUTES) return undefined
+  const routes = value.map(readSoundBinding)
+  if (routes.some(route => !route)) return undefined
+  const targets = routes.map(route => route!.target ?? 'opacity')
+  if (new Set(targets).size !== targets.length) return undefined
+  return routes as SoundBinding[]
+}
+
+export function isValidSoundRouting(value: unknown): boolean {
+  return value === undefined || readSoundRouting(value) !== undefined
+}
+
 export function soundRoutes(routing?: SoundRouting): readonly SoundBinding[] {
   return routing ? (Array.isArray(routing) ? routing : [routing as SoundBinding]) : [];
 }

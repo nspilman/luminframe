@@ -1,5 +1,4 @@
-import { readSoundBinding, readSoundRouting } from '@/lib/editorSession'
-import { readGesture } from '@/domain/audio/SoundGesture'
+import { isValidSoundRouting } from '@/domain/audio/SoundBinding'
 import type { SerializedSession } from '@/lib/editorSession'
 
 export const COMPOSITION_TYPE = 'com.luminframe.composition'
@@ -57,13 +56,7 @@ export function readComposition(value: unknown): Composition {
       return false
     })
   }
-  const validSingleSound = (sound:any) => sound === undefined || (!!readSoundBinding(sound) &&
-    (sound.gesture === undefined || !!readGesture(sound.gesture)) &&
-    (sound.peak === undefined || Number.isFinite(sound.peak)) &&
-    (sound.target === undefined || (typeof sound.target === 'string' && /^[A-Za-z_]\w{0,63}$/.test(sound.target))) &&
-    (sound.decay === undefined || (Number.isFinite(sound.decay) && sound.decay >= .05 && sound.decay <= 1)))
-  const validSound = (sound:any) => Array.isArray(sound) ? !!readSoundRouting(sound) && sound.every(validSingleSound) : validSingleSound(sound)
-  if (!validVars(e.draft) || !validSound(e.draftSound) || e.effects.some(step => !validVars(step.params) || !validSound(step.sound))) fail()
+  if (!validVars(e.draft) || !isValidSoundRouting(e.draftSound) || e.effects.some(step => !validVars(step.params) || !isValidSoundRouting(step.sound))) fail()
   if (musicOnly && [...Object.values(e.draft), ...e.effects.flatMap(step => Object.values(step.params))].some((v:any) => v?.t === 'imageRef')) fail()
   return c
 }

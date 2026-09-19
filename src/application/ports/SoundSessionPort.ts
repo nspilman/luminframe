@@ -5,6 +5,15 @@ export interface SoundTrack {
     title: string;
     artist: string;
 }
+/** Durable musical choice; playback and analysis state are intentionally absent. */
+export interface SoundSelection {
+    trackUrl: string;
+    title: string;
+    artist: string;
+    volume: number;
+    sensitivity: number;
+    hitSensitivity: number;
+}
 export interface SoundSnapshot {
     signals: SoundSignals;
     raw: SoundRaw;
@@ -58,3 +67,18 @@ export function clampPlaybackPosition(position: number, duration: number): numbe
 export const initialSoundSnapshot = (): SoundSnapshot => ({
     signals: zeroSignals(), raw: zeroRaw(), status: 'idle', validity: 'unavailable', title: '', artist: '', trackUrl: '', playing: false, position: 0, duration: 0, results: [], searching: false, searchMessage: '', error: '', volume: .65, sensitivity: 1, hitSensitivity: 1, audioTime: 0, sequence: 0, generation: 0
 });
+
+export const initialSoundSelection = (): SoundSelection => ({
+    trackUrl: '', title: '', artist: '', volume: .65, sensitivity: 1, hitSensitivity: 1,
+});
+
+export function soundSelection(snapshot: SoundSnapshot): SoundSelection {
+    return {
+        trackUrl: snapshot.trackUrl,
+        title: snapshot.title,
+        artist: snapshot.artist,
+        volume: snapshot.volume,
+        sensitivity: snapshot.sensitivity,
+        hitSensitivity: snapshot.hitSensitivity,
+    };
+}

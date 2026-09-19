@@ -1,5 +1,4 @@
-import { readGesture } from '@/domain/audio/SoundGesture'
-import { SoundBinding, SoundRouting, MAX_SOUND_ROUTES } from '@/domain/audio/SoundBinding'
+import { SoundBinding, SoundRouting, readSoundRouting } from '@/domain/audio/SoundBinding'
 import { Image } from '@/domain/models/Image'
 import { Color } from '@/domain/value-objects/Color'
 import { EffectKey, ShaderInputVars } from '@/types/shader'
@@ -76,32 +75,6 @@ export interface EditorSessionState {
   editingIndex?: number | null
   draftVars: ShaderInputVars
   effects: ReadonlyArray<{ type: EffectKey; params: ShaderInputVars; hidden?: boolean; sound?: SoundRouting }>
-}
-
-/** Reject malformed stored connections; never let invalid numbers enter modulation. */
-export function readSoundBinding(value: unknown): SoundBinding | undefined {
-  if (!value || typeof value !== 'object') return undefined
-  const binding = value as SoundBinding
-  if (!['level', 'bass', 'mids', 'highs', 'accents', 'hits'].includes(binding.feature) ||
-      typeof binding.enabled !== 'boolean' || !Number.isFinite(binding.depth) ||
-      binding.depth < -1 || binding.depth > 1) return undefined
-  const gesture = readGesture(binding.gesture)
-  return { feature: binding.feature, depth: binding.depth, enabled: binding.enabled,
-    ...(Number.isFinite(binding.peak) ? { peak:binding.peak } : {}),
-    ...(gesture ? { gesture } : {}),
-    ...(typeof binding.target === 'string' && /^[A-Za-z_]\w{0,63}$/.test(binding.target) ? { target: binding.target } : {}),
-    ...(typeof binding.decay === 'number' && Number.isFinite(binding.decay) && binding.decay >= .05 && binding.decay <= 1 ? { decay: binding.decay } : {}) }
-}
-
-/** Preserve old records and empty lists (explicit removal) without changing routes. */
-export function readSoundRouting(value: unknown): SoundRouting | undefined {
-  if (!Array.isArray(value)) return readSoundBinding(value)
-  if (value.length > MAX_SOUND_ROUTES) return undefined
-  const routes = value.map(readSoundBinding)
-  if (routes.some(route => !route)) return undefined
-  const targets = routes.map(route => route!.target ?? 'opacity')
-  if (new Set(targets).size !== targets.length) return undefined
-  return routes as SoundBinding[]
 }
 
 // --- pure value (de)serialization -----------------------------------------
