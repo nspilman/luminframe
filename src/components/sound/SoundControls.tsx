@@ -7,6 +7,7 @@ import { useEffect, useState } from 'react'
 import { AudioLines, ChevronDown, ExternalLink, Pause, Play, Search, X } from 'lucide-react'
 import { SoundBinding, SoundRouting, soundRoutes, MAX_SOUND_ROUTES, SoundSignals, effectiveParameter, soundPeak, withSoundPeak, withSoundDirection, soundResponse } from '@/domain/audio/SoundBinding'
 import { useSoundMode } from '@/hooks/useSoundMode'
+import { clampPlaybackPosition } from '@/application/ports/SoundSessionPort'
 import './sound.css'
 
 type Audio = ReturnType<typeof useSoundMode>
@@ -39,7 +40,7 @@ export function SoundPlayer({ audio, enabled, onEnabled, reducedMotion, onReduce
       <p>Pick an effect, connect sound, then choose which control moves. Your resting look stays yours.</p>
     </div>}
     {enabled && <div className="lf-sound-foot">
-      {s.trackUrl && s.duration > 0 && <label className="lf-sound-seek"><span className="sr-only">Track position</span><input aria-label="Track position" type="range" min="0" max={s.duration} step="0.1" value={Math.min(s.position, s.duration)} onChange={e => session.seek(Number(e.target.value))}/></label>}
+      {s.trackUrl && s.duration > 0 && <label className="lf-sound-seek"><span className="sr-only">Track position</span><input aria-label="Track position" type="range" min="0" max={s.duration} step="0.1" value={clampPlaybackPosition(s.position, s.duration)} onChange={e => session.seek(Number(e.target.value))}/></label>}
       <span role="status">{s.trackUrl && <span className="mr-3 tabular-nums">{time(s.position)} / {time(s.duration)}</span>}{s.status === 'playing' ? (s.validity !== 'valid' ? (s.validity === 'suspended' ? 'Audio suspended by browser' : 'Waiting for audio samples') : s.raw.rms < 0.0001 ? 'Playing · no measurable signal' : 'Listening locally') : {idle:'Choose a song to begin',loading:'Loading song…',paused:'Paused · returning to your look',buffering:'Buffering…',ended:'Song finished',error:'Playback unavailable'}[s.status]}</span>
       <SoundDebugPanel />
       <details><summary>Listening settings</summary><div className="lf-sound-diagnostics">

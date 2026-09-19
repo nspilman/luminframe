@@ -2,7 +2,7 @@ import { transientSensitivity } from './onsets/settings';
 import { ageOfLastHit, hitEnvelope } from '@/domain/audio/HitTimeline';
 import { soundDebug } from '@/infrastructure/diagnostics/SoundDebug';
 import { SoundAnalysis, zeroRaw, zeroSignals, clamp01, SOUND_CALIBRATION } from '@/domain/audio/SoundAnalysis';
-import { SoundSessionPort, initialSoundSnapshot } from '@/application/ports/SoundSessionPort';
+import { SoundSessionPort, initialSoundSnapshot, clampPlaybackPosition } from '@/application/ports/SoundSessionPort';
 declare const __PLYR_API_BASE__: string;
 const PREFERENCES_KEY = 'luminframe.sound.preferences.v1';
 const VOLUME_SMOOTHING_SECONDS = 0.03;
@@ -378,8 +378,7 @@ export class BrowserSoundSession implements SoundSessionPort {
     seek(position: number) {
         const media = this.media;
         if (this.disposed || !media || !Number.isFinite(position) || media.readyState < 1) return;
-        const duration = Number.isFinite(media.duration) && media.duration > 0 ? media.duration : position;
-        const next = Math.max(0, Math.min(duration, position));
+        const next = clampPlaybackPosition(position, media.duration);
         try {
             media.currentTime = next;
             this.state.position = next;

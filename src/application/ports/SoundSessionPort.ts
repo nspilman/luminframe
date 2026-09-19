@@ -48,6 +48,13 @@ export interface SoundSessionPort {
     dispose(): void;
 }
 
+/** Keep transport controls finite and inside the known media duration. */
+export function clampPlaybackPosition(position: number, duration: number): number {
+    if (!Number.isFinite(position)) return 0;
+    if (!Number.isFinite(duration) || duration <= 0) return Math.max(0, position);
+    return Math.max(0, Math.min(duration, position));
+}
+
 export const initialSoundSnapshot = (): SoundSnapshot => ({
     signals: zeroSignals(), raw: zeroRaw(), status: 'idle', validity: 'unavailable', title: '', artist: '', trackUrl: '', playing: false, position: 0, duration: 0, results: [], searching: false, searchMessage: '', error: '', volume: .65, sensitivity: 1, hitSensitivity: 1, audioTime: 0, sequence: 0, generation: 0
 });

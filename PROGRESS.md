@@ -168,3 +168,17 @@ Run `npm test -- --runInBand` and `npm run build`. The detector browser harness 
   remains available to keyboard users and is absent until a real duration exists.
 - Verification: 63 suites / 511 tests / one snapshot passed; production build
   passed. Browser-level drag behavior remains a native interaction check.
+
+## QWAN cleanup of transport and Music records — 2026-09-18
+
+- Audited the recent image-free record and scrubbing changes. Corrected stale
+  export and size-limit language so the interface tells the truth about what a
+  Music record contains.
+- Centralized finite, duration-bounded playhead normalization in the audio port;
+  both the scrubber and browser session now share the same transport boundary.
+- QWAN review: one playhead, one owner, one vocabulary. The UI does not invent a
+  second clock, and the saved Music object does not imply an image it no longer
+  stores. Invalid input falls back to a safe position at the boundary.
+- Verification: 63 suites / 511 tests / one snapshot passed; production build
+  passed. Existing WebGL test output still includes jsdom's expected unavailable
+  canvas warnings; no new failures were introduced.

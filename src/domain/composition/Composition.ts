@@ -69,7 +69,7 @@ export function readComposition(value: unknown): Composition {
 }
 export function compositionJson(c: Composition): string {
   const text = JSON.stringify(readComposition(c))
-  if (new Blob([text]).size > MAX_COMPOSITION_BYTES) throw new Error('This composition exceeds the 32 MiB document limit. Try a smaller photo.')
+  if (new Blob([text]).size > MAX_COMPOSITION_BYTES) throw new Error('This composition exceeds the 32 MiB document limit. Remove large embedded values and try again.')
   return text
 }
 
