@@ -1,4 +1,5 @@
 import { COMPOSITION_TYPE, Composition, readComposition, compositionJson, importedComposition } from './Composition'
+import { createMusicComposition, toMusicSession } from './MusicArrangement'
 const document = ():Composition => ({
  $type:COMPOSITION_TYPE,version:1,id:'test',name:'Atmosphere',createdAt:'2026-09-08T00:00:00Z',updatedAt:'2026-09-08T00:00:00Z',
  editor:{version:4,sourceId:'photo',images:[{id:'photo',url:'data:image/png;base64,AAAA'}],selectedShader:null,draft:{},effects:[{type:'chromatic',params:{amount:{t:'num',v:.15}},sound:{feature:'hits',depth:.5,peak:.4,enabled:true,gesture:{attack:.2,hold:.1,decay:.8,curve:'ease'}}}]},
@@ -18,6 +19,12 @@ test('music records contain the song and no embedded image',()=>{
 test('music records reject image-valued effect parameters',()=>{
  const base=document();const c={...base,version:2 as const,editor:{...base.editor,sourceId:'',images:[],draft:{image:{t:'imageRef',id:'photo'}}}}
  expect(()=>readComposition(c)).toThrow()
+})
+
+test('music arrangement conversion owns the image-free boundary',()=>{
+ const base=document();const music=createMusicComposition({id:'music',name:' Night ',createdAt:base.createdAt,updatedAt:base.updatedAt,editor:base.editor,music:base.music})
+ expect(music.version).toBe(2);expect(music.name).toBe('Night');expect(music.editor.images).toEqual([]);expect(music.editor.sourceId).toBe('')
+ expect(()=>toMusicSession({...base.editor,draft:{image:{t:'imageRef',id:'photo'}}})).toThrow(/image-valued/)
 })
 test('rejects unsupported versions, remote image fetches and invalid music settings before restore',()=>{
  const c=document()

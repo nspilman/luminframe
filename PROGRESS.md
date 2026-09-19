@@ -182,3 +182,14 @@ Run `npm test -- --runInBand` and `npm run build`. The detector browser harness 
 - Verification: 63 suites / 511 tests / one snapshot passed; production build
   passed. Existing WebGL test output still includes jsdom's expected unavailable
   canvas warnings; no new failures were introduced.
+
+## Higher-level QWAN cleanup — 2026-09-18
+
+- Made the reusable Music arrangement a named domain boundary. `MusicSession`
+  and `createMusicComposition` now own the image-free conversion, naming, and
+  validation; React controls only coordinate capture, storage, and display.
+- QWAN review: the saved musical idea has its own center instead of borrowing an
+  editor session and leaving empty image fields behind. The pixel editor still
+  owns pixels, while Music owns arrangement and song.
+- Verification: the arrangement boundary has direct regression coverage; the
+  focused transport/composition tests (33 tests) and production build passed.
