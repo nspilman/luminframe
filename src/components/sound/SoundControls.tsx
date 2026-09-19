@@ -17,7 +17,7 @@ const LABELS = { level: 'Energy', bass: 'Lows', mids: 'Mids', highs: 'Highs', hi
 export function SoundPlayer({ audio, enabled, onEnabled, reducedMotion, onReducedMotion }: {
   audio: Audio; enabled: boolean; onEnabled: (v: boolean) => void; reducedMotion: boolean; onReducedMotion: (v: boolean) => void
 }) {
-  const [searchOpen, setSearchOpen] = useState(true)
+  const [searchOpen, setSearchOpen] = useState(false)
   const [query, setQuery] = useState('')
   const { snapshot: s, session } = audio
   return <section className={`lf-sound ${enabled ? 'is-listening' : ''}`} aria-label="Sound mode">
@@ -25,7 +25,7 @@ export function SoundPlayer({ audio, enabled, onEnabled, reducedMotion, onReduce
       <button className="lf-sound-toggle" aria-pressed={enabled} onClick={() => onEnabled(!enabled)}><AudioLines size={15}/><span>Sound</span><span className="lf-sound-state">{enabled ? 'ON' : 'OFF'}</span></button>
       {enabled && <>
         <button className="lf-sound-play" disabled={!s.trackUrl || ['loading', 'error', 'idle'].includes(s.status)} aria-label={s.playing ? 'Pause music' : 'Play music'} onClick={() => s.playing ? session.pause() : session.resume()}>{s.playing ? <Pause size={13} fill="currentColor"/> : <Play size={13} fill="currentColor"/>}</button>
-        <button className="lf-sound-now" onClick={() => setSearchOpen(!searchOpen)}><strong>{s.title || 'Find your atmosphere'}</strong><span>{s.artist || 'Choose a song from plyr.fm'} <ChevronDown size={11}/></span></button>
+        <button className="lf-sound-now" onClick={() => setSearchOpen(!searchOpen)}><strong>{s.title || 'Choose a song'}</strong><span>{s.artist || 'Start with plyr.fm'} <ChevronDown size={11}/></span></button>
         {s.trackUrl && <a href={s.trackUrl} target="_blank" rel="noreferrer" aria-label="Open song on plyr.fm"><ExternalLink size={13}/></a>}
         <div className="lf-sound-bands" aria-label="Measured audio bands">{(['bass','mids','highs'] as const).map(k => <i key={k} style={{height: `${3 + s.signals[k]*17}px`}}/>)}</div>
         <label className="lf-sound-volume"><span>Volume</span><input aria-label="Listening volume" type="range" min="0" max="1" step="0.01" value={s.volume} onChange={e => session.setVolume(Number(e.target.value))}/></label>
@@ -33,7 +33,8 @@ export function SoundPlayer({ audio, enabled, onEnabled, reducedMotion, onReduce
       </>}
       {!enabled && <span className="lf-sound-invite">Let music move your effects.</span>}
     </div>
-    {enabled && searchOpen && <div className="lf-sound-picker">
+    {enabled && (!s.trackUrl || searchOpen) && <div className="lf-sound-picker">
+      {!s.trackUrl && <p className="lf-sound-step">Choose a song to give your effects a pulse.</p>}
       <form onSubmit={e => {e.preventDefault();session.search(query)}}><label htmlFor="sound-search">Find a song on plyr.fm</label><div><input id="sound-search" value={query} maxLength={100} placeholder="Song or artist…" onChange={e => setQuery(e.target.value)}/><button disabled={s.searching} type="submit">{s.searching ? 'Searching…' : 'Search'}</button></div></form>
       {s.searchMessage && <p role="status">{s.searchMessage}</p>}
       {!!s.results.length && <div className="lf-sound-results">{s.results.map(track => <button key={track.id} onClick={async () => { await session.playTrack(track.id); if(session.snapshot().playing) setSearchOpen(false) }}><Play size={12}/><span><strong>{track.title}</strong><small>{track.artist}</small></span></button>)}</div>}
@@ -42,8 +43,8 @@ export function SoundPlayer({ audio, enabled, onEnabled, reducedMotion, onReduce
     {enabled && <div className="lf-sound-foot">
       {s.trackUrl && s.duration > 0 && <label className="lf-sound-seek"><span className="sr-only">Track position</span><input aria-label="Track position" type="range" min="0" max={s.duration} step="0.1" value={clampPlaybackPosition(s.position, s.duration)} onChange={e => session.seek(Number(e.target.value))}/></label>}
       <span role="status">{s.trackUrl && <span className="mr-3 tabular-nums">{time(s.position)} / {time(s.duration)}</span>}{s.status === 'playing' ? (s.validity !== 'valid' ? (s.validity === 'suspended' ? 'Audio suspended by browser' : 'Waiting for audio samples') : s.raw.rms < 0.0001 ? 'Playing · no measurable signal' : 'Listening locally') : {idle:'Choose a song to begin',loading:'Loading song…',paused:'Paused · returning to your look',buffering:'Buffering…',ended:'Song finished',error:'Playback unavailable'}[s.status]}</span>
+      <details className="lf-sound-advanced"><summary>Advanced</summary><div className="lf-sound-diagnostics">
       <SoundDebugPanel />
-      <details><summary>Listening settings</summary><div className="lf-sound-diagnostics">
         <label>Sensitivity <input aria-label="Sound sensitivity" type="range" min="0.25" max="3" step="0.05" value={s.sensitivity} onChange={e => session.setSensitivity(Number(e.target.value))}/><output>{s.sensitivity.toFixed(2)}</output></label>
         <label><input type="checkbox" checked={reducedMotion} onChange={e => onReducedMotion(e.target.checked)}/> Reduced motion</label>
         <span>RMS {Number.isFinite(s.raw.dbFS) ? s.raw.dbFS.toFixed(1) : '−∞'} dBFS · sample peak {s.raw.peak.toFixed(3)}</span>

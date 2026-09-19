@@ -43,10 +43,15 @@ export function CompositionControls({ capture, restore, snapshot, reducedMotion,
       <strong className="text-white">Music composition</strong>
       <input aria-label="Composition name" className="rounded bg-black/40 px-2 py-1" maxLength={100} value={name} onChange={e=>setName(e.target.value)}/>
       <button disabled={busy || !ready} className="rounded bg-violet-600 px-3 py-1 text-white disabled:opacity-40" onClick={()=>run(async()=>{const c=await captureDocument();await saveComposition(c);setCurrent(c);await refresh();setMessage(`Saved “${c.name}” on this device, including the current effect draft.`)})}>Save composition</button>
-      <button disabled={busy || !ready} onClick={()=>run(async()=>{const c=await captureDocument();c.id=crypto.randomUUID();c.createdAt=c.updatedAt;await saveComposition(c);setCurrent(c);await refresh();setMessage(`Saved a new copy of “${c.name}”.`)})}>Save a copy</button>
-      <button disabled={busy || !ready} onClick={()=>run(async()=>{const c=await captureDocument();download(c);setMessage('Backup exported with effects, sound mappings, and music settings. Audio is referenced, not included.')})}>Export backup</button>
-      <label className="cursor-pointer">Import backup<input aria-label="Import composition backup" disabled={busy || !ready} className="sr-only" type="file" accept=".json,application/json" onChange={e=>{const file=e.target.files?.[0];e.target.value='';if(file)void run(async()=>{if(file.size>MAX_COMPOSITION_BYTES)throw new Error('Composition file exceeds 32 MiB.');const c=importedComposition(JSON.parse(await file.text()),crypto.randomUUID(),new Date().toISOString());await saveComposition(c);await refresh();await open(c)})}}/></label>
-      <details><summary className="cursor-pointer">Open saved ({saved.length})</summary>
+      <details className="basis-full">
+        <summary className="cursor-pointer text-zinc-400">Manage saved music</summary>
+        <div className="flex flex-wrap items-center gap-2 py-2">
+          <button disabled={busy || !ready} onClick={()=>run(async()=>{const c=await captureDocument();c.id=crypto.randomUUID();c.createdAt=c.updatedAt;await saveComposition(c);setCurrent(c);await refresh();setMessage(`Saved a new copy of “${c.name}”.`)})}>Save a copy</button>
+          <button disabled={busy || !ready} onClick={()=>run(async()=>{const c=await captureDocument();download(c);setMessage('Backup exported with effects, sound mappings, and music settings. Audio is referenced, not included.')})}>Export backup</button>
+          <label className="cursor-pointer">Import backup<input aria-label="Import composition backup" disabled={busy || !ready} className="sr-only" type="file" accept=".json,application/json" onChange={e=>{const file=e.target.files?.[0];e.target.value='';if(file)void run(async()=>{if(file.size>MAX_COMPOSITION_BYTES)throw new Error('Composition file exceeds 32 MiB.');const c=importedComposition(JSON.parse(await file.text()),crypto.randomUUID(),new Date().toISOString());await saveComposition(c);await refresh();await open(c)})}}/></label>
+        </div>
+      </details>
+      <details className="basis-full"><summary className="cursor-pointer text-zinc-400">Open saved ({saved.length})</summary>
         <div className="flex gap-2 py-2"><select aria-label="Saved compositions" className="bg-zinc-900" value={selected} onChange={e=>setSelected(e.target.value)}><option value="">Choose a composition…</option>{saved.map(c=><option key={c.id} value={c.id}>{c.name}{c.unreadable ? ' (needs recovery)' : ''}</option>)}</select><button disabled={!selected || busy || !ready} onClick={()=>run(async()=>{await open(await loadComposition(selected))})}>Open composition</button><button disabled={!selected || busy} onClick={()=>run(async()=>{
           const raw=await rawComposition(selected)
           if(!raw)throw new Error('This composition is no longer available.')

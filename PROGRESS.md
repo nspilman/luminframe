@@ -209,3 +209,17 @@ Run `npm test -- --runInBand` and `npm run build`. The detector browser harness 
 - Verification: focused routing, composition, and lifecycle tests passed; the
   production build passed. Full-suite verification remains the final step for
   this cleanup.
+
+## Clarifying the Music flow — 2026-09-18
+
+- Reduced the visible path to the useful sequence: enable Sound, choose a song,
+  play it, then shape an effect. An empty Sound state now opens with a direct
+  “Choose a song” prompt instead of exposing a wall of controls.
+- Moved save-a-copy, backup import/export, recovery, diagnostics, sensitivity,
+  and reduced-motion settings behind labeled disclosures. Existing effect
+  mappings and the track scrubber remain available when needed.
+- QWAN review: the center is now legible at a glance. Primary actions share one
+  quiet transport; maintenance and expert controls stay close, but do not
+  compete with listening and shaping.
+- Verification: 64 suites / 513 tests / one snapshot passed; production build
+  passed. The build retains existing chunk-size and stale Browserslist warnings.
