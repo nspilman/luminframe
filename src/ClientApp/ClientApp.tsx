@@ -23,9 +23,11 @@ import { useDocumentMeta } from '@/hooks/useDocumentMeta'
 import { useEditorSound } from '@/hooks/useEditorSound'
 import { SoundPlayer, SoundConnection } from '@/components/sound/SoundControls'
 import { staticPageMeta } from '@/lib/pageMeta'
+import { useMusicPublish } from '@/hooks/useMusicPublish'
 
 export function ClientApp(): JSX.Element {
   const session = useAtprotoSession()
+  const musicPublish = useMusicPublish(session)
   const pathname = useLocation().pathname
   const onGallery = isGalleryPath(pathname)
   const onImage = isImagePath(pathname)
@@ -176,7 +178,7 @@ export function ClientApp(): JSX.Element {
             (order-1) and stays stuck to the top while the tools scroll beneath
             it — the subject is the constant, the controls pass by. */}
         <div className="sticky top-0 z-10 order-1 min-h-0 md:static md:order-none md:flex-1 flex flex-col">
-          <div className={onMusic ? '' : 'hidden'}><CompositionControls capture={captureComposition} restore={restoreComposition} snapshot={sound.snapshot} restoreMusic={sound.restoreSelection} reducedMotion={reducedMotion} setReducedMotion={setReducedMotion} ready={registryReady && officialStatus !== 'idle'}/></div>
+          <div className={onMusic ? '' : 'hidden'}><CompositionControls capture={captureComposition} restore={restoreComposition} snapshot={sound.snapshot} restoreMusic={sound.restoreSelection} reducedMotion={reducedMotion} setReducedMotion={setReducedMotion} ready={registryReady && officialStatus !== 'idle'} musicPublish={musicPublish}/></div>
           {onMusic && <SoundPlayer audio={sound} enabled={soundEnabled} onEnabled={setSoundEnabled} reducedMotion={reducedMotion} onReducedMotion={setReducedMotion}/>}
           <div className="h-[45vh] md:h-auto md:min-h-0 md:flex-1">
             <CanvasWorkspace

@@ -25,17 +25,17 @@ so a portable backup matters. The limit is 32 MiB per document.
 
 ## AT Protocol boundary
 
-`lexicons/com/luminframe/composition.json` defines a separate record containing a
-name, version, and application/json blob for the composition document. The
-rendered image record remains unchanged. A blob keeps the reusable music document
-compact and versioned; image-valued parameters are intentionally excluded from v2
-rather than silently losing them.
-A public song reference is attribution and a locator, not an audio license or copy.
+`lexicons/com/luminframe/visualizer.json` defines the public record for a reusable
+visualizer work. **Publish to PDS** writes the name, song metadata, listening settings,
+and an image-free JSON palette containing the editor snapshot, effect parameters,
+and sound mappings. The rendered `com.luminframe.image` record remains unchanged.
+The PDS record contains a plyr locator and attribution, never audio bytes or a
+copy of the source image.
 
-The lexicon is a proposed local schema, not registered or published. Authenticated
-upload, remote listing/opening, OAuth scope changes, and lexicon authority checks
-must be verified before enabling public composition publishing. Local saving and
-portable backup do not require that external step.
+The lexicon is included in the existing `scripts/publish-lexicon.mjs` walk, so the
+authority account can register it alongside the other Luminframe schemas. Remote
+listing and reopening are intentionally a later read-side feature; local save and
+portable backup remain available if the network is unavailable.
 
 ## Alexander-inspired review log
 
@@ -64,3 +64,6 @@ see PROGRESS.md for the evidence and limitations.
 6. Respect the present: restoring a document is canceled if an edit or a newer
    source operation overtakes decoding. Malformed mapping targets are rejected at
    the document boundary instead of silently changing which control receives sound.
+7. One public center: the visualizer record owns the song and its effect response as a
+   single image-free object. Image publication continues to describe pixels, so
+   the two records do not compete or imply that an audio work needs a poster.

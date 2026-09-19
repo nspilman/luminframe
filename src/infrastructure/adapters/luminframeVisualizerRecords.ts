@@ -1,0 +1,46 @@
+import type { Composition } from '@/domain/composition/Composition'
+import type { SerializedSession } from '@/lib/editorSession'
+
+export const LUMINFRAME_VISUALIZER_COLLECTION = 'com.luminframe.visualizer'
+
+/** The image-free musical work stored in a user's repo. */
+export interface LuminframeVisualizerRecord {
+  $type: 'com.luminframe.visualizer'
+  name: string
+  title: string
+  artist: string
+  trackId?: string
+  /** JSON-encoded listening preferences, kept as a string for AT Protocol float values. */
+  settings: string
+  /** JSON-encoded MusicSession: the effect palette and its sound mappings. */
+  palette: string
+  createdAt: string
+}
+
+export interface LuminframeVisualizerParts {
+  name: string
+  editor: SerializedSession
+  music: Composition['music']
+  createdAt: string
+}
+
+/** Pure wire builder. The adapter owns the network write and timestamp. */
+export function buildLuminframeVisualizerRecord(parts: LuminframeVisualizerParts): LuminframeVisualizerRecord {
+  const name = parts.name.trim() || 'Untitled music composition'
+  const record: LuminframeVisualizerRecord = {
+    $type: 'com.luminframe.visualizer',
+    name,
+    title: parts.music.title.trim(),
+    artist: parts.music.artist.trim(),
+    settings: JSON.stringify({
+      volume: parts.music.volume,
+      sensitivity: parts.music.sensitivity,
+      hitSensitivity: parts.music.hitSensitivity,
+      reducedMotion: parts.music.reducedMotion,
+    }),
+    palette: JSON.stringify(parts.editor),
+    createdAt: parts.createdAt,
+  }
+  if (parts.music.trackId) record.trackId = parts.music.trackId
+  return record
+}

@@ -1,0 +1,24 @@
+{
+  "lexicon": 1,
+  "id": "com.luminframe.visualizer",
+  "defs": {
+    "main": {
+      "type": "record",
+      "description": "An image-free Luminframe visualizer: a song reference and the effect palette that responds to it.",
+      "key": "tid",
+      "record": {
+        "type": "object",
+        "required": ["name", "title", "artist", "settings", "palette", "createdAt"],
+        "properties": {
+          "name": { "type": "string", "maxGraphemes": 300, "maxLength": 3000, "description": "The composition name." },
+          "title": { "type": "string", "maxGraphemes": 300, "maxLength": 3000, "description": "Song title from plyr.fm." },
+          "artist": { "type": "string", "maxGraphemes": 300, "maxLength": 3000, "description": "Song artist from plyr.fm." },
+          "trackId": { "type": "string", "maxLength": 20, "description": "The plyr.fm track identifier." },
+          "settings": { "type": "string", "maxLength": 10000, "description": "JSON-encoded listening settings." },
+          "palette": { "type": "string", "maxLength": 500000, "description": "JSON-encoded image-free MusicSession containing the effect palette and sound mappings." },
+          "createdAt": { "type": "string", "format": "datetime", "description": "When the composition was published." }
+        }
+      }
+    }
+  }
+}

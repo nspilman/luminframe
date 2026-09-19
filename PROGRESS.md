@@ -223,3 +223,19 @@ Run `npm test -- --runInBand` and `npm run build`. The detector browser harness 
   compete with listening and shaping.
 - Verification: 64 suites / 513 tests / one snapshot passed; production build
   passed. The build retains existing chunk-size and stale Browserslist warnings.
+
+## Publishing visualizer works to the PDS — 2026-09-18
+
+- Added the `com.luminframe.visualizer` record boundary. Publish writes a named plyr
+  song reference, listening preferences, and the image-free serialized effect
+  palette, including per-effect sound mappings. No audio or source image is
+  uploaded.
+- Music now has a visible **Publish to PDS** action beside local Save composition;
+  it uses the existing OAuth session and reports a PDS record link on success.
+  Image publishing remains a separate `com.luminframe.image` workflow.
+- QWAN review: one musical work has one durable home. The song and the forces
+  that shape its effects travel together, while pixels remain owned by the image
+  record and playback remains local and disposable.
+- Verification: 65 suites / 514 tests / one snapshot passed; production build
+  passed. Lexicon registration and remote listing still require the authority
+  account and a later read-side implementation.

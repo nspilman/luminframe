@@ -32,8 +32,10 @@ embedded image. **Open saved** applies one to the image already in the workspace
 **Save a copy** creates another composition. **Export backup**
 and **Import backup** provide portable JSON files; browser storage is local and
 can be cleared. Saved songs wait for **Play**. Image exports do not
-include music modulation. See [composition architecture](docs/compositions.md)
-for the separate proposed AT Protocol lexicon and current limits.
+include music modulation. **Publish to PDS** writes the song reference and
+image-free effect palette to your authenticated repo as a `com.luminframe.visualizer`
+record; it never uploads audio. See [composition architecture](docs/compositions.md)
+for the persistence boundary and current limits.
 
 Detection runs locally in a cancellable Web Worker, separate from drawing. The song is
 fetched for analysis and decoded to 44.1 kHz by Web Audio; eight-second sections with
@@ -57,7 +59,7 @@ server and click **Run audio checks**. This harness is not included in productio
 Listening settings include sensitivity, reduced motion, and raw input diagnostics.
 Downloads and published edits use resting parameter values and existing shader animation;
 **they do not include the music or live sound modulation**. No microphone capture,
-new renderer, or public publishing schema is introduced by sound mode.
+new renderer, or audio upload is introduced by sound mode.
 
 See [PROGRESS.md](PROGRESS.md) for verified behavior and remaining limitations.
 This branch is a local integration, not a deployment to luminframe.com.

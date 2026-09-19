@@ -4,10 +4,11 @@ import { createMusicComposition } from '@/domain/composition/MusicArrangement'
 import { listCompositions, saveComposition, loadComposition, rawComposition, CompositionSummary } from '@/infrastructure/composition/CompositionStore'
 import type { SerializedSession } from '@/lib/editorSession'
 import type { SoundSnapshot } from '@/application/ports/SoundSessionPort'
+import type { MusicPublisher } from '@/hooks/useMusicPublish'
 
-export function CompositionControls({ capture, restore, snapshot, reducedMotion, setReducedMotion, restoreMusic, ready }: {
+export function CompositionControls({ capture, restore, snapshot, reducedMotion, setReducedMotion, restoreMusic, ready, musicPublish }: {
   capture: () => Promise<SerializedSession>; restore: (s:SerializedSession) => Promise<void>
-  snapshot: SoundSnapshot; reducedMotion:boolean; setReducedMotion:(v:boolean)=>void; ready:boolean; restoreMusic:(music:Composition['music'])=>void
+  snapshot: SoundSnapshot; reducedMotion:boolean; setReducedMotion:(v:boolean)=>void; ready:boolean; restoreMusic:(music:Composition['music'])=>void; musicPublish?: MusicPublisher
 }) {
   const [name,setName] = useState('Untitled composition')
   const [saved,setSaved] = useState<CompositionSummary[]>([])
@@ -38,11 +39,19 @@ export function CompositionControls({ capture, restore, snapshot, reducedMotion,
     const url=URL.createObjectURL(new Blob([compositionJson(c)],{type:'application/json'}))
     const a=document.createElement('a');a.href=url;a.download=`${c.name.replace(/[^a-z0-9_-]/gi,'-')}.luminframe.json`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)
   }
+  const publishMusic = () => run(async () => {
+    if (!musicPublish) return
+    setMessage('Publishing this music composition to your PDS…')
+    const c = await captureDocument()
+    await musicPublish.publish({ name: c.name, editor: c.editor, music: c.music })
+  })
   return <section aria-label="Music composition" className="border-b border-white/10 bg-violet-950/20 px-4 py-3 text-xs text-zinc-300">
     <div className="flex flex-wrap items-center gap-2">
       <strong className="text-white">Music composition</strong>
       <input aria-label="Composition name" className="rounded bg-black/40 px-2 py-1" maxLength={100} value={name} onChange={e=>setName(e.target.value)}/>
       <button disabled={busy || !ready} className="rounded bg-violet-600 px-3 py-1 text-white disabled:opacity-40" onClick={()=>run(async()=>{const c=await captureDocument();await saveComposition(c);setCurrent(c);await refresh();setMessage(`Saved “${c.name}” on this device, including the current effect draft.`)})}>Save composition</button>
+      {musicPublish && <button disabled={busy || !ready || musicPublish.phase === 'publishing'} className="rounded border border-violet-400/40 px-3 py-1 text-violet-200 disabled:opacity-40" onClick={publishMusic}>{musicPublish.phase === 'publishing' ? 'Publishing…' : 'Publish to PDS'}</button>}
+      {musicPublish?.phase === 'success' && musicPublish.url && <a className="text-violet-300 hover:text-violet-200" href={musicPublish.url} target="_blank" rel="noreferrer">View published visualizer ↗</a>}
       <details className="basis-full">
         <summary className="cursor-pointer text-zinc-400">Manage saved music</summary>
         <div className="flex flex-wrap items-center gap-2 py-2">
@@ -60,6 +69,7 @@ export function CompositionControls({ capture, restore, snapshot, reducedMotion,
         <p>Opening replaces the current workspace. Save or export your work first. Browser storage is local; keep a backup.</p>
       </details>
     </div>
+    {musicPublish?.error && <p role="alert" className="mt-2 text-red-300">{musicPublish.error}</p>}
     <p role="status" className="mt-2 text-zinc-400">{message}</p>
   </section>
 }
