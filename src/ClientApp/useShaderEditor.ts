@@ -12,6 +12,7 @@ import { EditPipeline } from '@/domain/models/EditPipeline'
 import { HydratedStep } from '@/lib/shaders/hydrateRecipe'
 import { StrongRef } from '@/types/atproto'
 import { pushRecent, loadRecents, saveRecents } from '@/lib/shaders/recentEffects'
+import { canonicalEffectKey } from '@/lib/shaders/effectKeys'
 import {
   History,
   initHistory,
@@ -510,12 +511,17 @@ export function useShaderEditor(registry: EffectRegistry, registryReady: boolean
   }, [source, selectedShader, varValues, draftSound, editingIndex, pipeline.effects])
 
   const restoreComposition = useCallback(async (document: SerializedSession) => {
-    const keys = [...document.effects.map(e => e.type), ...(document.selectedShader ? [document.selectedShader] : [])]
+    const normalized: SerializedSession = {
+      ...document,
+      selectedShader: document.selectedShader ? canonicalEffectKey(document.selectedShader) : null,
+      effects: document.effects.map((effect) => ({ ...effect, type: canonicalEffectKey(effect.type) })),
+    }
+    const keys = [...normalized.effects.map(e => e.type), ...(normalized.selectedShader ? [normalized.selectedShader] : [])]
     const missing = keys.filter(key => !(key in registry))
     if (missing.length) throw new Error(`This composition needs unavailable effects: ${[...new Set(missing)].join(', ')}. Your current work was kept.`)
     const revision = ++documentRevision.current
     sourceOperation.current++
-    const restored = await deserializeSession(document, document.images?.length ? undefined : source ?? undefined)
+    const restored = await deserializeSession(normalized, normalized.images?.length ? undefined : source ?? undefined)
     if (revision !== documentRevision.current) throw new Error('Opening was canceled because the workspace changed. Your newer work was kept.')
     setSource(restored.source)
     setRemixParent(null)
