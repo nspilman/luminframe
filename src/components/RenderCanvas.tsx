@@ -47,7 +47,10 @@ export const RenderCanvas = forwardRef<HTMLCanvasElement, RenderCanvasProps>(
         const canvas = ref.current;
         if (!canvas) return;
         const rect = container.getBoundingClientRect();
-        if (rect.width <= 0 || rect.height <= 0) return;
+        if (rect.width <= 0 || rect.height <= 0) {
+          console.warn('[canvas] measurement skipped: zero-sized container', { width: rect.width, height: rect.height, imageWidth, imageHeight, expanded });
+          return;
+        }
 
         const fit = containFit(rect.width, rect.height, imageWidth, imageHeight);
         if (fit.width <= 0 || fit.height <= 0) return;
