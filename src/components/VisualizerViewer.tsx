@@ -8,6 +8,7 @@ import { CanvasWorkspace } from './CanvasWorkspace'
 import { SoundPlayer } from './sound/SoundControls'
 import { SAMPLE_IMAGE_URL } from '@/lib/sampleImage'
 import { urlToFile } from '@/lib/urlToFile'
+import { resolveForeignEffects } from '@/lib/shaders/foreignEffects'
 
 interface ViewerData { name: string; description?: string; title: string; artist: string; trackId?: string; settings: Record<string, unknown>; palette: SerializedSession }
 
@@ -15,6 +16,7 @@ interface ViewerData { name: string; description?: string; title: string; artist
 export function VisualizerViewer({ uri, registry, ready }: { uri: string | null; registry: EffectRegistry; ready: boolean }) {
   const [data, setData] = useState<ViewerData | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [effectsReady, setEffectsReady] = useState(false)
   const loadedSurface = useRef(false)
   const restored = useRef(false)
   const listening = useEditorSound(true)
@@ -46,6 +48,17 @@ export function VisualizerViewer({ uri, registry, ready }: { uri: string | null;
   }, [uri])
 
   useEffect(() => {
+    if (!data || !ready) return
+    const keys = data.palette.effects.map((effect) => effect.type)
+    console.info('[viewer] resolving foreign effects', { keys })
+    void resolveForeignEffects(keys, registry).then(({ unresolved }) => {
+      console.info('[viewer] foreign effects resolved', { unresolved })
+      if (unresolved.length) setError(`Could not resolve effect: ${unresolved[0].key}`)
+      else setEffectsReady(true)
+    }).catch((e) => { console.error('[viewer] foreign effect resolution failed', e); setError('Could not load the visualizer effects.') })
+  }, [data, ready, registry])
+
+  useEffect(() => {
     if (!data || !ready || editor.hasImage || loadedSurface.current) return
     loadedSurface.current = true
     console.info('[viewer] loading sample surface', { url: SAMPLE_IMAGE_URL })
@@ -56,14 +69,14 @@ export function VisualizerViewer({ uri, registry, ready }: { uri: string | null;
   }, [data, ready, editor.hasImage, editor.handleImageDrop])
 
   useEffect(() => {
-    if (!data || !editor.source || !ready || restored.current) return
+    if (!data || !editor.source || !ready || !effectsReady || restored.current) return
     restored.current = true
     console.info('[viewer] restoring palette', { source: editor.source.getDimensions().toArray(), effectCount: data.palette.effects.length, selected: data.palette.selectedShader })
     void editor.restoreComposition(data.palette).then(() => {
       const s = data.settings
       listening.audio.restoreSelection({ trackId: data.trackId, title: data.title, artist: data.artist, volume: Number(s.volume) || .65, sensitivity: Number(s.sensitivity) || 1, hitSensitivity: Number(s.hitSensitivity) || 1 })
     }).then(() => console.info('[viewer] palette restored')).catch((e) => { console.error('[viewer] palette restore failed', e); restored.current = false; setError(e instanceof Error ? e.message : 'Could not restore this visualizer.') })
-  }, [data, editor.source, ready])
+  }, [data, editor.source, ready, effectsReady])
 
   if (error) return <main className="flex min-h-[80vh] items-center justify-center p-8"><p role="alert" className="rounded-lg border border-red-500/40 bg-red-950/60 px-5 py-4 text-red-200">{error}</p></main>
   if (!data) return <main className="flex min-h-[80vh] items-center justify-center p-8 text-zinc-400">Loading visualizer…</main>
