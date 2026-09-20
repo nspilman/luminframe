@@ -25,19 +25,23 @@ import { SoundPlayer, SoundConnection } from '@/components/sound/SoundControls'
 import { staticPageMeta } from '@/lib/pageMeta'
 import { useMusicPublish } from '@/hooks/useMusicPublish'
 import { usePagePublish } from '@/hooks/usePagePublish'
+import { VisualizerViewer } from '@/components/VisualizerViewer'
 
 export function ClientApp(): JSX.Element {
   const session = useAtprotoSession()
   const musicPublish = useMusicPublish(session)
   const pagePublish = usePagePublish(session)
   const pathname = useLocation().pathname
+  const search = useLocation().search
   const onGallery = isGalleryPath(pathname)
   const onImage = isImagePath(pathname)
   const onCreate = isCreatePath(pathname)
   // The editor is the fallback room for any unclaimed path, so every other
   // room must subtract itself here or the editor renders beneath it.
   const onMusic = pathname === '/music'
-  const onEditor = !onGallery && !onImage && !onCreate
+  const onViewer = pathname === '/page'
+  const pageUri = new URLSearchParams(search).get('uri')
+  const onEditor = !onGallery && !onImage && !onCreate && !onViewer
   const { audio: sound, enabled: soundEnabled, setEnabled: setSoundEnabled, reducedMotion, setReducedMotion } = useEditorSound(onMusic)
   useEffect(() => { setSoundEnabled(onMusic) }, [onMusic])
 
@@ -214,6 +218,7 @@ export function ClientApp(): JSX.Element {
           refreshPublished={refreshPublished}
         />
       )}
+      {onViewer && <VisualizerViewer uri={pageUri} registry={registry} ready={registryReady && officialStatus !== 'idle'} />}
     </div>
   )
 }

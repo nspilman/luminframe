@@ -30,6 +30,7 @@ interface CanvasWorkspaceProps {
   onDownload: () => void
   onImageDrop: (file: File) => void
   onCanvasResize?: (dimensions: Dimensions, layout?: RenderLayout) => void
+  viewOnly?: boolean
 }
 
 /**
@@ -37,7 +38,7 @@ interface CanvasWorkspaceProps {
  * Handles the rendering area and save controls.
  */
 export const CanvasWorkspace = forwardRef<HTMLCanvasElement, CanvasWorkspaceProps>(
-  ({ dimensions, mode = 'image', expanded = false, hasImage, sourceUrl, isLoadingImage, loadError = null, isSignedIn, publish, onDownload, onImageDrop, onCanvasResize }, ref) => {
+  ({ dimensions, mode = 'image', expanded = false, hasImage, sourceUrl, isLoadingImage, loadError = null, isSignedIn, publish, onDownload, onImageDrop, onCanvasResize, viewOnly = false }, ref) => {
     // Press-and-hold the compare button to swap the live render for the
     // untouched source — a glance back at where the edit started.
     const [fullscreen, setFullscreen] = useState(false)
@@ -123,7 +124,7 @@ export const CanvasWorkspace = forwardRef<HTMLCanvasElement, CanvasWorkspaceProp
         {...getRootProps()}
         className="relative h-full rounded-xl border border-zinc-800/50 bg-black backdrop-blur-sm shadow-2xl overflow-hidden"
       >
-        <input {...getInputProps()} />
+        {!viewOnly && <input {...getInputProps()} />}
         <div className="absolute inset-0">
           <RenderCanvas
             ref={ref}
@@ -140,7 +141,7 @@ export const CanvasWorkspace = forwardRef<HTMLCanvasElement, CanvasWorkspaceProp
             </p>
           </div>
         )}
-        {!hasImage ? (
+        {!hasImage && !viewOnly ? (
           <div className="absolute inset-0 flex items-center justify-center p-6">
             {/* The product demos itself: the sample photo drifts through hues
                 behind the invitation — a look, live, before any button is
@@ -201,7 +202,7 @@ export const CanvasWorkspace = forwardRef<HTMLCanvasElement, CanvasWorkspaceProp
               </div>
             </div>
           </div>
-        ) : (
+        ) : !viewOnly ? (
           <div className="absolute inset-x-4 top-4 flex flex-wrap justify-end gap-2">
             {/* Try the stack you just built on a different photo. The canvas has
                 always taken a drop, but nothing said so once it was occupied —
@@ -265,7 +266,7 @@ export const CanvasWorkspace = forwardRef<HTMLCanvasElement, CanvasWorkspaceProp
               {mode === 'music' ? 'Publish image' : 'Save'}
             </Button>
           </div>
-        )}
+        ) : null}
         {/* A failed load must say so where the image would have appeared —
             the silent alternative reads as "nothing happened". Clears itself
             when the next load starts. */}
@@ -277,7 +278,7 @@ export const CanvasWorkspace = forwardRef<HTMLCanvasElement, CanvasWorkspaceProp
             </p>
           </div>
         )}
-        <PublishDialog
+        {!viewOnly && <PublishDialog
           open={publishOpen}
           onClose={() => setPublishOpen(false)}
           isSignedIn={isSignedIn}
@@ -285,8 +286,8 @@ export const CanvasWorkspace = forwardRef<HTMLCanvasElement, CanvasWorkspaceProp
           outcomes={publish.outcomes}
           error={publish.error}
           onPublish={publish.publish}
-        />
-        {pickerOpen && <SourcePickerDialog onClose={() => setPickerOpen(false)} />}
+        />}
+        {!viewOnly && pickerOpen && <SourcePickerDialog onClose={() => setPickerOpen(false)} />}
         <LoadingOverlay show={isLoadingImage} label="Loading image…" />
       </div>
     )

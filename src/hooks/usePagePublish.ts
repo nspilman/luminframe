@@ -2,7 +2,7 @@ import { useCallback, useState } from 'react'
 import { Agent } from '@atproto/api'
 import { isMissingScopeError, isSessionExpiredError } from '@/infrastructure/atproto/authErrors'
 import { LuminframePagePublishAdapter } from '@/infrastructure/adapters/LuminframePagePublishAdapter'
-import { toLuminframeUrl } from '@/lib/publishUrls'
+import { toVisualizerPageUrl } from '@/lib/publishUrls'
 import type { StrongRef } from '@/types/atproto'
 import type { AtprotoSession } from './useAtprotoSession'
 
@@ -14,7 +14,7 @@ export function usePagePublish(session: AtprotoSession): PagePublisher {
     setState(s => ({ ...s, phase: 'publishing', error: null }))
     try {
       const result = await new LuminframePagePublishAdapter(session.agent).publishPage(input)
-      setState({ phase: 'success', uri: result.uri, url: toLuminframeUrl(result.uri), error: null, publish })
+      setState({ phase: 'success', uri: result.uri, url: toVisualizerPageUrl(result.uri), error: null, publish })
     } catch (err) {
       console.error('Visualizer page publish failed:', err)
       const error = isMissingScopeError(err)

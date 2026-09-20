@@ -43,6 +43,11 @@ export function toLuminframeUrl(uri: string): string | null {
   return `https://pdsls.dev/${uri}`
 }
 
+export function toVisualizerPageUrl(uri: string): string | null {
+  if (!uri.startsWith('at://')) return null
+  return `${window.location.origin}/page?uri=${encodeURIComponent(uri)}`
+}
+
 /**
  * The compose-a-post door on bsky.app, pre-filled. An intent link rather than
  * an authenticated post: it works signed out, needs no scope, and leaves the
