@@ -78,7 +78,8 @@ export function reconcileShaderParams(
  * session restore waits for it so a snapshot referencing a custom effect
  * isn't judged against a registry that hasn't finished assembling.
  */
-export function useShaderEditor(registry: EffectRegistry, registryReady: boolean) {
+export function useShaderEditor(registry: EffectRegistry, registryReady: boolean, options: { restorePersisted?: boolean } = {}) {
+  const restorePersisted = options.restorePersisted ?? true
   // No effect is selected on a fresh visit: the editor lands showing the image
   // untouched, and the picker highlights nothing until the user chooses one. An
   // empty pipeline renders the original (see RenderEditUseCase), so there's no
@@ -187,6 +188,7 @@ export function useShaderEditor(registry: EffectRegistry, registryReady: boolean
   useEffect(() => () => { documentRevision.current++; sourceOperation.current++ }, [])
   const restoredRef = useRef(false)
   useEffect(() => {
+    if (!restorePersisted) { restoredRef.current = true; return }
     if (!registryReady || restoredRef.current) return
     restoredRef.current = true
     const saved = loadEditorSession()
@@ -219,7 +221,7 @@ export function useShaderEditor(registry: EffectRegistry, registryReady: boolean
     return () => {
       active = false
     }
-  }, [registryReady, registry])
+  }, [registryReady, registry, restorePersisted])
 
   // Snapshot the current edit to localStorage. Called right before a sign-in
   // redirect so the work isn't lost when the page navigates away. No-op without

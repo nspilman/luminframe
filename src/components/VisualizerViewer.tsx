@@ -20,7 +20,7 @@ export function VisualizerViewer({ uri, registry, ready }: { uri: string | null;
   const loadedSurface = useRef(false)
   const restored = useRef(false)
   const listening = useEditorSound(true)
-  const editor = useShaderEditor(registry, ready)
+  const editor = useShaderEditor(registry, ready, { restorePersisted: false })
 
   useEffect(() => { console.info('[viewer] mounted', { uri, ready, registryKeys: Object.keys(registry).length }); listening.setEnabled(true) }, [])
 
