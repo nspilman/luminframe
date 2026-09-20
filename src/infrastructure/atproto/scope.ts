@@ -47,6 +47,7 @@ export const ATPROTO_OAUTH_SCOPE = [
   'repo:com.luminframe.image?action=create&action=delete',
   'repo:com.luminframe.effect?action=create&action=update&action=delete',
   'repo:com.luminframe.visualizer?action=create',
+  'repo:com.luminframe.page?action=create',
   'blob:image/*',
   'rpc:app.bsky.actor.getProfile?aud=did:web:api.bsky.app#bsky_appview',
 ].join(' ')

@@ -12,14 +12,15 @@ export type MusicPublishPhase = 'idle' | 'publishing' | 'success' | 'error'
 export interface MusicPublisher {
   phase: MusicPublishPhase
   uri: string | null
+  cid: string | null
   url: string | null
   error: string | null
   publish: (input: { name: string; editor: SerializedSession; music: Composition['music'] }) => Promise<void>
   reset: () => void
 }
 
-type MusicPublishState = Pick<MusicPublisher, 'phase' | 'uri' | 'url' | 'error'>
-const IDLE: MusicPublishState = { phase: 'idle', uri: null, url: null, error: null }
+type MusicPublishState = Pick<MusicPublisher, 'phase' | 'uri' | 'cid' | 'url' | 'error'>
+const IDLE: MusicPublishState = { phase: 'idle', uri: null, cid: null, url: null, error: null }
 
 /** Owns the one-write PDS lifecycle for an image-free Music composition. */
 export function useMusicPublish(session: AtprotoSession): MusicPublisher {
@@ -56,7 +57,7 @@ export function useMusicPublish(session: AtprotoSession): MusicPublisher {
     setState({ ...IDLE, phase: 'publishing' })
     try {
       const result = await new LuminframeVisualizerPublishAdapter(session.agent).publishMusic(publishInput)
-      setState({ phase: 'success', uri: result.uri, url: toLuminframeUrl(result.uri), error: null })
+      setState({ phase: 'success', uri: result.uri, cid: result.cid, url: toLuminframeUrl(result.uri), error: null })
     } catch (err) {
       console.error('Music composition save failed:', err)
       if (isMissingScopeError(err)) {

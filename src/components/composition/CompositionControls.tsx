@@ -5,10 +5,11 @@ import { listCompositions, saveComposition, loadComposition, rawComposition, Com
 import type { SerializedSession } from '@/lib/editorSession'
 import type { SoundSnapshot } from '@/application/ports/SoundSessionPort'
 import type { MusicPublisher } from '@/hooks/useMusicPublish'
+import type { PagePublisher } from '@/hooks/usePagePublish'
 
-export function CompositionControls({ capture, restore, snapshot, reducedMotion, setReducedMotion, restoreMusic, ready, musicPublish }: {
+export function CompositionControls({ capture, restore, snapshot, reducedMotion, setReducedMotion, restoreMusic, ready, musicPublish, pagePublish }: {
   capture: () => Promise<SerializedSession>; restore: (s:SerializedSession) => Promise<void>
-  snapshot: SoundSnapshot; reducedMotion:boolean; setReducedMotion:(v:boolean)=>void; ready:boolean; restoreMusic:(music:Composition['music'])=>void; musicPublish?: MusicPublisher
+  snapshot: SoundSnapshot; reducedMotion:boolean; setReducedMotion:(v:boolean)=>void; ready:boolean; restoreMusic:(music:Composition['music'])=>void; musicPublish?: MusicPublisher; pagePublish?: PagePublisher
 }) {
   const [name,setName] = useState('Untitled composition')
   const [saved,setSaved] = useState<CompositionSummary[]>([])
@@ -45,6 +46,10 @@ export function CompositionControls({ capture, restore, snapshot, reducedMotion,
     const c = await captureDocument()
     await musicPublish.publish({ name: c.name, editor: c.editor, music: c.music })
   })
+  const publishPage = () => run(async () => {
+    if (!pagePublish || !musicPublish?.uri) return
+    await pagePublish.publish({ name, description: `A Luminframe visualizer for ${snapshot.title}${snapshot.artist ? ` by ${snapshot.artist}` : ''}.`, visualizer: { uri: musicPublish.uri, cid: musicPublish.cid ?? '' } })
+  })
   return <section aria-label="Music composition" className="border-b border-white/10 bg-violet-950/20 px-4 py-3 text-xs text-zinc-300">
     <div className="flex flex-wrap items-center gap-2">
       <strong className="text-white">Music composition</strong>
@@ -52,6 +57,8 @@ export function CompositionControls({ capture, restore, snapshot, reducedMotion,
       <button disabled={busy || !ready} className="rounded bg-violet-600 px-3 py-1 text-white disabled:opacity-40" onClick={()=>run(async()=>{const c=await captureDocument();await saveComposition(c);setCurrent(c);await refresh();setMessage(`Saved “${c.name}” on this device, including the current effect draft.`)})}>Save composition</button>
       {musicPublish && <button disabled={busy || !ready || musicPublish.phase === 'publishing'} className="rounded border border-violet-400/40 px-3 py-1 text-violet-200 disabled:opacity-40" onClick={publishMusic}>{musicPublish.phase === 'publishing' ? 'Publishing…' : 'Publish to PDS'}</button>}
       {musicPublish?.phase === 'success' && musicPublish.url && <a className="text-violet-300 hover:text-violet-200" href={musicPublish.url} target="_blank" rel="noreferrer">View published visualizer ↗</a>}
+      {pagePublish && <button disabled={busy || pagePublish.phase === 'publishing' || musicPublish?.phase !== 'success' || !musicPublish.cid} className="rounded border border-amber-400/40 px-3 py-1 text-amber-200 disabled:opacity-40" onClick={publishPage}>{pagePublish.phase === 'publishing' ? 'Publishing page…' : 'Publish share page'}</button>}
+      {pagePublish?.phase === 'success' && pagePublish.url && <a className="text-amber-300 hover:text-amber-200" href={pagePublish.url} target="_blank" rel="noreferrer">View share page ↗</a>}
       <details className="basis-full">
         <summary className="cursor-pointer text-zinc-400">Manage saved music</summary>
         <div className="flex flex-wrap items-center gap-2 py-2">
@@ -70,6 +77,7 @@ export function CompositionControls({ capture, restore, snapshot, reducedMotion,
       </details>
     </div>
     {musicPublish?.error && <p role="alert" className="mt-2 text-red-300">{musicPublish.error}</p>}
+    {pagePublish?.error && <p role="alert" className="mt-2 text-red-300">{pagePublish.error}</p>}
     <p role="status" className="mt-2 text-zinc-400">{message}</p>
   </section>
 }

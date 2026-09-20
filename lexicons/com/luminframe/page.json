@@ -1,0 +1,21 @@
+{
+  "lexicon": 1,
+  "id": "com.luminframe.page",
+  "defs": {
+    "main": {
+      "type": "record",
+      "description": "A shareable Luminframe page that names a visualizer and presents its song and effect palette as one work.",
+      "key": "tid",
+      "record": {
+        "type": "object",
+        "required": ["name", "visualizer", "createdAt"],
+        "properties": {
+          "name": { "type": "string", "maxGraphemes": 300, "maxLength": 3000 },
+          "description": { "type": "string", "maxGraphemes": 1000, "maxLength": 10000 },
+          "visualizer": { "type": "ref", "ref": "com.atproto.repo.strongRef", "description": "The visualizer record that supplies the song and effect palette." },
+          "createdAt": { "type": "string", "format": "datetime" }
+        }
+      }
+    }
+  }
+}
