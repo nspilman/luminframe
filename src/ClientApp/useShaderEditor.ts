@@ -257,6 +257,7 @@ export function useShaderEditor(registry: EffectRegistry, registryReady: boolean
   // source; the selected effect renders as the live draft on top.
   useEffect(() => {
     if (!isInitialized || !source || !canvasDimensions) {
+      if (source) console.info('[render] waiting for renderer', { isInitialized, hasSource: !!source, hasCanvasDimensions: !!canvasDimensions })
       return
     }
     // Where the source and the pipeline meet: the pipeline is anchored to the
@@ -272,6 +273,7 @@ export function useShaderEditor(registry: EffectRegistry, registryReady: boolean
     // No selected effect → no draft passes; with an empty committed stack the
     // chain is empty and the renderer shows the original.
     const drafts = selectedShader && !revising ? [{ type: selectedShader, params: varValues, sound: draftSound }] : []
+    console.info('[render] execute effect stack', { effects: pipeline.effects.map((effect) => effect.type), drafts: drafts.map((effect) => effect.type), source: source.getDimensions().toArray(), canvas: canvasDimensions.toArray() })
     renderEdit(committed, drafts, sourceSize)
   }, [isInitialized, selectedShader, varValues, source, renderEdit, sourceSize, canvasDimensions, pipeline, editingIndex, draftSound])
 
@@ -518,6 +520,7 @@ export function useShaderEditor(registry: EffectRegistry, registryReady: boolean
     }
     const keys = [...normalized.effects.map(e => e.type), ...(normalized.selectedShader ? [normalized.selectedShader] : [])]
     const missing = keys.filter(key => !(key in registry))
+    console.info('[editor] restore composition', { keys, missing, registryKeys: Object.keys(registry).length, hasFallbackSource: !!source })
     if (missing.length) throw new Error(`This composition needs unavailable effects: ${[...new Set(missing)].join(', ')}. Your current work was kept.`)
     const revision = ++documentRevision.current
     sourceOperation.current++
@@ -531,6 +534,7 @@ export function useShaderEditor(registry: EffectRegistry, registryReady: boolean
     setDraftSound(restored.draftSound)
     setEditingIndex(restored.editingIndex ?? null)
     setHistory(initHistory(restored.effects.reduce((p,e) => p.append(e.type,e.params,e.hidden,e.sound),EditPipeline.empty())))
+    console.info('[editor] restored effect stack', { effects: normalized.effects.map((effect) => effect.type) })
   }, [registry, source])
 
   const edit = <A extends unknown[], R>(action:(...args:A)=>R) => (...args:A):R => {
