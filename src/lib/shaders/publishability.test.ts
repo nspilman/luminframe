@@ -17,6 +17,10 @@ describe('browserOnlyEffectKey', () => {
   it('local:// key → that key', () => {
     expect(browserOnlyEffectKey(['local://invert'])).toBe('local://invert')
   })
+
+  it('allows a local authoring copy of a registered builtin', () => {
+    expect(browserOnlyEffectKey(['local://chromatic-aberration'])).toBeNull()
+  })
 })
 
 describe('browserOnlySlug', () => {

@@ -44,6 +44,10 @@ export function useMusicPublish(session: AtprotoSession): MusicPublisher {
       })),
     }
     const publishInput = { ...input, editor }
+    console.info('[music publish] effect keys', {
+      raw: input.editor.effects.map((effect) => effect.type),
+      canonical: editor.effects.map((effect) => effect.type),
+    })
     const browserOnly = browserOnlyEffectKey(editor.effects.map((effect) => effect.type))
     if (browserOnly) {
       setState({ ...IDLE, phase: 'error', error: `“${browserOnlySlug(browserOnly)}” is a local effect. Publish it from the Shader Editor first, then publish this music composition.` })
