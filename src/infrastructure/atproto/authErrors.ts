@@ -19,3 +19,11 @@ export function isSessionExpiredError(err: unknown): boolean {
   const text = `${e.error ?? ''} ${e.message ?? ''}`
   return /expired|invalid[_ ]?token|revoked|unauthorized/i.test(text)
 }
+
+/** OAuth sessions are immutable grants: adding a new collection requires a fresh sign-in. */
+export function isMissingScopeError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false
+  const e = err as { status?: number; message?: string; error?: string }
+  const text = `${e.error ?? ''} ${e.message ?? ''}`
+  return e.status === 401 || e.status === 403 || /missing required scope|insufficient scope/i.test(text)
+}

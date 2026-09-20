@@ -2,7 +2,7 @@ import { useCallback, useState } from 'react'
 import type { Composition } from '@/domain/composition/Composition'
 import type { SerializedSession } from '@/lib/editorSession'
 import type { AtprotoSession } from './useAtprotoSession'
-import { isSessionExpiredError } from '@/infrastructure/atproto/authErrors'
+import { isMissingScopeError, isSessionExpiredError } from '@/infrastructure/atproto/authErrors'
 import { LuminframeVisualizerPublishAdapter } from '@/infrastructure/adapters/LuminframeVisualizerPublishAdapter'
 import { toLuminframeUrl } from '@/lib/publishUrls'
 import { browserOnlyEffectKey, browserOnlySlug } from '@/lib/shaders/publishability'
@@ -59,7 +59,9 @@ export function useMusicPublish(session: AtprotoSession): MusicPublisher {
       setState({ phase: 'success', uri: result.uri, url: toLuminframeUrl(result.uri), error: null })
     } catch (err) {
       console.error('Music composition save failed:', err)
-      if (isSessionExpiredError(err)) {
+      if (isMissingScopeError(err)) {
+        setState({ ...IDLE, phase: 'error', error: 'Your sign-in predates music publishing. Sign out, then sign in again to grant the visualizer write permission.' })
+      } else if (isSessionExpiredError(err)) {
         session.clearSession()
         setState({ ...IDLE, phase: 'error', error: 'Your session expired. Please sign in again.' })
       } else {

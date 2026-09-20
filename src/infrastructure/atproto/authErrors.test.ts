@@ -1,4 +1,4 @@
-import { isSessionExpiredError } from './authErrors'
+import { isMissingScopeError, isSessionExpiredError } from './authErrors'
 
 describe('isSessionExpiredError', () => {
   it('flags an OAuth token-refresh error by name', () => {
@@ -19,5 +19,15 @@ describe('isSessionExpiredError', () => {
 
   it('does not flag a non-object', () => {
     expect(isSessionExpiredError('nope')).toBe(false)
+  })
+})
+
+describe('isMissingScopeError', () => {
+  it('recognizes the PDS missing-scope response', () => {
+    expect(isMissingScopeError({ status: 403, message: 'Missing required scope "repo:com.luminframe.visualizer?action=create"' })).toBe(true)
+  })
+
+  it('does not classify an ordinary network error as a scope problem', () => {
+    expect(isMissingScopeError(new Error('Failed to fetch'))).toBe(false)
   })
 })

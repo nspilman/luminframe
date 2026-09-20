@@ -17,6 +17,9 @@
  *                                                   Effect Creator: publish a custom shader
  *                                                   effect (update = republish in place under
  *                                                   its slug rkey), and delete one they own
+ *  - `repo:com.luminframe.visualizer?action=create`
+ *                                                   Music visualizer compositions (the song
+ *                                                   reference and effect palette; no audio)
  *  - `blob:image/*`                                 upload image blobs (all targets)
  *  - `rpc:app.bsky.actor.getProfile?aud=…`          read the profile, only to show
  *                                                   the signed-in user's handle
@@ -43,6 +46,7 @@ export const ATPROTO_OAUTH_SCOPE = [
   'repo:social.grain.gallery.item?action=create',
   'repo:com.luminframe.image?action=create&action=delete',
   'repo:com.luminframe.effect?action=create&action=update&action=delete',
+  'repo:com.luminframe.visualizer?action=create',
   'blob:image/*',
   'rpc:app.bsky.actor.getProfile?aud=did:web:api.bsky.app#bsky_appview',
 ].join(' ')
