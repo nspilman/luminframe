@@ -19,6 +19,7 @@ export function VisualizerViewer({ uri, registry, ready }: { uri: string | null;
   const [effectsReady, setEffectsReady] = useState(false)
   const loadedSurface = useRef(false)
   const restored = useRef(false)
+  const restoreAttempts = useRef(0)
   const listening = useEditorSound(true)
   const editor = useShaderEditor(registry, ready, { restorePersisted: false })
 
@@ -71,12 +72,26 @@ export function VisualizerViewer({ uri, registry, ready }: { uri: string | null;
   useEffect(() => {
     if (!data || !editor.source || !ready || !effectsReady || restored.current) return
     restored.current = true
+    restoreAttempts.current += 1
     console.info('[viewer] restoring palette', { source: editor.source.getDimensions().toArray(), effectCount: data.palette.effects.length, selected: data.palette.selectedShader })
     void editor.restoreComposition(data.palette).then(() => {
       const s = data.settings
       listening.audio.restoreSelection({ trackId: data.trackId, title: data.title, artist: data.artist, volume: Number(s.volume) || .65, sensitivity: Number(s.sensitivity) || 1, hitSensitivity: Number(s.hitSensitivity) || 1 })
     }).then(() => console.info('[viewer] palette restored')).catch((e) => { console.error('[viewer] palette restore failed', e); restored.current = false; setError(e instanceof Error ? e.message : 'Could not restore this visualizer.') })
   }, [data, editor.source, ready, effectsReady])
+
+  useEffect(() => {
+    if (!data || !effectsReady || !editor.source || !restored.current) return
+    const expected = data.palette.effects.length
+    const actual = editor.appliedEffects.length
+    if (actual === expected || restoreAttempts.current >= 2) return
+    console.warn('[viewer] restored stack changed unexpectedly; retrying', { expected, actual, attempt: restoreAttempts.current + 1 })
+    restored.current = false
+    const timer = window.setTimeout(() => {
+      if (!restored.current) void editor.restoreComposition(data.palette).then(() => { restored.current = true; restoreAttempts.current += 1 }).catch((e) => console.error('[viewer] retry restore failed', e))
+    }, 100)
+    return () => window.clearTimeout(timer)
+  }, [data, effectsReady, editor.source, editor.appliedEffects.length])
 
   if (error) return <main className="flex min-h-[80vh] items-center justify-center p-8"><p role="alert" className="rounded-lg border border-red-500/40 bg-red-950/60 px-5 py-4 text-red-200">{error}</p></main>
   if (!data) return <main className="flex min-h-[80vh] items-center justify-center p-8 text-zinc-400">Loading visualizer…</main>
