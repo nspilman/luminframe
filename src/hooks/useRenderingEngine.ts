@@ -25,19 +25,25 @@ export function useRenderingEngine() {
   const contextRef = useRef<ApplicationContext>();
   const [isInitialized, setIsInitialized] = useState(false);
 
-  // Initialize application context
+  // Initialize the singleton and attach the canvas as soon as the forwarded
+  // ref exists. Child refs can be assigned just after a parent effect runs, so
+  // a one-shot check can leave isInitialized false forever (the viewer exposed
+  // this as a black canvas with a live WebGL renderer). Retry on animation
+  // frames for a bounded window; this stays cheap and covers HMR/route mounts.
   useEffect(() => {
-    if (!contextRef.current) {
-      contextRef.current = ApplicationContext.getInstance();
-    }
-  }, []);
-
-  // Initialize canvas when ref is available
-  useEffect(() => {
-    if (canvasRef.current && contextRef.current && !isInitialized) {
-      contextRef.current.setCanvas(canvasRef.current);
-      setIsInitialized(true);
-    }
+    if (!contextRef.current) contextRef.current = ApplicationContext.getInstance();
+    let frame = 0;
+    let attempts = 0;
+    const attach = () => {
+      if (canvasRef.current && contextRef.current && !isInitialized) {
+        contextRef.current.setCanvas(canvasRef.current);
+        setIsInitialized(true);
+        return;
+      }
+      if (!isInitialized && attempts++ < 60) frame = requestAnimationFrame(attach);
+    };
+    attach();
+    return () => cancelAnimationFrame(frame);
   }, [isInitialized]);
 
   // Update canvas dimensions
