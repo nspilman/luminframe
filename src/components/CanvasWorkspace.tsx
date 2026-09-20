@@ -125,6 +125,7 @@ export const CanvasWorkspace = forwardRef<HTMLCanvasElement, CanvasWorkspaceProp
         className="relative h-full rounded-xl border border-zinc-800/50 bg-black backdrop-blur-sm shadow-2xl overflow-hidden"
       >
         {!viewOnly && <input {...getInputProps()} />}
+        {viewOnly && sourceUrl && <img src={sourceUrl} alt="Visualizer source" className="absolute inset-0 z-0 h-full w-full object-contain" />}
         <div className="absolute inset-0">
           <RenderCanvas
             ref={ref}
@@ -132,6 +133,7 @@ export const CanvasWorkspace = forwardRef<HTMLCanvasElement, CanvasWorkspaceProp
             expanded={expanded}
             onCanvasResize={onCanvasResize}
             overlayUrl={isComparing ? sourceUrl : null}
+            transparent={viewOnly}
           />
         </div>
         {isDragActive && (

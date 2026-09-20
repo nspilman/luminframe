@@ -11,6 +11,7 @@ interface RenderCanvasProps {
   // When set, an image drawn over the canvas at the same box — used by
   // hold-to-compare to show the untouched source in place of the render.
   overlayUrl?: string | null;
+  transparent?: boolean;
 }
 
 /**
@@ -22,7 +23,7 @@ interface RenderCanvasProps {
  * for crisp output), and the hold-to-compare overlay.
  */
 export const RenderCanvas = forwardRef<HTMLCanvasElement, RenderCanvasProps>(
-  ({ dimensions, className = '', onCanvasResize, overlayUrl = null, expanded = false }, ref) => {
+  ({ dimensions, className = '', onCanvasResize, overlayUrl = null, expanded = false, transparent = false }, ref) => {
     const [imageWidth, imageHeight] = dimensions;
     const containerRef = useRef<HTMLDivElement>(null);
     const lastBufferRef = useRef<{ width: number; height: number; expanded: boolean; imageWidth: number; imageHeight: number } | null>(null);
@@ -75,7 +76,7 @@ export const RenderCanvas = forwardRef<HTMLCanvasElement, RenderCanvasProps>(
     return (
       <div
         ref={containerRef}
-        className="flex h-full w-full items-center justify-center overflow-hidden bg-black"
+        className={`flex h-full w-full items-center justify-center overflow-hidden ${transparent ? 'bg-transparent' : 'bg-black'}`}
       >
         <div
           className="relative"
