@@ -257,3 +257,16 @@ Run `npm test -- --runInBand` and `npm run build`. The detector browser harness 
   `uniformValue`. A zero at each stage identifies the failing boundary.
 - Browser integration verification remains pending because the Playwright
   harness could not bind its configured localhost port in this environment.
+
+## Canonical local built-ins for music publishing — 2026-09-19
+
+- Dev authoring copies of registered shaders now collapse to their canonical
+  recipe keys at the effect registry and publish boundary. A composition using
+  `local://chromatic-aberration` therefore publishes as `chromaticAberration`.
+- Genuinely custom `local://` and `draft://` effects remain blocked until they
+  are published from the Shader Editor, preserving durable-record integrity.
+- QWAN review: the authoring copy and the published identity now have one clear
+  center; the boundary still tells the truth about effects that have no durable
+  home.
+- Verification: focused key-normalization and publishability tests passed;
+  TypeScript/Vite production build passed; `git diff --check` passed.

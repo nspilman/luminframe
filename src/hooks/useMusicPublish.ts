@@ -6,6 +6,7 @@ import { isSessionExpiredError } from '@/infrastructure/atproto/authErrors'
 import { LuminframeVisualizerPublishAdapter } from '@/infrastructure/adapters/LuminframeVisualizerPublishAdapter'
 import { toLuminframeUrl } from '@/lib/publishUrls'
 import { browserOnlyEffectKey, browserOnlySlug } from '@/lib/shaders/publishability'
+import { canonicalEffectKey } from '@/lib/shaders/effectKeys'
 
 export type MusicPublishPhase = 'idle' | 'publishing' | 'success' | 'error'
 export interface MusicPublisher {
@@ -28,14 +29,29 @@ export function useMusicPublish(session: AtprotoSession): MusicPublisher {
       setState({ ...IDLE, phase: 'error', error: 'Sign in first to publish this music composition.' })
       return
     }
-    const browserOnly = browserOnlyEffectKey(input.editor.effects.map((effect) => effect.type))
+    // A dev local-effects entry may be the authoring copy of a built-in shader
+    // (for example local://chromatic-aberration). Normalize that copy before
+    // validating and writing the recipe; custom local effects still remain
+    // local and are correctly rejected below.
+    const editor = {
+      ...input.editor,
+      selectedShader: input.editor.selectedShader
+        ? canonicalEffectKey(input.editor.selectedShader)
+        : input.editor.selectedShader,
+      effects: input.editor.effects.map((effect) => ({
+        ...effect,
+        type: canonicalEffectKey(effect.type),
+      })),
+    }
+    const publishInput = { ...input, editor }
+    const browserOnly = browserOnlyEffectKey(editor.effects.map((effect) => effect.type))
     if (browserOnly) {
       setState({ ...IDLE, phase: 'error', error: `“${browserOnlySlug(browserOnly)}” is a local effect. Publish it from the Shader Editor first, then publish this music composition.` })
       return
     }
     setState({ ...IDLE, phase: 'publishing' })
     try {
-      const result = await new LuminframeVisualizerPublishAdapter(session.agent).publishMusic(input)
+      const result = await new LuminframeVisualizerPublishAdapter(session.agent).publishMusic(publishInput)
       setState({ phase: 'success', uri: result.uri, url: toLuminframeUrl(result.uri), error: null })
     } catch (err) {
       console.error('Music composition save failed:', err)

@@ -8,6 +8,7 @@ import { useFollowedCollections } from './useFollowedCollections'
 import { useForeignEffects } from './useForeignEffects'
 import { useNetworkEffects, NetworkEffectsState } from './useNetworkEffects'
 import { useOfficialEffects } from './useOfficialEffects'
+import { canonicalEffectKey } from '@/lib/shaders/effectKeys'
 
 /**
  * The one place the effect registry is assembled: builtins, the signed-in
@@ -62,7 +63,11 @@ export function useEffectRegistry(did: string | null): EffectRegistryState {
   const { entries: local, ready: localReady } = useLocalEffects()
   const drafts = useDraftEffects()
 
-  const custom = useMemo(() => [...local, ...drafts, ...published], [local, drafts, published])
+  const localCanonical = useMemo(
+    () => local.map((entry) => ({ ...entry, key: canonicalEffectKey(entry.key) })),
+    [local]
+  )
+  const custom = useMemo(() => [...localCanonical, ...drafts, ...published], [localCanonical, drafts, published])
   const foreign = useForeignEffects()
   const network = useNetworkEffects()
   const official = useOfficialEffects()
