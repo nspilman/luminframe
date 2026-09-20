@@ -531,7 +531,7 @@ export function useShaderEditor(registry: EffectRegistry, registryReady: boolean
     setDraftSound(restored.draftSound)
     setEditingIndex(restored.editingIndex ?? null)
     setHistory(initHistory(restored.effects.reduce((p,e) => p.append(e.type,e.params,e.hidden,e.sound),EditPipeline.empty())))
-  }, [registry])
+  }, [registry, source])
 
   const edit = <A extends unknown[], R>(action:(...args:A)=>R) => (...args:A):R => {
     documentRevision.current++
