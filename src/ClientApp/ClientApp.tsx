@@ -201,6 +201,7 @@ export function ClientApp(): JSX.Element {
           customEffects={customEffects}
           networkEffects={networkEffects}
           officialStatus={officialStatus}
+          draftId={editor.draftId}
           selectedShader={selectedShader}
           onShaderSelect={selectShader}
           recentShaders={recentShaders}

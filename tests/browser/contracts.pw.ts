@@ -14,7 +14,7 @@ test('GPU layout, real Chromatic response, legacy fallback, and export restorati
  await page.getByRole('button').click()
  await expect(page.locator('#results')).toContainText('Feedback uses expanded surface coordinates', {timeout:30000})
  const result=await page.locator('#results').innerText()
- expect(result).not.toMatch(/FAIL|Error/);expect(result.match(/PASS/g)).toHaveLength(11)
+ expect(result).not.toMatch(/FAIL|Error/);expect(result.match(/PASS/g)).toHaveLength(13)
 })
 
 test('native local analysis pipeline reports usable coverage',async({page})=>{

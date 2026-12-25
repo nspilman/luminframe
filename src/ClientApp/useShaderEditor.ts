@@ -6,10 +6,10 @@ import { useOwnedImages } from '@/hooks/useOwnedImages'
 import { useImageLoader } from '@/hooks/useImageLoader'
 import { useWindowSize } from '@/hooks/useWindowSize'
 import { useAsyncStatus } from '@/hooks/useAsyncStatus'
-import { EffectKey, EffectRegistry, ShaderInputVars, ShaderInputDefinition } from '@/types/shader'
+import { EffectKey, EffectRegistry, ShaderInputVars } from '@/types/shader'
+import type { Image } from '@/domain/models/Image'
 import { Dimensions } from '@/domain/value-objects/Dimensions'
-import { Image } from '@/domain/models/Image'
-import { SoundRouting } from '@/domain/audio/SoundBinding'
+import { useLayerDraft } from './useLayerDraft'
 import { EditPipeline } from '@/domain/models/EditPipeline'
 import { HydratedStep } from '@/lib/shaders/hydrateRecipe'
 import { StrongRef } from '@/types/atproto'
@@ -19,41 +19,6 @@ import { addImageInputs, commitEdit, historyReferences } from '@/lib/editHistory
 import { History, initHistory, undo, redo, canUndo, canRedo } from '@/lib/history'
 import { restoreEdit, restoredStack } from '@/lib/restoreEdit'
 import { SerializedSession, serializeSession } from '@/lib/editorSession'
-
-/**
- * Reconcile parameter values across an effect switch.
- *
- * The new effect's defaults define the parameter surface. A prior value carries
- * forward when the new effect shares that parameter, or when it is a loaded
- * image — a second-image input (blend, displacement) is expensive to re-pick and
- * survives a switch. Settings unique to the effect being left are intentionally
- * forgotten, so the resulting params mirror the active effect's surface exactly
- * (no stale keys reaching the renderer as phantom uniforms).
- *
- * A shared name means different things in different effects, though — one
- * effect's `amount` ranges 0–0.6, another's -8–8. So a carried number is clamped
- * into the *new* effect's range (via newInputs), keeping the slider honest and
- * the value in-bounds rather than pinned off the end of its own track.
- */
-export function reconcileShaderParams(
-  prev: ShaderInputVars,
-  newDefaults: ShaderInputVars,
-  newInputs: Record<string, ShaderInputDefinition> = {}
-): ShaderInputVars {
-  const reconciled: ShaderInputVars = { ...newDefaults }
-  for (const [key, value] of Object.entries(prev)) {
-    if (value instanceof Image) {
-      reconciled[key] = value
-    } else if (key in newDefaults) {
-      const input = newInputs[key]
-      reconciled[key] =
-        input?.type === 'range' && typeof value === 'number'
-          ? Math.min(input.max, Math.max(input.min, value))
-          : value
-    }
-  }
-  return reconciled
-}
 
 /** Record intent immediately so a late read cannot commit before React renders. */
 function useEditCommand<A extends unknown[], R>(revision: MutableRefObject<number>, action: (...args: A) => R) {
@@ -77,24 +42,7 @@ export function useShaderEditor(
   const active = options.active ?? true
   const shortcuts = active && (options.shortcuts ?? true)
   const [notice, setNotice] = useState('')
-  // No effect is selected on a fresh visit: the editor lands showing the image
-  // untouched, and the picker highlights nothing until the user chooses one. An
-  // empty pipeline renders the original (see RenderEditUseCase), so there's no
-  // arbitrary default look imposed on the image. A restored session overrides
-  // this with its saved selection.
-  const [selectedShader, setSelectedShader] = useState<EffectKey | null>(null)
-  const [varValues, setVarValues] = useState<ShaderInputVars>(() => ({}))
-  const [draftSound, setDraftSound] = useState<SoundRouting | undefined>()
   const [canvasDimensions, setCanvasDimensions] = useState<Dimensions | null>(null)
-
-  // Which committed effect the live draft is revising, or null when the draft
-  // is a new effect headed for the top of the stack. This one number is the
-  // whole difference between the two ways of tuning: null renders the draft as
-  // an extra pass after everything committed, a number renders it *in place of*
-  // the effect at that index, so what you see while dragging a slider is the
-  // effect doing its work where it actually sits in the order — with the steps
-  // above it still folded on top.
-  const [editingIndex, setEditingIndex] = useState<number | null>(null)
 
   // Effects the user has committed to (applied or downloaded), most-recent
   // first, seeded from and mirrored back to localStorage so they persist across
@@ -117,9 +65,13 @@ export function useShaderEditor(
   const pipeline = history.present
   const { source, remixOf: remixParent } = pipeline
   const hasImage = !!source
+  const {
+    draftId, selectedShader, effect, editingIndex, varValues, draftSound,
+    openDraft, cancelEdit, selectShader, editAppliedEffect, updateVarValue, setDraftSound,
+  } = useLayerDraft(pipeline, registry)
   // One description drives the GPU and the published recipe, including previews.
   // Finishing an unrelated catalog fetch must not start a new edit or publication.
-  const previewKey = selectedShader && registry[selectedShader] ? selectedShader : null
+  const previewKey = effect ? selectedShader : null
   const preview = useMemo(
     () => pipeline.preview(previewKey, varValues, editingIndex, draftSound),
     [pipeline, previewKey, editingIndex, varValues, draftSound]
@@ -161,10 +113,6 @@ export function useShaderEditor(
   }, [retained, selectedShader, retainEffects])
   useLayoutEffect(() => () => retainEffects?.([]), [retainEffects])
 
-  // Null when nothing is selected — or when the selection's key no longer
-  // resolves (a restored custom effect whose record is gone).
-  const effect = selectedShader ? (registry[selectedShader] ?? null) : null
-
   // Derive aspect ratio from image dimensions (or 1:1 if no image).
   const aspectRatio = useMemo(() => source?.getDimensions() ?? new Dimensions(1, 1), [source])
 
@@ -183,19 +131,15 @@ export function useShaderEditor(
   // Discard stale async reads if newer user work has arrived.
   const documentRevision = useRef(0)
   const currentRevision = useCallback(() => documentRevision.current, [])
-  const sourceOperation = useRef(0)
-  useEffect(
-    () => () => {
-      documentRevision.current++
-      sourceOperation.current++
-    },
-    []
-  )
-  // Refresh defaults only when this definition changes.
-  useEffect(() => {
-    if (!effect) return
-    setVarValues((prev) => reconcileShaderParams(prev, effect.defaultValues, effect.inputs))
-  }, [effect, selectedShader])
+  // React may detach and reattach the same workspace on startup. That is
+  // not a user edit and must not invalidate the incoming gallery link.
+  const mounted = useRef(false)
+  useLayoutEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
+  const isCurrent = useCallback((revision: number) =>
+    mounted.current && revision === documentRevision.current, [])
 
   const rendered = useRef<EditPipeline | null>(null)
   useEffect(() => {
@@ -210,7 +154,7 @@ export function useShaderEditor(
   }, [active, isInitialized, source, canvasDimensions, renderEdit, preview, sourceSize, clearEdit])
 
   const requireRender = useCallback(() => {
-    if (rendered.current !== preview) throw Error('Wait for the current edit to render before exporting.')
+    if (!mounted.current || rendered.current !== preview) throw Error('Wait for the current edit to render before exporting.')
   }, [preview])
   const exportAtSourceSize = useCallback(async <T,>(body: (canvas: HTMLCanvasElement) => Promise<T>) => {
     requireRender()
@@ -233,17 +177,6 @@ export function useShaderEditor(
     [updateDimensions]
   )
 
-  const updateVarValue = useCallback((key: keyof ShaderInputVars, value: ShaderInputVars[string]) => {
-    setVarValues((prev) => ({ ...prev, [key]: value }))
-  }, [])
-
-  const cancelEdit = useCallback(() => {
-    setVarValues({})
-    setSelectedShader(null)
-    setEditingIndex(null)
-    setDraftSound(undefined)
-  }, [])
-
   // Promote exactly the preview on screen. Nothing remains in the draft.
   const handleApply = useCallback(() => {
     if (!selectedShader || !effect) return
@@ -252,56 +185,18 @@ export function useShaderEditor(
     cancelEdit()
   }, [selectedShader, effect, preview, recordRecent, cancelEdit])
 
-  // Open a committed effect for retuning, in its own place in the chain. Its
-  // committed values seed the draft, so the sliders open where the effect was
-  // left rather than at the factory defaults.
-  const editAppliedEffect = useCallback(
-    (index: number) => {
-      const applied = pipeline.effects[index]
-      if (!applied) return
-      setSelectedShader(applied.type)
-      setVarValues({ ...applied.params })
-      setDraftSound(applied.sound)
-      setEditingIndex(index)
-    },
-    [pipeline]
-  )
+  const handleRemoveEffect = useCallback((index: number) => {
+    if (editingIndex === index) cancelEdit()
+    setHistory(h => commitEdit(h, h.present.removeAt(index)))
+  }, [editingIndex, cancelEdit])
 
-  // Clicking the selected effect again dismisses it. Opening a creator
-  // draft explicitly starts a fresh trial, even for the same selection.
-  const selectShader = useCallback((shader: EffectKey, force = false) => {
-    cancelEdit()
-    if (force || selectedShader !== shader) setSelectedShader(shader)
-  }, [selectedShader, cancelEdit])
-
-  // The draft follows its layer through removals and reordering.
-  const handleRemoveEffect = useCallback(
-    (index: number) => {
-      setHistory((h) => commitEdit(h, h.present.removeAt(index)))
-      if (editingIndex === null) return
-      if (editingIndex === index) cancelEdit()
-      else if (editingIndex > index) setEditingIndex(editingIndex - 1)
-    },
-    [editingIndex, cancelEdit]
-  )
-
-  // Mute or unmute a committed effect. A history-level action like remove and
-  // reorder: the toggle is undoable, and the effect keeps its params and place.
   const handleToggleEffectVisibility = useCallback((index: number) => {
-    setHistory((h) => commitEdit(h, h.present.toggleHiddenAt(index)))
-  }, [])
+    if (editingIndex !== index) setHistory(h => commitEdit(h, h.present.toggleHiddenAt(index)))
+  }, [editingIndex])
 
-  const handleMoveEffect = useCallback(
-    (from: number, to: number) => {
-      setHistory((h) => commitEdit(h, h.present.move(from, to)))
-      if (editingIndex === null) return
-      if (editingIndex === from) setEditingIndex(to)
-      // A step passing over the revised one shifts it by exactly one slot.
-      else if (from < editingIndex && to >= editingIndex) setEditingIndex(editingIndex - 1)
-      else if (from > editingIndex && to <= editingIndex) setEditingIndex(editingIndex + 1)
-    },
-    [editingIndex]
-  )
+  const handleMoveEffect = useCallback((from: number, to: number) => {
+    setHistory(h => commitEdit(h, h.present.move(from, to)))
+  }, [])
 
   // Buttons and shortcuts share precisely the same availability and behavior.
   const undoAvailable = canUndo(history) || editingIndex !== null
@@ -340,35 +235,30 @@ export function useShaderEditor(
 
   const handleUseRenderAsImageParam = useCallback(
     async (name: string) => {
+      const revision = currentRevision()
       try {
         // An image slot is a per-effect parameter, not a new source — the
         // committed pipeline stays intact. Which slot is the caller's fact:
         // the sidebar offers one shortcut per declared image input.
         requireRender()
-        const revision = documentRevision.current
         const image = await saveCanvasAsInput()
-        if (revision !== documentRevision.current) {
+        if (!isCurrent(revision)) {
           image.dispose()
           return
         }
         documentRevision.current++
         updateVarValue(name, image)
       } catch (error) {
-        setNotice('Could not use this render. Try a smaller image or choose a file.')
+        if (isCurrent(revision)) setNotice('Could not use this render. Try a smaller image or choose a file.')
       }
     },
-    [saveCanvasAsInput, updateVarValue, requireRender]
+    [saveCanvasAsInput, updateVarValue, requireRender, currentRevision, isCurrent]
   )
 
   const handleDownload = useCallback(async () => {
     try {
-      // Base name only — the exporter picks the extension by content (.mp4 for
-      // an animated edit, .png for a still). Named for the effect being tuned,
-      // else the last committed one — Apply clears the selection, so the
-      // committed stack is what usually carries the edit's name. The display
-      // name is slugified rather than using the key: a custom effect's key is
-      // an AT-URI, which has no business in a filename.
-      const namesakeKey = selectedShader ?? pipeline.effects[pipeline.effects.length - 1]?.type
+      // Name the download after the last visible layer, excluding muted effects.
+      const namesakeKey = selectedShader ?? visibleEffects.at(-1)?.type
       const namesake = namesakeKey
         ? (registry[namesakeKey]?.name.toLowerCase().replace(/[^a-z0-9]+/g, '-') ?? 'custom')
         : 'image'
@@ -378,20 +268,23 @@ export function useShaderEditor(
     } catch (error) {
       setNotice('Could not download this render. Try again or save the project first.')
     }
-  }, [downloadImage, selectedShader, pipeline, registry, recordRecent, requireRender])
+  }, [downloadImage, selectedShader, visibleEffects, registry, recordRecent, requireRender])
 
   // Every source, including a gallery remix, keeps the chosen layer stack.
-  const loadImage = useAsyncStatus(async (file: File, parent?: StrongRef) => {
-    const operation = ++sourceOperation.current
-    documentRevision.current++
-    const image = await loadFromFile(file)
-    if (operation !== sourceOperation.current) return image.dispose()
-    setNotice('')
-    setHistory(h => {
-      const next = h.present.withSource(image, parent)
-      return h.present.source ? commitEdit(h, next) : initHistory(next)
-    })
-  })
+  const { run: loadPhoto, reset: cancelPhoto, error: imageError, isPending: isLoadingImage } = useAsyncStatus<[File, StrongRef?], Image>(
+    (file: File, _parent?: StrongRef) => loadFromFile(file),
+    {
+      discard: image => image.dispose(),
+      accept: (image, _file, parent) => {
+        setNotice('')
+        setHistory(h => {
+          const next = h.present.withSource(image, parent)
+          return h.present.source ? commitEdit(h, next) : initHistory(next)
+        })
+      },
+    }
+  )
+  const openPhoto = useEditCommand(documentRevision, loadPhoto)
 
   // A recipe is a normal stack even while waiting for its first photo.
   const applyRecipe = useCallback(
@@ -434,24 +327,26 @@ export function useShaderEditor(
   const restoreComposition = useCallback(
     async (document: SerializedSession, available = registry, stillCurrent?: () => boolean) => {
       const revision = ++documentRevision.current
-      sourceOperation.current++
+      cancelPhoto()
       const restored = await restoreEdit(document, available, document.images?.length ? undefined : (source ?? undefined))
-      if (revision !== documentRevision.current || stillCurrent?.() === false)
+      if (!isCurrent(revision) || stillCurrent?.() === false)
         throw new Error('Opening was canceled because the workspace changed. Your newer work was kept.')
       setNotice('')
-      setSelectedShader(restored.selectedShader)
-      setVarValues(restored.draftVars)
-      setDraftSound(restored.draftSound)
-      setEditingIndex(restored.editingIndex ?? null)
       const parent = document.images.length ? document.remixOf : remixParent
-      setHistory(initHistory(restoredStack(restored).withSource(restored.source, parent)))
+      const next = restoredStack(restored).withSource(restored.source, parent)
+      setHistory(initHistory(next))
+      if (restored.selectedShader) {
+        const target = restored.editingIndex == null ? undefined : next.effects[restored.editingIndex]
+        openDraft(restored.selectedShader, restored.draftVars, restored.draftSound, target)
+      } else cancelEdit()
     },
-    [registry, source, remixParent]
+    [registry, source, remixParent, cancelPhoto, openDraft, cancelEdit, isCurrent]
   )
 
   return {
     canvasRef,
     currentRevision,
+    draftId,
     selectedShader,
     selectShader: useEditCommand(documentRevision, selectShader),
     recentShaders,
@@ -467,11 +362,8 @@ export function useShaderEditor(
     hasImage,
     source,
     sourceUrl,
-    isLoadingImage: loadImage.isPending,
-    // The most recent load failure, as a sentence for the canvas to show —
-    // null while idle/loading and cleared automatically when a new load starts.
-    imageLoadError:
-      loadImage.status === 'error' ? (loadImage.error?.message ?? 'Couldn\u2019t load that image.') : null,
+    isLoadingImage,
+    imageLoadError: imageError ? imageError.message || 'Could not load that image.' : null,
     appliedEffects: pipeline.effects,
     editingIndex,
     editAppliedEffect: useEditCommand(documentRevision, editAppliedEffect),
@@ -488,8 +380,8 @@ export function useShaderEditor(
     handleDownload,
     encodeAnimatedEdit,
     exportAtSourceSize,
-    handleImageDrop: loadImage.run,
-    handleRemixLoad: loadImage.run,
+    handleImageDrop: openPhoto,
+    handleRemixLoad: openPhoto,
     applyRecipe: useEditCommand(documentRevision, applyRecipe),
     remixParent,
     handleCanvasResize,
@@ -500,7 +392,7 @@ export function useShaderEditor(
     setNotice,
     resetWorkspace: () => {
       documentRevision.current++
-      sourceOperation.current++
+      cancelPhoto()
       setNotice('')
       cancelEdit()
       setHistory(initHistory(EditPipeline.empty()))

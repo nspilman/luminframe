@@ -36,6 +36,7 @@ type EditorSidebarProps = {
   soundControl?: (key: string) => ReactNode
   /** The photo being edited, or null before one is loaded — the sidebar's subject. */
   source: Image | null
+  draftId?: number
   selectedShader: EffectKey | null
   onShaderSelect: (shader: EffectKey) => void
   recentShaders: readonly EffectKey[]
@@ -82,6 +83,7 @@ export function EditorSidebar({
   customEffects,
   networkEffects,
   officialStatus,
+  draftId,
   selectedShader,
   onShaderSelect,
   recentShaders,
@@ -133,10 +135,7 @@ export function EditorSidebar({
     return null
   }
 
-  // The column shows one of two faces: the library, or the knobs of the effect
-  // just chosen from it. One place to look, and the canvas keeps the width a
-  // second column would have taken.
-  const tuning = effect && selectedShader ? { effect, key: selectedShader } : null
+  const tuning = selectedShader ? effect : null
 
   const expandColumn = () => setCollapsed((c) => ({ ...c, column: false }))
   const minimizeColumn = () => setCollapsed((c) => ({ ...c, column: true }))
@@ -146,7 +145,7 @@ export function EditorSidebar({
   // face it will restore, so folding the column never loses your place.
   const minimizeButton = (
     <MinimizeButton
-      label={tuning ? tuning.effect.name : 'Library'}
+      label={tuning ? tuning.name : 'Library'}
       onMinimize={minimizeColumn}
       className="hidden md:block"
     />
@@ -225,7 +224,7 @@ export function EditorSidebar({
                 {/* An empty image slot renders as black by the env contract —
                     say so instead of leaving the step to look broken. */}
                 {registry[applied.type] &&
-                  missingImageSlots(registry[applied.type], applied.params).length > 0 && (
+                  missingImageSlots(registry[applied.type], editingIndex === index ? values : applied.params).length > 0 && (
                     <span className="shrink-0 rounded bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-400">
                       needs an image
                     </span>
@@ -355,7 +354,7 @@ export function EditorSidebar({
     <>
       {collapsed.column && (
         <PanelRail
-          label={tuning ? tuning.effect.name : 'Library'}
+          label={tuning ? tuning.name : 'Library'}
           onExpand={expandColumn}
           className="hidden w-9 shrink-0 flex-col border-r border-zinc-800/50 bg-black/20 py-3 backdrop-blur-xl md:flex"
         />
@@ -388,15 +387,12 @@ export function EditorSidebar({
           </>
         )}
 
-        {/* Face two: the chosen effect's knobs. `tuning` pairs the effect with
-            its key, so the way back is one fact rather than two nullable ones
-            each handler would have to re-guard. */}
         {tuning && (
           <div className={tuningFace}>
             <div className="flex shrink-0 gap-2 items-center justify-between border-b border-zinc-800/50 px-4 py-3">
               <button
                 type="button"
-                onClick={() => (editingIndex !== null ? onCancelEdit() : onShaderSelect(tuning.key))}
+                onClick={onCancelEdit}
                 className="-ml-1 flex min-w-0 items-center gap-1 rounded py-0.5 pl-1 pr-2 text-sm font-medium text-zinc-200 transition-colors hover:text-white focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-violet-500"
               >
                 <ChevronLeft className="h-4 w-4 shrink-0 text-zinc-500" />
@@ -406,7 +402,7 @@ export function EditorSidebar({
                 {/* Which of the two things this face is doing. Without it the
                     knobs look identical whether they will add a step or
                     revise one, and only the button at the foot says which. */}
-                <strong className="truncate text-sm text-zinc-200">{tuning.effect.name}</strong>
+                <strong className="truncate text-sm text-zinc-200">{tuning.name}</strong>
                 {editingIndex !== null && (
                   <span className="shrink-0 text-[10px] font-medium uppercase tracking-wide text-violet-300">
                     Step {editingIndex + 1}
@@ -419,9 +415,9 @@ export function EditorSidebar({
               <Card className="border-zinc-800/50 bg-zinc-900/20 backdrop-blur-sm">
                 <CardContent className="p-4">
                   <ShaderControls
-                    key={JSON.stringify([tuning.effect.name, editingIndex])}
+                    key={draftId}
                     soundControl={soundControl}
-                    effect={tuning.effect}
+                    effect={tuning}
                     values={values}
                     onChange={onChange}
                   />
@@ -430,7 +426,7 @@ export function EditorSidebar({
                       declarations, so an effect with three slots gets three
                       buttons and one with none gets nothing. imageTexture is
                       excluded because it is the pass input, not a slot. */}
-                  {Object.entries(tuning.effect.inputs)
+                  {Object.entries(tuning.inputs)
                     .filter(([name, input]) => input.type === 'image' && name !== 'imageTexture')
                     .map(([name, input]) => (
                       <button

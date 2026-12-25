@@ -12,9 +12,9 @@ depend on the same rule. They are also a guide to where a change belongs.
 | --- | --- | --- |
 | R1 · View changes | ClientApp and useProjects | Image and Music share one revision. Opening a project keeps the current workspace. Sign-in remembers where to return. |
 | S5 · Gallery return | Gallery routes and ImageDetail | Links preserve the originating workspace. A delayed recipe, sample or remix yields to newer edits. Client screens and edge metadata use the same route parser. |
-| S2 · Preview and capture | EditPipeline.preview and useShaderEditor | A pending change appears once. Apply keeps that result. Cancel restores the original layer including visibility. Capture checks the current render before reading pixels. |
+| S2 · Preview and capture | EditPipeline.preview, useLayerDraft and ThreeJSRenderingAdapter | Controls follow the layer when it moves. Apply keeps the preview. Cancel restores the original layer including visibility. Export waits for all image inputs and cancels if the edit changes during capture. |
 | S3 · Image ownership | useOwnedImages and ThreeJSRenderingAdapter | Undo and redo keep photos alive. Thumbnails borrow them. GPU textures can be released independently and a hidden editor pauses its loop. |
-| S1 · Secondary photos | Image upload and publication checks | A second photo has a visible error and removal path. A full project preserves it. A single-photo visualizer refuses unsupported inputs. |
+| S1 · Secondary photos | ImageUpload and useAsyncStatus | Replacing or removing a secondary photo cancels pending file picks. Reset clears the old loading state and errors. A full project preserves it. A single-photo visualizer refuses unsupported inputs. |
 | R10 · Input formats | BrowserFileSystemAdapter | BMP and SVG become PNG at ingestion. JPEG aliases normalize before storage. The same rule applies to secondary inputs. |
 
 ## Definitions and discovery
@@ -25,16 +25,16 @@ depend on the same rule. They are also a guide to where a change belongs.
 | R9 · Effect identity | effectKeys and effectVersions | Local effects, draft revisions and public effects have separate identities. Fingerprinted projects detect changed definitions on open. |
 | R12 · Library refresh | useOfficialEffects and useFollowedCollections | Failed or incomplete refreshes leave a usable snapshot intact. A successful empty response can replace it. |
 | R11 · Lookup retry | publicNetwork | Concurrent lookups share work. A failed request can be retried. |
-| S4 · Incomplete results | repoRecords, luminframeFeed and useLineage | A truncated or failed listing can be distinguished from a complete result. |
+| S4 · Incomplete results | repoRecords, luminframeFeed and useLineage | A truncated or failed listing can be distinguished from a complete result. Gallery reads belong to one account, image and retry. A delayed response cannot fill a different preview. |
 | R6 · Reused recipes | readRecipe | An unavailable or incompatible step is identified. Using the compatible subset requires a decision. A look selected before a photo already occupies the normal layer stack. |
-| S6 · Value interpretation | parameterValues and restoreEdit | Range, boolean, text, image, vector and color values are checked against the effect inputs. Restoring a project also checks sound targets. |
+| S6 · Value interpretation | parameterValues and restoreEdit | Range, boolean, text, image, vector and color values are checked against the effect inputs. Restoring a project also checks sound targets. Numeric controls share step precision. Colors and vector axes each have their own accessible label. |
 | S8 · Effect authoring | useWorkingDraft, useDraftValidation and useRecordPublish | A conflicting slug preserves the unsaved draft separately. Incomplete parameter JSON stays with that draft in the tab. An old validation or publish response cannot bless a later edit. A manual preview selection takes precedence over a delayed initial photo. |
 
 ## Projects and recovery
 
 | Finding | Owner | What the user can rely on |
 | --- | --- | --- |
-| R8 · Identity | CompositionControls and useProjects | Save updates the named project even after a rename. Save a copy creates a new identity. |
+| R8 · Identity | CompositionControls and useProjects | Save updates the named project even after a rename. Save a copy creates a new identity. If a newer edit arrives during storage, it stays unsaved and can be retried. The previous save cannot rename or claim a replacement workspace. |
 | R2 · Sign-in | CompositionStore and useProjects | Temporary backups are separate from named work. A stranded backup can be opened, exported or discarded. |
 | R7 · References | Composition | Duplicate photo IDs, broken references and invalid value tags fail before decoding. |
 | R13 · Late restores | useProjects and useShaderEditor | If a newer change arrives during decoding, including a song change, the pending open cannot replace that work. |

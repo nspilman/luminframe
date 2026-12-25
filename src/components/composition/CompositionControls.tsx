@@ -185,8 +185,7 @@ export function CompositionControls({
                           disabled={busy || !project.name.trim()}
                           onClick={() =>
                             run(async () => {
-                              await work.save('copy')
-                              show(null)
+                              if (await work.save('copy')) show(null)
                             })
                           }
                         >

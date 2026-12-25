@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useCallback } from 'react'
+import { useGalleryRead } from './useGalleryRead'
 import {
   fetchNetworkImages,
   fetchRepoImages,
@@ -21,36 +22,16 @@ export interface FeedState {
  * Loads a Luminframe image feed: the signed-in user's own records ("mine") or
  * everyone's across the network. The "mine" feed needs a DID to know whose repo
  * to read, so it reports `signed-out` until one is available; the network feed is
- * public and loads regardless. Re-fetches when the tab or DID changes, and drops
- * a result that arrives after the inputs moved on.
+ * public and loads regardless. Only the personal feed depends on the account.
  */
-export function useLuminframeFeed(tab: FeedTab, did: string | null) {
-  const [attempt, setAttempt] = useState(0)
-  const [state, setState] = useState<FeedState>({ status: 'loading', images: [], error: null })
-
-  useEffect(() => {
-    if (tab === 'mine' && !did) {
-      setState({ status: 'signed-out', images: [], error: null })
-      return
-    }
-
-    let active = true
-    setState({ status: 'loading', images: [], error: null })
-
-    const load = tab === 'network' ? fetchNetworkImages() :
-      fetchRepoImages(did as string).then((images) => ({ images, incomplete: false }))
-    load
-      .then(({ images, incomplete }) => {
-        if (active) setState({ status: 'loaded', images, incomplete, error: null })
-      })
-      .catch((err) => {
-        if (active) setState({ status: 'error', images: [], error: String(err?.message ?? err) })
-      })
-
-    return () => {
-      active = false
-    }
-  }, [tab, did, attempt])
-
-  return { ...state, retry: () => setAttempt((n) => n + 1) }
+export function useLuminframeFeed(tab: FeedTab, did: string | null): FeedState & { retry: () => void } {
+  const repo = tab === 'mine' ? did : null
+  const signedOut = tab === 'mine' && !repo
+  const read = useCallback(async () => {
+    if (tab === 'network') return fetchNetworkImages()
+    return { images: repo ? await fetchRepoImages(repo) : [], incomplete: false }
+  }, [tab, repo])
+  const { value, error, retry } = useGalleryRead(signedOut ? null : read)
+  const status: FeedStatus = signedOut ? 'signed-out' : value ? 'loaded' : error !== undefined ? 'error' : 'loading'
+  return { status, images: value?.images ?? [], incomplete: value?.incomplete, error: error ?? null, retry }
 }

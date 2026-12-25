@@ -1,6 +1,6 @@
 import * as sessionCodec from '@/lib/editorSession'
 import { soundRoutes } from '@/domain/audio/SoundBinding'
-import { reconcileShaderParams } from './useShaderEditor'
+import { reconcileShaderParams } from '@/lib/shaders/parameterValues'
 import { Image } from '@/domain/models/Image'
 import { Dimensions } from '@/domain/value-objects/Dimensions'
 
@@ -116,6 +116,7 @@ test('a slow composition open cannot overwrite a newer parameter edit', async ()
       })
   )
   const { result, unmount } = renderHook(() => useShaderEditor(registry))
+  act(() => result.current.selectShader('wave'))
   let opening!: Promise<void>
   act(() => {
     opening = result.current.restoreComposition({ effects: [], selectedShader: null } as any)
@@ -286,4 +287,51 @@ test('a look chosen before the photo uses the same stack and acquires its source
   expect(result.current.visibleEffects).toEqual(look)
   expect(result.current.source).toBe(photo)
   expect(result.current.remixParent).toEqual(parent)
+})
+
+test('starting a fresh trial of the same effect restores defaults in the preview and committed layer', () => {
+  const { result } = renderHook(() => useShaderEditor(registry))
+  act(() => result.current.selectShader('wave'))
+  act(() => result.current.updateVarValue('strength', 0.9))
+  act(() => result.current.selectShader('wave', true))
+  expect(result.current.previewEffects[0].params).toEqual({ strength: 0.3 })
+  act(() => result.current.handleApply())
+  expect(result.current.appliedEffects[0].params).toEqual({ strength: 0.3 })
+})
+
+test('a reset detaches a pending photo and its later error from the new workspace', async () => {
+  const { result } = renderHook(() => useShaderEditor(registry))
+  let fail!: (error: Error) => void
+  mockLoad.mockReturnValueOnce(new Promise((_, reject) => { fail = reject }))
+  let loading!: Promise<unknown>
+  act(() => { loading = result.current.handleImageDrop(new File([], 'old.png')) })
+  expect(result.current.isLoadingImage).toBe(true)
+  act(() => result.current.resetWorkspace())
+  expect(result.current.isLoadingImage).toBe(false)
+  await act(async () => { fail(Error('broken')); await loading })
+  expect(result.current.imageLoadError).toBeNull()
+  expect(result.current.source).toBeNull()
+})
+
+test('a rejected move cannot disconnect the draft from its layer', () => {
+  const { result } = renderHook(() => useShaderEditor(registry))
+  act(() => result.current.selectShader('wave'))
+  act(() => result.current.handleApply())
+  act(() => result.current.editAppliedEffect(0))
+  act(() => result.current.handleMoveEffect(0, -1))
+  expect(result.current.editingIndex).toBe(0)
+})
+
+test('a late decoded photo is released exactly once after a reset', async () => {
+  const { result } = renderHook(() => useShaderEditor(registry))
+  const image = new Image('photo', new Dimensions(80, 60), { url: 'blob:late' })
+  const dispose = jest.spyOn(image, 'dispose')
+  let finish!: (image: Image) => void
+  mockLoad.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+  let loading!: Promise<unknown>
+  act(() => { loading = result.current.handleImageDrop(new File([], 'old.png')) })
+  act(() => result.current.resetWorkspace())
+  await act(async () => { finish(image); await loading })
+  expect(result.current.source).toBeNull()
+  expect(dispose).toHaveBeenCalledTimes(1)
 })

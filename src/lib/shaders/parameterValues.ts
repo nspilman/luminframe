@@ -44,3 +44,25 @@ export function readParameters(effect: ShaderEffect, stored: Record<string, unkn
   }
   return { params, incompatible }
 }
+
+/** Local previews can inherit defaults before a delayed definition arrives.
+ * Keep file inputs and clamp sliders. Imports use the stricter readParameters. */
+export function reconcileShaderParams(
+  values: ShaderInputVars,
+  defaults: ShaderInputVars,
+  inputs: Record<string, ShaderInputDefinition> = {}
+): ShaderInputVars {
+  const result = { ...defaults }
+  for (const [key, value] of Object.entries(values)) {
+    const input = inputs[key]
+    if (input) {
+      const candidate = input.type === 'range' && typeof value === 'number' && Number.isFinite(value)
+        ? Math.min(input.max, Math.max(input.min, value)) : value
+      const checked = readParameter(candidate, input)
+      if (checked !== undefined) result[key] = checked
+    } else if (value instanceof Image || Object.hasOwn(defaults, key)) {
+      result[key] = value
+    }
+  }
+  return result
+}

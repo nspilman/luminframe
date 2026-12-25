@@ -1,8 +1,8 @@
 import { useLocation, useNavigate } from 'react-router-dom'
-import { X, ImageOff } from 'lucide-react'
+import { X } from 'lucide-react'
 import { useLuminframeFeed } from '@/hooks/useLuminframeFeed'
 import { LuminframeImageView } from '@/infrastructure/atproto/luminframeFeed'
-import { editorRemixPath } from '@/lib/galleryRoute'
+import { editorRemixPath, pageFromPath } from '@/lib/galleryRoute'
 import { Spinner } from './ui/spinner'
 import { ModalPortal } from './ui/modal-portal'
 
@@ -12,22 +12,17 @@ function PickThumb({ image, onPick }: { image: LuminframeImageView; onPick: () =
     <button
       type="button"
       onClick={onPick}
+      aria-label={image.title || image.alt || `Start from ${image.rkey} by ${image.handle ?? image.did}`}
       title={image.title ?? 'Start from this image'}
       className="group block overflow-hidden rounded-lg border border-zinc-800 bg-black/40 transition-colors hover:border-violet-500/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500"
     >
       <div className="aspect-square overflow-hidden">
-        {image.imageUrl ? (
-          <img
-            src={image.imageUrl}
-            alt={image.alt ?? ''}
-            loading="lazy"
-            className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
-          />
-        ) : (
-          <span className="flex h-full w-full items-center justify-center text-zinc-600">
-            <ImageOff className="h-5 w-5" />
-          </span>
-        )}
+        <img
+          src={image.imageUrl ?? undefined}
+          alt={image.alt ?? ''}
+          loading="lazy"
+          className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+        />
       </div>
     </button>
   )
@@ -45,8 +40,10 @@ function PickThumb({ image, onPick }: { image: LuminframeImageView; onPick: () =
  */
 export function SourcePickerDialog({ onClose }: { onClose: () => void }) {
   const navigate = useNavigate()
-  const mode = useLocation().pathname === '/music' ? '/music' : '/'
+  const mode = pageFromPath(useLocation().pathname) === 'music' ? '/music' : '/'
   const feed = useLuminframeFeed('network', null)
+
+  const images = feed.images.filter(image => image.imageUrl)
 
   const pick = (image: LuminframeImageView) => {
     navigate(editorRemixPath(image.uri, mode))
@@ -87,7 +84,7 @@ export function SourcePickerDialog({ onClose }: { onClose: () => void }) {
             )}
             {feed.status === 'loading' && (
               <div className="flex justify-center py-16">
-                <Spinner />
+                <Spinner /><span role="status" className="sr-only">Loading public images…</span>
               </div>
             )}
             {feed.status === 'error' && (
@@ -95,16 +92,16 @@ export function SourcePickerDialog({ onClose }: { onClose: () => void }) {
                 Couldn’t load public images. <button type="button" onClick={feed.retry} className="text-violet-300 underline">Retry</button>
               </p>
             )}
-            {feed.status === 'loaded' && !feed.incomplete && feed.images.length === 0 && (
+            {feed.status === 'loaded' && !feed.incomplete && images.length === 0 && (
               <p className="py-16 text-center text-sm text-zinc-500">No public images to start from yet.</p>
             )}
-            {feed.status === 'loaded' && feed.images.length > 0 && (
+            {feed.status === 'loaded' && images.length > 0 && (
               <>
                 <p className="mb-3 text-xs text-zinc-500">
                   Pick one to open it in the editor — your edits build on it, credited back to the original.
                 </p>
                 <div className="grid grid-cols-3 gap-3 sm:grid-cols-4 md:grid-cols-5">
-                  {feed.images.map((image) => (
+                  {images.map((image) => (
                     <PickThumb key={image.uri} image={image} onPick={() => pick(image)} />
                   ))}
                 </div>

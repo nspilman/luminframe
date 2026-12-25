@@ -1,79 +1,53 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 
 export type AsyncStatus = 'idle' | 'pending' | 'error'
 
-export interface AsyncTask<Args extends unknown[], T> {
-  /** Where the task is in its lifecycle: never run / in flight / failed. */
-  status: AsyncStatus
-  /** The cause of the most recent failure, or null once a run starts. */
-  error: Error | null
-  /** Convenience mirror of `status === 'pending'` for render guards. */
-  isPending: boolean
-  /**
-   * Start the task. Resolves with the task's value on success, or `undefined`
-   * on failure — `run` never throws, so callers can `await` it without a
-   * try/catch and read `status`/`error` for the outcome.
-   */
-  run: (...args: Args) => Promise<T | undefined>
+interface Outcomes<Args extends unknown[], T> {
+  accept?: (result: T, ...args: Args) => void
+  discard?: (result: T) => void
 }
 
 /**
- * The single source of truth for "is this async work in flight?" — the state
- * machine every loading indicator reads from, so each surface stops
- * re-deriving idle/pending/error by hand.
- *
- * A loading state is inherently local: it belongs to the one task running, not
- * to a global store that would lie the moment two things load at once. So this
- * is a hook, instantiated once per surface, not a singleton.
- *
- * It guards the two races a hand-rolled flag forgets:
- *  - It never sets state after unmount (the component is gone; nothing to show).
- *  - Last call wins: if a slow earlier run settles after a newer one started,
- *    the stale result is dropped instead of overwriting the live status. This is
- *    the same cancelled-flag logic useEffectThumbnails grew on its own, lifted
- *    into one place.
+ * The most recent request owns both the result and its status. Resetting or
+ * unmounting invalidates that request immediately. A late resource still has
+ * an owner responsible for releasing it.
  */
 export function useAsyncStatus<Args extends unknown[], T>(
-  task: (...args: Args) => Promise<T>
-): AsyncTask<Args, T> {
-  const [status, setStatus] = useState<AsyncStatus>('idle')
-  const [error, setError] = useState<Error | null>(null)
+  task: (...args: Args) => Promise<T>,
+  outcomes: Outcomes<Args, T> = {}
+) {
+  const [state, setState] = useState<{ status: AsyncStatus; error: Error | null }>({ status: 'idle', error: null })
+  const generation = useRef(0)
+  const latest = useRef({ task, outcomes })
+  latest.current = { task, outcomes }
 
-  // The latest task closure, without making `run` change identity when the
-  // caller passes a fresh inline function each render.
-  const taskRef = useRef(task)
-  taskRef.current = task
+  useLayoutEffect(() => () => { generation.current++ }, [])
 
-  // Alive-guard and run-token: the two refs that close the races above.
-  const mounted = useRef(true)
-  const runToken = useRef(0)
-
-  useEffect(() => {
-    mounted.current = true
-    return () => {
-      mounted.current = false
-    }
+  const reset = useCallback(() => {
+    generation.current++
+    setState({ status: 'idle', error: null })
   }, [])
 
   const run = useCallback(async (...args: Args): Promise<T | undefined> => {
-    const token = ++runToken.current
-    setStatus('pending')
-    setError(null)
+    const ticket = ++generation.current
+    const { task, outcomes } = latest.current
+    setState({ status: 'pending', error: null })
     try {
-      const result = await taskRef.current(...args)
-      // Only the live run, on a mounted component, may report success.
-      if (mounted.current && token === runToken.current) {
-        setStatus('idle')
+      const result = await task(...args)
+      if (ticket !== generation.current) {
+        outcomes.discard?.(result)
+        return undefined
       }
+      setState({ status: 'idle', error: null })
+      outcomes.accept?.(result, ...args)
       return result
     } catch (err) {
-      if (mounted.current && token === runToken.current) {
-        setStatus('error')
-        setError(err instanceof Error ? err : new Error(String(err)))
+      if (ticket === generation.current) {
+        setState({ status: 'error', error: err instanceof Error ? err : new Error(String(err)) })
       }
       return undefined
     }
   }, [])
 
-  return { status, error, isPending: status === 'pending', run }
+  return { ...state, isPending: state.status === 'pending', run, reset }
 }

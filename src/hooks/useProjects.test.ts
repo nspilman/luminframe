@@ -168,3 +168,75 @@ test('failed recovery can be retried, and successful recovery consumes only its 
   expect(store.discardRecovery).toHaveBeenCalledWith(backup.id)
   expect(sessionStorage.getItem(returnKey)).toBeNull()
 })
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((done) => { resolve = done })
+  return { promise, resolve }
+}
+
+test('a song change before snapshot completion stops a stale save before writing', async () => {
+  const { result, rerender } = setup()
+  const capture = deferred<Composition['editor']>()
+  editor.captureComposition.mockReturnValueOnce(capture.promise)
+  const saving = result.current.save()
+  rerender({ ...start, title: 'New song' })
+  await act(async () => {
+    capture.resolve(snapshot)
+    expect(await saving).toBe(false)
+  })
+  expect(store.saveComposition).not.toHaveBeenCalled()
+  expect(result.current.dirty).toBe(true)
+  expect(result.current.error).toMatch(/changed/i)
+})
+
+test('renaming during a write keeps the newer name dirty and retries under the same ID', async () => {
+  const { result } = setup()
+  const write = deferred<void>()
+  jest.mocked(store.saveComposition).mockReturnValueOnce(write.promise)
+  const saving = result.current.save()
+  await waitFor(() => expect(store.saveComposition).toHaveBeenCalled())
+  act(() => result.current.rename('After the click'))
+  await act(async () => {
+    write.resolve()
+    expect(await saving).toBe(false)
+  })
+  expect(result.current.project).toMatchObject({ id: 'id-1', name: 'After the click' })
+  expect(result.current.dirty).toBe(true)
+  expect(result.current.error).toMatch(/newer/i)
+  await act(async () => { await result.current.save() })
+  expect(jest.mocked(store.saveComposition).mock.calls[1][0]).toMatchObject({ id: 'id-1', name: 'After the click' })
+  expect(result.current.dirty).toBe(false)
+})
+
+test('starting another untitled project during the first save cannot adopt the old identity', async () => {
+  const { result } = setup()
+  const write = deferred<void>()
+  jest.mocked(store.saveComposition).mockReturnValueOnce(write.promise)
+  const saving = result.current.save()
+  await waitFor(() => expect(store.saveComposition).toHaveBeenCalled())
+  act(() => { result.current.startNew() })
+  await act(async () => {
+    write.resolve()
+    expect(await saving).toBe(false)
+  })
+  expect(result.current.project.id).toBe('')
+  expect(result.current.savedName).toBeUndefined()
+  expect(result.current.message).toBe('')
+})
+
+test('an in-flight sign-in backup cannot revive a discarded workspace with identical content', async () => {
+  const { result } = setup()
+  const write = deferred<void>()
+  jest.mocked(store.saveComposition).mockReturnValueOnce(write.promise)
+  const checkpoint = result.current.checkpoint('share')
+  await waitFor(() => expect(store.saveComposition).toHaveBeenCalled())
+  act(() => { result.current.startNew() })
+  await act(async () => {
+    write.resolve()
+    expect(await checkpoint).toBe(false)
+  })
+  expect(store.discardRecovery).toHaveBeenCalledWith('id-1')
+  expect(sessionStorage.getItem(returnKey)).toBeNull()
+  expect(result.current.error).toBe('')
+})

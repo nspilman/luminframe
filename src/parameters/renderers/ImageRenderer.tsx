@@ -16,21 +16,6 @@ export class ImageRenderer implements ParameterRenderer<Image | null> {
     value: Image | null,
     onChange: (value: Image | null) => void
   ) {
-    return (
-      <div className="space-y-2">
-        <label className="text-sm font-medium text-zinc-400">
-          {param.label}
-        </label>
-        <ImageUpload
-          onChange={onChange}
-          hasImage={value instanceof Image}
-        />
-        {value instanceof Image && (
-          <button type="button" onClick={() => onChange(null)} className="text-sm text-zinc-300 underline">
-            Remove {param.label}
-          </button>
-        )}
-      </div>
-    );
+    return <ImageUpload label={param.label} value={value} onChange={onChange} />;
   }
 }

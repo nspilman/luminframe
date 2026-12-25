@@ -103,6 +103,13 @@ export function useProjects(
     ]
   )
   const revision = project.name + '\n' + content
+  // New and Open can replace one unsaved document with another that has the same ID and name.
+  const workspace = useRef(0)
+  const generation = workspace.current
+  const latest = useRef({ revision, id: project.id })
+  latest.current = { revision, id: project.id }
+  const sameProject = () => workspace.current === generation && latest.current.id === project.id
+  const stillCurrent = () => sameProject() && latest.current.revision === revision
   const savedSource = useRef<string>()
   const savedName = useRef<string>()
   const changedPhoto = !!project.id && editor.source?.id !== savedSource.current
@@ -176,19 +183,32 @@ export function useProjects(
     )
       return false
     const c = await snapshot(kind)
+    if (!stillCurrent()) {
+      if (sameProject()) setError('The project changed before saving. Save again to include your latest changes.')
+      return false
+    }
     if (kind === 'copy' && (!savedName.current || c.name === savedName.current)) c.name = c.name.slice(0, 94) + ' copy'
     await saveComposition(c)
-    setProject({ id: c.id, createdAt: c.createdAt, name: c.name })
+    if (!sameProject()) return false
+    const unchanged = stillCurrent()
+    // The transaction succeeded. Retain its destination for a retry without replacing a newer rename.
+    setProject((current) => ({
+      id: c.id,
+      createdAt: c.createdAt,
+      name: current.name === project.name ? c.name : current.name,
+    }))
     savedSource.current = editor.source?.id
     savedName.current = c.name
     markSaved(c.name + '\n' + content)
+    if (!unchanged) {
+      setError('Saved the earlier version. Save again to include your newer changes.')
+      return false
+    }
+    setError('')
     setMessage('Saved on this device.')
     return true
   }
   const canReplace = () => !dirty || window.confirm('Replace unsaved changes? Cancel to save a copy first.')
-  const latest = useRef({ revision, id: project.id })
-  latest.current = { revision, id: project.id }
-  const stillCurrent = () => latest.current.revision === revision && latest.current.id === project.id
   const forgetPointer = (id: string) => {
     setReturnId((current) => current === id ? null : current)
     try {
@@ -223,6 +243,7 @@ export function useProjects(
     if (!stillCurrent()) throw Error('The project changed while opening. Try again.')
     await editor.restoreComposition(c.editor, registryWithForeign(registry), stillCurrent)
     if (!stillCurrent()) throw Error('The project changed while opening. Try again.')
+    workspace.current++
     listening.audio.restoreSelection(c.music)
     const identity = { id: c.id, createdAt: c.createdAt, name: c.name }
     afterOpen.current = !recovery && !asCopy
@@ -250,6 +271,7 @@ export function useProjects(
   }
   const startNew = () => {
     if (!canReplace()) return false
+    workspace.current++
     editor.resetWorkspace()
     listening.audio.restoreSelection({ ...initialSoundSelection() })
     savedName.current = undefined
@@ -295,13 +317,17 @@ export function useProjects(
     checkpointing.current = true
     try {
       const c = await snapshot('copy')
+      if (!stillCurrent()) {
+        if (sameProject()) setError('Your work changed while saving. Sign in again to include the latest edit.')
+        return false
+      }
       c.mode = musicMode ? 'music' : 'image'
       c.resume = { project, route: location.pathname, action }
       c.name = 'Recovery · ' + c.name.slice(0, 86)
       await saveComposition(c)
       pendingBackup.current = c.id
       if (!stillCurrent()) {
-        setError('Your work changed while saving. Sign in again to include the latest edit.')
+        if (sameProject()) setError('Your work changed while saving. Sign in again to include the latest edit.')
         await cancelCheckpoint()
         return false
       }

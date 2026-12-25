@@ -81,7 +81,16 @@ export function useRenderingEngine(context?: ApplicationContext, active = true) 
     if (!contextRef.current) {
       throw new Error('Rendering engine not initialized')
     }
-    return contextRef.current.getSaveCanvasAsInputUseCase().execute()
+    const context = contextRef.current
+    const renderer = context.getRenderingAdapter()
+    const revision = renderer.editRevision
+    await renderer.waitForInputs?.()
+    const image = await context.getSaveCanvasAsInputUseCase().execute()
+    if (context !== contextRef.current || revision !== renderer.editRevision) {
+      image.dispose()
+      throw Error('The edit changed while capturing the image.')
+    }
+    return image
   }, [])
 
   /**

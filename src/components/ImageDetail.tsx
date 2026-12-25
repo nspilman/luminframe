@@ -53,7 +53,9 @@ const MEDIA_CLASS = 'max-h-[50vh] w-auto max-w-full object-contain md:max-h-[80v
  * URL keeps the download on this origin, where the attribute is honored.
  */
 async function downloadMedia(url: string, baseName: string): Promise<void> {
-  const blob = await (await fetch(url)).blob()
+  const response = await fetch(url)
+  if (!response.ok) throw new Error('Media unavailable')
+  const blob = await response.blob()
   const ext = blob.type.split('/')[1]?.split('+')[0] || 'png'
   const objectUrl = URL.createObjectURL(blob)
   const a = document.createElement('a')
@@ -71,6 +73,7 @@ export function ImageDetail({ editorMode, image, canDelete, onDelete, permalinkT
   const [confirming, setConfirming] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [deleteError, setDeleteError] = useState<string | null>(null)
+  const [actionError, setActionError] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
 
   // What every share action shares: the canonical image page, absolute — the
@@ -79,12 +82,14 @@ export function ImageDetail({ editorMode, image, canDelete, onDelete, permalinkT
   const mediaUrl = image.videoUrl ?? image.imageUrl
 
   const copyLink = async () => {
+    setActionError(null)
     try {
       await navigator.clipboard.writeText(pageUrl)
       setCopied(true)
       setTimeout(() => setCopied(false), 2000)
-    } catch (err) {
-      console.error('Copy failed:', err)
+    } catch {
+      setCopied(false)
+      setActionError('Couldn’t copy the link. You can copy it here: ' + pageUrl)
     }
   }
 
@@ -181,13 +186,15 @@ export function ImageDetail({ editorMode, image, canDelete, onDelete, permalinkT
         )}
 
         <div className="mt-auto flex flex-col gap-3 pt-2">
-          <Link
-            to={editorRemixPath(image.uri, editorMode)}
-            className="inline-flex items-center justify-center gap-2 rounded-lg bg-violet-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-violet-500"
-          >
-            <Wand2 className="h-4 w-4" />
-            Use this picture with my effects
-          </Link>
+          {image.imageUrl && (
+            <Link
+              to={editorRemixPath(image.uri, editorMode)}
+              className="inline-flex items-center justify-center gap-2 rounded-lg bg-violet-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-violet-500"
+            >
+              <Wand2 className="h-4 w-4" />
+              Use this picture with my effects
+            </Link>
+          )}
 
           {image.recipe && image.recipe.length > 0 && (
             <Link
@@ -247,11 +254,12 @@ export function ImageDetail({ editorMode, image, canDelete, onDelete, permalinkT
             {mediaUrl && (
               <button
                 type="button"
-                onClick={() =>
-                  downloadMedia(mediaUrl, image.title || image.rkey).catch((err) =>
-                    console.error('Download failed:', err)
+                onClick={() => {
+                  setActionError(null)
+                  downloadMedia(mediaUrl, image.title || image.rkey).catch(() =>
+                    setActionError('Couldn’t download the file. Try again.')
                   )
-                }
+                }}
                 className={SHARE_ITEM_CLASS}
               >
                 <Download className="h-3.5 w-3.5" />
@@ -260,6 +268,7 @@ export function ImageDetail({ editorMode, image, canDelete, onDelete, permalinkT
             )}
           </div>
 
+          {actionError && <p role="alert" className="break-all text-xs text-red-300">{actionError}</p>}
           <a
             href={pdslsUrl(image)}
             target="_blank"

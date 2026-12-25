@@ -1,6 +1,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom'
-import type { ReactNode } from 'react'
+import { StrictMode, type ReactNode } from 'react'
+import { useShaderEditor } from '@/ClientApp/useShaderEditor'
 import { fetchNetworkImages, fetchImageByUri } from '@/infrastructure/atproto/luminframeFeed'
 import { urlToFile } from '@/lib/urlToFile'
 import { useGalleryLinks } from './useGalleryLinks'
@@ -8,6 +9,8 @@ import { stillEffect } from '@/lib/shaders/testEffects'
 import { useExamplePhoto } from './useExamplePhoto'
 import { useUrlParamAction } from './useUrlParamAction'
 
+jest.mock('./useRenderingEngine', () => ({ useRenderingEngine: () => ({ isInitialized: false }) }))
+jest.mock('./useImageLoader', () => ({ useImageLoader: () => ({ loadFromFile: jest.fn() }) }))
 jest.mock('@/infrastructure/atproto/luminframeFeed', () => ({ fetchNetworkImages: jest.fn(), fetchImageByUri: jest.fn() }))
 jest.mock('@/lib/shaders/foreignEffects', () => ({
   registryWithForeign: (registry: unknown) => registry,
@@ -109,4 +112,19 @@ test('a look waiting for the library respects edits made before the library is r
   await waitFor(() => expect(editor.applyRecipe).toHaveBeenCalledWith([
     { type: 'still', params: expect.objectContaining({ amount: 0.3 }) },
   ]))
+})
+
+test('the initial recipe link survives a StrictMode remount while the library starts', async () => {
+  jest.mocked(fetchImageByUri).mockResolvedValue(photo)
+  const registry = { still: stillEffect }
+  const { result, rerender } = renderHook((ready: boolean) => {
+    const editor = useShaderEditor(registry)
+    useGalleryLinks(editor, registry, { active: true, ready })
+    return { editor, location: useLocation() }
+  }, { initialProps: false, wrapper: ({ children }) =>
+    <StrictMode><MemoryRouter initialEntries={['/?recipe=one']}>{children}</MemoryRouter></StrictMode> })
+  rerender(true)
+  await waitFor(() => expect(result.current.location.search).toBe(''))
+  expect(result.current.editor.notice).toContain('Look ready')
+  expect(result.current.editor.appliedEffects[0].params.amount).toBe(0.3)
 })

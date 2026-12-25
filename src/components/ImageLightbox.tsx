@@ -41,7 +41,7 @@ export function ImageLightbox({ editorMode, image, onClose, canDelete, onDelete 
       </button>
 
       {/* Stop propagation so clicks inside the panel don't close it. */}
-      <div onClick={(e) => e.stopPropagation()} className="max-h-full w-full max-w-6xl">
+      <div onClick={(e) => e.stopPropagation()} className="max-h-full w-full max-w-6xl overflow-y-auto">
         <ImageDetail
           editorMode={editorMode}
           image={image}

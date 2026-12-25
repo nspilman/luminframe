@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useLocation, useSearchParams, NavLink } from 'react-router-dom'
 import { ImageOff, LogIn, AlertCircle } from 'lucide-react'
 import { Spinner } from './ui/spinner'
@@ -109,13 +109,14 @@ function FilterRail({
     }`
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <button type="button" onClick={() => onSelect(null)} className={chip(active === null)}>
+      <button type="button" aria-pressed={active === null} onClick={() => onSelect(null)} className={chip(active === null)}>
         All
       </button>
       {families.map((family) => (
         <button
           key={family.id}
           type="button"
+          aria-pressed={active === family.id}
           onClick={() => onSelect(family.id)}
           className={chip(active === family.id)}
         >
@@ -145,7 +146,9 @@ export function GalleryPage({ editorMode, did, onDeleteImage }: GalleryPageProps
     () => feed.images.filter((i) => !removed.has(i.uri)),
     [feed.images, removed]
   )
-  const openImage = useOpenImage(searchParams.get(IMAGE_PARAM), images)
+  const requested = searchParams.get(IMAGE_PARAM)
+  const deleted = !!requested && removed.has(requested)
+  const { image: openImage, loading, retry } = useOpenImage(deleted ? null : requested, images)
 
   // An open image is a shareable address, so it carries that image's share card
   // rather than the gallery's. Closed, the gallery speaks for itself. (Non-JS
@@ -217,8 +220,12 @@ export function GalleryPage({ editorMode, did, onDeleteImage }: GalleryPageProps
   const handleDelete = async (uri: string) => {
     await onDeleteImage(uri)
     setRemoved((prev) => new Set(prev).add(uri))
-    closeLightbox()
   }
+
+  // A slow delete may settle after the viewer moved to another image.
+  useEffect(() => {
+    if (deleted) closeLightbox()
+  }, [deleted])
 
   return (
     <div className="flex-1 overflow-y-auto p-4 md:p-8">
@@ -241,6 +248,18 @@ export function GalleryPage({ editorMode, did, onDeleteImage }: GalleryPageProps
           </div>
         </div>
 
+        {requested && !deleted && !openImage && (
+          <p role="status" className="text-sm text-zinc-300">
+            {loading ? 'Loading image…' : (
+              <>
+                Couldn’t load this image.{' '}
+                <button type="button" onClick={retry} className="text-violet-300 underline">Retry</button>
+              </>
+            )}{' '}
+            <button type="button" onClick={closeLightbox} className="text-violet-300 underline">Dismiss</button>
+          </p>
+        )}
+
         {feed.incomplete && (
           <p className="py-2 text-sm text-zinc-300">
             Some public images could not be checked.{' '}
@@ -249,7 +268,7 @@ export function GalleryPage({ editorMode, did, onDeleteImage }: GalleryPageProps
         )}
         {feed.status === 'loading' && (
           <div className="flex justify-center py-24">
-            <Spinner />
+            <Spinner /><span role="status" className="sr-only">Loading gallery…</span>
           </div>
         )}
 
@@ -305,6 +324,7 @@ export function GalleryPage({ editorMode, did, onDeleteImage }: GalleryPageProps
 
       {openImage && (
         <ImageLightbox
+          key={openImage.uri + openImage.cid}
           editorMode={editorMode}
           image={openImage}
           onClose={closeLightbox}

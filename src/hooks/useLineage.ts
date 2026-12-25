@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useCallback } from 'react'
+import { useGalleryRead } from './useGalleryRead'
 import {
   fetchAncestry,
   fetchRemixesOf,
@@ -24,35 +25,18 @@ const EMPTY: Lineage = { status: 'loading', ancestors: [], children: [] }
  * drops a result that arrives after the page moved on.
  */
 export function useLineage(image: LuminframeImageView | null) {
-  const [attempt, setAttempt] = useState(0)
-  const [lineage, setLineage] = useState<Lineage>(EMPTY)
-
-  useEffect(() => {
-    if (!image) {
-      setLineage(EMPTY)
-      return
-    }
-    let active = true
-    setLineage({ status: 'loading', ancestors: [], children: [] })
-
-    Promise.all([
+  const read = useCallback(async (): Promise<Lineage> => {
+    if (!image) return EMPTY
+    const [ancestors, { children, incomplete }] = await Promise.all([
       fetchAncestry(image),
       fetchRemixesOf(image.uri).catch(() => ({ children: [], incomplete: true })),
     ])
-      .then(([ancestors, { children, incomplete }]) => {
-        if (active) setLineage({
-          status: 'loaded', ancestors, children,
-          incomplete: incomplete || !!(ancestors[0] ?? image).remixOf,
-        })
-      })
-      .catch(() => {
-        if (active) setLineage({ status: 'error', ancestors: [], children: [] })
-      })
-
-    return () => {
-      active = false
+    return {
+      status: 'loaded', ancestors, children,
+      incomplete: incomplete || !!(ancestors[0] ?? image).remixOf,
     }
-  }, [image?.uri, attempt])
-
-  return { ...lineage, retry: () => setAttempt((n) => n + 1) }
+  }, [image?.uri, image?.cid, image?.remixOf?.uri, image?.remixOf?.cid])
+  const { value, error, retry } = useGalleryRead(image ? read : null)
+  const lineage: Lineage = error !== undefined ? { ...EMPTY, status: 'error' } : value ?? EMPTY
+  return { ...lineage, retry }
 }

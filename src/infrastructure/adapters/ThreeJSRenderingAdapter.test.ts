@@ -17,6 +17,7 @@ jest.mock('three', () => {
     domElement: HTMLCanvasElement
     capabilities = { maxTextureSize: 4096 }
     forceContextLoss() {}
+    clear() {}
     setRenderTarget() {}
     setViewport() {}
     copyFramebufferToTexture() {}
@@ -44,8 +45,10 @@ jest.mock('three', () => {
       position = { z: 0 }
     },
     TextureLoader: class {
-      load() {
-        return new (jest.requireActual('three').Texture)()
+      load(_url: string, loaded: (t: THREE.Texture) => void) {
+        const texture = new (jest.requireActual('three').Texture)()
+        loaded(texture)
+        return texture
       }
     },
   }
@@ -286,3 +289,83 @@ test('independent sound routes drive two uniforms, export resting values, and re
  expect(params).toEqual({amount:.2,opacity:1});
  adapter.dispose();jest.restoreAllMocks();
 });
+
+describe('capture ownership', () => {
+  const image = (id: string) => new Image(id, new Dimensions(4, 2), { url: 'blob:' + id })
+  const effect = createShaderRecord({
+    name: 'Blend',
+    variables: [createShaderVariable('imageTexture').asImage('Image'), createShaderVariable('other').asImage('Other')],
+    body: 'void main(){gl_FragColor=texture2D(other,vUv);}',
+  })
+
+  function holdTextures() {
+    const loads: { finish: () => void; fail: () => void }[] = []
+    jest.spyOn(THREE.TextureLoader.prototype, 'load').mockImplementation((_url, ready, _, error) => {
+      const texture = new THREE.Texture()
+      loads.push({ finish: () => ready?.(texture), fail: () => error?.(new Error('failed')) })
+      return texture
+    })
+    return loads
+  }
+
+  afterEach(() => jest.restoreAllMocks())
+
+  test('waits for both the photo and the extra input before reading pixels', async () => {
+    const loads = holdTextures()
+    const adapter = new ThreeJSRenderingAdapter(document.createElement('canvas'))
+    adapter.renderChain(image('first'), [{ effect, params: { other: image('other') } }], [4, 2])
+    const body = jest.fn(async () => 'encoded')
+    const pending = adapter.exportAtSourceSize(body)
+    loads[0].finish()
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(body).not.toHaveBeenCalled()
+    loads[1].finish()
+    await expect(pending).resolves.toBe('encoded')
+    expect(body).toHaveBeenCalledTimes(1)
+    adapter.dispose()
+  })
+
+  test.each(['failure', 'cleared', 'replaced'])('never captures a missing input after %s', async reason => {
+    const loads = holdTextures()
+    const adapter = new ThreeJSRenderingAdapter(document.createElement('canvas'))
+    adapter.renderChain(image('first'), [{ effect, params: { other: image('other') } }], [4, 2])
+    const body = jest.fn(async () => 'stale')
+    const pending = adapter.exportAtSourceSize(body)
+    if (reason === 'failure') loads[0].fail()
+    if (reason === 'cleared') adapter.clearEdit()
+    if (reason === 'replaced') adapter.renderChain(image('next'), [], [4, 2])
+    await expect(pending).rejects.toThrow()
+    expect(body).not.toHaveBeenCalled()
+    adapter.dispose()
+  })
+
+  test('a new photo during encoding invalidates the result and redraws the latest edit', async () => {
+    const adapter = new ThreeJSRenderingAdapter(document.createElement('canvas'))
+    adapter.renderChain(image('first'), [], [4, 2])
+    const renderer = (adapter as any).renderer
+    const draw = jest.spyOn(renderer, 'render')
+    await expect(adapter.exportAtSourceSize(async () => {
+      draw.mockClear()
+      adapter.renderChain(image('next'), [], [4, 2])
+      expect(draw).not.toHaveBeenCalled()
+      return 'stale'
+    })).rejects.toThrow(/changed/)
+    expect(draw).toHaveBeenCalledTimes(1)
+    await expect(adapter.exportAtSourceSize(async () => 'new')).resolves.toBe('new')
+    adapter.dispose()
+  })
+
+  test('rebinding during capture never restores an old canvas over its replacement', async () => {
+    const adapter = new ThreeJSRenderingAdapter(document.createElement('canvas'))
+    const replacement = document.createElement('canvas')
+    adapter.renderChain(image('first'), [], [4, 2])
+    await expect(adapter.exportAtSourceSize(async () => {
+      adapter.updateDimensions(new Dimensions(321, 123))
+      adapter.setCanvas(replacement)
+      expect((adapter as any).currentDimensions).toEqual(new Dimensions(321, 123))
+      adapter.renderChain(image('next'), [], [4, 2])
+    })).rejects.toThrow(/changed/)
+    await expect(adapter.exportAtSourceSize(async canvas => canvas)).resolves.toBe(replacement)
+    adapter.dispose()
+  })
+})

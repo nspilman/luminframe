@@ -16,7 +16,10 @@ export interface TextureHandle {
  */
 export class TextureAdapter {
   private textureLoader = new TextureLoader();
-  private textureCache = new Map<string, TextureHandle>();
+  private textureCache = new Map<string, TextureHandle & {
+    ready: Promise<boolean>;
+    cancel: () => void;
+  }>();
   private onTextureLoadCallback?: () => void;
 
   /**
@@ -33,15 +36,18 @@ export class TextureAdapter {
   createTexture(image: Image): TextureHandle {
     // Check cache first
     const cached = this.textureCache.get(image.id);
-    if (cached) {
-      return cached;
-    }
+    if (cached?.source === image) return cached;
+    if (cached) this.disposeTexture(image.id);
 
-    // Create new texture with callbacks
+    // Never reject an unobserved preview load. Captures check every input,
+    // including secondary slots, and eviction settles outstanding waits.
+    let finish!: (ok: boolean) => void;
+    const ready = new Promise<boolean>(resolve => { finish = resolve; });
     const texture = this.textureLoader.load(
       image.data.url,
       // onLoad
       (tex) => {
+        finish(true);
         const img = tex.image as { width?: number; height?: number } | undefined;
         console.log(`[texture] loaded ${img?.width ?? '?'}x${img?.height ?? '?'} for image ${image.id}`);
         // Trigger re-render callback
@@ -53,11 +59,13 @@ export class TextureAdapter {
       undefined,
       // onError
       (error) => {
+        finish(false);
         console.error('[TextureAdapter] Failed to load texture:', image.id, error);
       }
     );
 
-    const handle: TextureHandle = {
+    const handle = {
+      ready, cancel: () => finish(false),
       id: image.id,
       texture,
       source: image
@@ -65,6 +73,12 @@ export class TextureAdapter {
 
     this.textureCache.set(image.id, handle);
     return handle;
+  }
+
+  async waitForInputs(): Promise<void> {
+    await Promise.all(Array.from(this.textureCache.values(), async handle => {
+      if (!await handle.ready) throw Error('An image was replaced or could not be loaded.');
+    }));
   }
 
   /**
@@ -87,6 +101,7 @@ export class TextureAdapter {
   disposeTexture(id: string): void {
     const handle = this.textureCache.get(id);
     if (handle) {
+      handle.cancel();
       handle.texture.dispose();
       this.textureCache.delete(id);
     }
@@ -101,10 +116,7 @@ export class TextureAdapter {
    * Clear all textures from cache and dispose of them
    */
   clearCache(): void {
-    this.textureCache.forEach(handle => {
-      handle.texture.dispose();
-    });
-    this.textureCache.clear();
+    for (const id of this.textureCache.keys()) this.disposeTexture(id);
   }
 
   /**
