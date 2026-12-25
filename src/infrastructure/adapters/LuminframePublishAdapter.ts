@@ -1,4 +1,4 @@
-import { createOnce } from '@/infrastructure/atproto/createOnce'
+import { createOnce, RejectedRecord } from '@/infrastructure/atproto/createOnce'
 import { Agent, BlobRef } from '@atproto/api'
 import {
   PublishPort,
@@ -7,6 +7,7 @@ import {
 } from '@/application/ports/PublishPort'
 import {
   buildLuminframeImageRecord,
+  type LuminframeImageRecord,
   LUMINFRAME_IMAGE_COLLECTION,
 } from './luminframeRecords'
 
@@ -30,10 +31,13 @@ import {
  * still pins the record structure client-side.
  */
 export class LuminframePublishAdapter implements PublishPort {
+  // An uncertain response must be reconciled against the original payload,
+  // even if an optional video upload would succeed on a later attempt.
+  private readonly prepared = new WeakMap<PublishImageInput, LuminframeImageRecord>()
+
   constructor(private readonly agent: Agent) {}
 
-  async publishImage(input: PublishImageInput): Promise<PublishResult> {
-    const createdAt = input.delivery.createdAt
+  private async prepare(input: PublishImageInput): Promise<LuminframeImageRecord> {
 
     // 1. Upload the encoded image to the user's PDS, yielding a blob ref.
     const upload = await this.agent.uploadBlob(input.bytes, {
@@ -57,34 +61,32 @@ export class LuminframePublishAdapter implements PublishPort {
       }
     }
 
-    // 2. Create the Luminframe image record carrying the blob(s) and the
-    //    recipe. Same downgrade rule: if the record is rejected with the video
-    //    attached, retry once as a still rather than losing the save.
-    const create = (withVideo: boolean) =>
-      createOnce(this.agent, LUMINFRAME_IMAGE_COLLECTION, input.delivery.id, buildLuminframeImageRecord({
-          blob: upload.data.blob,
-          videoBlob: withVideo ? videoBlob : undefined,
-          aspectRatio: input.aspectRatio,
-          alt: input.alt,
-          title: input.caption,
-          effects: input.effects,
-          recipe: input.recipe,
-          remixOf: input.remixOf,
-          createdAt,
-        }))
+    return buildLuminframeImageRecord({
+      blob: upload.data.blob,
+      videoBlob,
+      aspectRatio: input.aspectRatio,
+      alt: input.alt,
+      title: input.caption,
+      effects: input.effects,
+      recipe: input.recipe,
+      remixOf: input.remixOf,
+      createdAt: input.delivery.createdAt,
+    })
+  }
 
-    let result
-    let videoSaved = !!videoBlob
-    try {
-      result = await create(videoBlob !== undefined)
-    } catch (err) {
-      // Only a definite validation rejection justifies changing the payload.
-      if (!videoBlob || (err as { status?: number })?.status !== 400) throw err
-      videoSaved = false
-      console.warn('Record with video was rejected — retrying as a still:', err)
-      result = await create(false)
+  async publishImage(input: PublishImageInput): Promise<PublishResult> {
+    const record = this.prepared.get(input) ?? await this.prepare(input)
+    const write = async (value: LuminframeImageRecord) => {
+      this.prepared.set(input, value)
+      const result = await createOnce(this.agent, LUMINFRAME_IMAGE_COLLECTION, input.delivery.id, value)
+      return { ...result, videoSaved: !!value.video }
     }
-
-    return { ...result, videoSaved }
+    try {
+      return await write(record)
+    } catch (error) {
+      if (!record.video || !(error instanceof RejectedRecord)) throw error
+      const { video, ...still } = record
+      return write(still)
+    }
   }
 }

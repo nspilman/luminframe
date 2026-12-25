@@ -58,7 +58,7 @@ const high = { feature: 'highs' as const, depth: 0.1, enabled: true }
 
 describe('sound draft lifecycle', () => {
   it('keeps duplicate connections distinct through revision, reorder, apply and undo', () => {
-    const { result } = renderHook(() => useShaderEditor(registry, false))
+    const { result } = renderHook(() => useShaderEditor(registry))
     act(() => result.current.selectShader('wave'))
     act(() => result.current.setDraftSound(low))
     act(() => result.current.handleApply())
@@ -79,7 +79,7 @@ describe('sound draft lifecycle', () => {
     expect(soundRoutes(result.current.appliedEffects[1].sound)[0]?.depth).toBe(-0.4)
   })
   it('undo leaves an independent new draft intact', () => {
-    const { result } = renderHook(() => useShaderEditor(registry, false))
+    const { result } = renderHook(() => useShaderEditor(registry))
     act(() => result.current.selectShader('wave'))
     act(() => result.current.handleApply())
     act(() => result.current.selectShader('wave'))
@@ -90,7 +90,7 @@ describe('sound draft lifecycle', () => {
     expect(result.current.draftSound).toEqual(high)
   })
   it('cancel discards preview values and undo drops a revision that could target another instance', () => {
-    const { result } = renderHook(() => useShaderEditor(registry, false))
+    const { result } = renderHook(() => useShaderEditor(registry))
     act(() => result.current.selectShader('wave'))
     act(() => result.current.setDraftSound(low))
     act(() => result.current.handleApply())
@@ -115,7 +115,7 @@ test('a slow composition open cannot overwrite a newer parameter edit', async ()
         finish = resolve
       })
   )
-  const { result, unmount } = renderHook(() => useShaderEditor(registry, false))
+  const { result, unmount } = renderHook(() => useShaderEditor(registry))
   let opening!: Promise<void>
   act(() => {
     opening = result.current.restoreComposition({ effects: [], selectedShader: null } as any)
@@ -140,7 +140,7 @@ test('a slow composition open cannot overwrite a newer parameter edit', async ()
 describe('preview and commit are the same piece', () => {
   it('cancel does not leak values to another effect, including secondary photos', () => {
     const choices = { ...registry, second: { ...registry.wave, defaultValues: { strength: 0.1 } } }
-    const { result } = renderHook(() => useShaderEditor(choices, true))
+    const { result } = renderHook(() => useShaderEditor(choices))
     act(() => result.current.selectShader('wave'))
     act(() => {
       result.current.updateVarValue('strength', 0.8)
@@ -152,7 +152,7 @@ describe('preview and commit are the same piece', () => {
     expect(result.current.varValues).toEqual({ strength: 0.1 })
   })
   it('revising a muted step previews its real position and undo cancels only the retune', () => {
-    const { result } = renderHook(() => useShaderEditor(registry, true))
+    const { result } = renderHook(() => useShaderEditor(registry))
     act(() => result.current.selectShader('wave'))
     act(() => result.current.handleApply())
     act(() => result.current.handleToggleEffectVisibility(0))
@@ -166,7 +166,7 @@ describe('preview and commit are the same piece', () => {
   })
   it('lets native text undo, modals and other routes own their own keys', () => {
     const { result, rerender } = renderHook(
-      (active: boolean) => useShaderEditor(registry, true, { active }),
+      (active: boolean) => useShaderEditor(registry, { active }),
       { initialProps: true }
     )
     act(() => result.current.selectShader('wave'))
@@ -198,7 +198,7 @@ test('swap and undo keep the photo, applied stack and provenance together', asyn
   const second = new Image('two', new Dimensions(2, 3), { url: 'blob:two' })
   const parent = { uri: 'at://did:plc:test/com.luminframe.image/one', cid: 'a' }
   mockLoad.mockResolvedValueOnce(first).mockResolvedValueOnce(second)
-  const { result } = renderHook(() => useShaderEditor(registry, false))
+  const { result } = renderHook(() => useShaderEditor(registry))
   const file = new File([], 'pic.png')
   await act(async () => {
     await result.current.handleRemixLoad(file, parent)
@@ -220,7 +220,7 @@ test('swap and undo keep the photo, applied stack and provenance together', asyn
 })
 
 test('retuning a hidden layer previews it once, Cancel keeps it hidden and Update can clear movement', () => {
-  const { result } = renderHook(() => useShaderEditor(registry, false))
+  const { result } = renderHook(() => useShaderEditor(registry))
   act(() => result.current.selectShader('wave'))
   act(() => result.current.setDraftSound(low))
   act(() => result.current.handleApply())
@@ -238,4 +238,52 @@ test('retuning a hidden layer previews it once, Cancel keeps it hidden and Updat
   act(() => result.current.handleUndo())
   expect(result.current.appliedEffects[0].hidden).toBe(true)
   expect(result.current.appliedEffects[0].sound).toEqual(low)
+})
+
+test('photo eviction respects live draft references and releases abandoned redo photos', async () => {
+  const photos = ['a', 'b', 'c', 'd', 'e'].map((id) =>
+    new Image(id, new Dimensions(4096, 4096), { url: 'blob:' + id, blob: new Blob() })
+  )
+  const release = photos.map((photo) => jest.spyOn(photo, 'dispose'))
+  const { result } = renderHook(() => useShaderEditor(registry))
+  const swap = async (index: number) => {
+    mockLoad.mockResolvedValueOnce(photos[index])
+    await act(async () => { await result.current.handleImageDrop(new File([], 'pic.png')) })
+  }
+  await swap(0)
+  act(() => result.current.selectShader('wave'))
+  act(() => result.current.updateVarValue('auxiliary', photos[0]))
+  await swap(1)
+  await swap(2)
+  await swap(3)
+  expect(release[0]).not.toHaveBeenCalled()
+  act(() => result.current.cancelEdit())
+  expect(release[0]).toHaveBeenCalledTimes(1)
+  act(() => result.current.handleUndo())
+  expect(result.current.source).toBe(photos[2])
+  expect(release[3]).not.toHaveBeenCalled()
+  await swap(4)
+  expect(result.current.canRedo).toBe(false)
+  expect(release[3]).toHaveBeenCalledTimes(1)
+  act(() => result.current.resetWorkspace())
+  for (const dispose of release) expect(dispose).toHaveBeenCalledTimes(1)
+})
+
+test('a look chosen before the photo uses the same stack and acquires its source only once', async () => {
+  const photo = new Image('one', new Dimensions(4, 3), { url: 'blob:one' })
+  const parent = { uri: 'at://did:plc:test/com.luminframe.image/one', cid: 'a' }
+  const { result } = renderHook(() => useShaderEditor(registry))
+  const look = [{ type: 'wave', params: { strength: 0.7 } }]
+  act(() => result.current.applyRecipe(look))
+  expect(result.current.appliedEffects).toEqual(look)
+  mockLoad.mockResolvedValueOnce(photo)
+  await act(async () => { await result.current.handleRemixLoad(new File([], 'one.png'), parent) })
+  expect(result.current.visibleEffects).toEqual(look)
+  expect(result.current.canUndo).toBe(false)
+  act(() => result.current.applyRecipe([{ type: 'wave', params: { strength: 0.1 } }]))
+  expect(result.current.remixParent).toEqual(parent)
+  act(() => result.current.handleUndo())
+  expect(result.current.visibleEffects).toEqual(look)
+  expect(result.current.source).toBe(photo)
+  expect(result.current.remixParent).toEqual(parent)
 })

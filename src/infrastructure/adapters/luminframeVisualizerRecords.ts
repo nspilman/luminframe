@@ -1,3 +1,4 @@
+import { orderedJson } from '@/lib/contentDigest'
 import type { Composition } from '@/domain/composition/Composition'
 import type { SerializedSession } from '@/lib/editorSession'
 
@@ -42,7 +43,9 @@ export function buildLuminframeVisualizerRecord(
       hitSensitivity: parts.music.hitSensitivity,
       reducedMotion: parts.music.reducedMotion,
     }),
-    palette: JSON.stringify(parts.editor),
+    // A reopened project may reconstruct parameter keys in a different order.
+    // The embedded JSON string must still match the original write on retry.
+    palette: orderedJson(parts.editor),
     createdAt: parts.createdAt,
   }
   if (parts.source) record.source = parts.source

@@ -59,6 +59,10 @@ export function getOAuthClient(): Promise<BrowserOAuthClient> {
   clientPromise = BrowserOAuthClient.load({
     clientId,
     handleResolver: HANDLE_RESOLVER,
+  }).catch((error) => {
+    // A transient metadata outage must not disable the sign-in button for this tab.
+    clientPromise = null
+    throw error
   })
   return clientPromise
 }

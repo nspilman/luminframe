@@ -1,50 +1,67 @@
+import { lazy, Suspense, useCallback, useMemo, useRef, useState, type ComponentType } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { CompositionControls } from '@/components/composition/CompositionControls'
-;('use client')
-
-import { useCallback, useMemo, useRef } from 'react'
-import { useLocation } from 'react-router-dom'
 import { HeaderBar } from '@/components/header-bar'
 import { CanvasWorkspace } from '@/components/CanvasWorkspace'
-import { GalleryPage } from '@/components/GalleryPage'
-import { ImagePage } from '@/components/ImagePage'
 import { EditorSidebar } from './EditorSidebar'
 import { useShaderEditor } from './useShaderEditor'
 import { useAtprotoSession } from '@/hooks/useAtprotoSession'
 import { usePublish } from '@/hooks/usePublish'
-import { useRemix } from '@/hooks/useRemix'
-import { useApplyRecipe } from '@/hooks/useApplyRecipe'
+import { useGalleryLinks } from '@/hooks/useGalleryLinks'
 import { useLuminframeDelete } from '@/hooks/useLuminframeDelete'
 import { serializeRecipe } from '@/lib/shaders/serializeRecipe'
 import { useEffectRegistry } from '@/hooks/useEffectRegistry'
-import { isCreatePath, isGalleryPath, isImagePath } from '@/lib/galleryRoute'
-import { CreatorPage } from '@/components/CreatorPage'
+import { pageFromPath, type EditorPath } from '@/lib/galleryRoute'
 import { CopyDebugLog } from '@/components/CopyDebugLog'
 import { useDocumentMeta } from '@/hooks/useDocumentMeta'
 import { useEditorSound } from '@/hooks/useEditorSound'
 import { SoundPlayer, SoundConnection } from '@/components/sound/SoundControls'
 import { staticPageMeta } from '@/lib/pageMeta'
-
 import { useProjects } from '@/hooks/useProjects'
-import { useNavigate } from 'react-router-dom'
 import './workspace.css'
-import { VisualizerViewer } from '@/components/VisualizerViewer'
+
+// Keep the editor mounted and usable if a secondary screen cannot be fetched.
+// A retry creates a fresh lazy component because React caches failed imports.
+function deferredPage<Props extends object>(load: () => Promise<ComponentType<Props>>) {
+  return function Page(props: Props) {
+    const [attempt, retry] = useState(0)
+    const Screen = useMemo(() => lazy(async () => {
+      try {
+        const View = await load()
+        return { default: ({ data }: { data: Props }) => <View {...data} /> }
+      } catch {
+        return { default: () => (
+          <main role="alert" className="m-auto p-6 text-white">
+            This screen couldn't load. Your edit is still open.
+            <button className="ml-3 underline" onClick={() => retry(n => n + 1)}>Try again</button>
+          </main>
+        ) }
+      }
+    }), [attempt])
+    return (
+      <Suspense fallback={<main role="status" className="m-auto p-6 text-white">Loading…</main>}>
+        <Screen data={props} />
+      </Suspense>
+    )
+  }
+}
+
+const GalleryPage = deferredPage(() => import('@/components/GalleryPage').then(m => m.GalleryPage))
+const ImagePage = deferredPage(() => import('@/components/ImagePage').then(m => m.ImagePage))
+const CreatorPage = deferredPage(() => import('@/components/CreatorPage').then(m => m.CreatorPage))
+const VisualizerViewer = deferredPage(() => import('@/components/VisualizerViewer').then(m => m.VisualizerViewer))
 
 export function ClientApp(): JSX.Element {
   const session = useAtprotoSession()
   const navigate = useNavigate()
-  const pathname = useLocation().pathname
-  const search = useLocation().search
-  const onGallery = isGalleryPath(pathname)
-  const onImage = isImagePath(pathname)
-  const onCreate = isCreatePath(pathname)
-  // The editor is the fallback room for any unclaimed path, so every other
-  // room must subtract itself here or the editor renders beneath it.
-  const onMusic = pathname === '/music'
-  const onViewer = pathname === '/page'
-  const pageUri = new URLSearchParams(search).get('uri')
-  const onEditor = !onGallery && !onImage && !onCreate && !onViewer
-  const lastEditor = useRef('/')
-  if (onEditor) lastEditor.current = pathname
+  const { pathname, search } = useLocation()
+  const page = pageFromPath(pathname)
+  const onMusic = page === 'music'
+  const onEditor = onMusic || page === 'editor'
+  const params = new URLSearchParams(search)
+  const pageUri = params.get('uri')
+  const lastEditor = useRef<EditorPath>('/')
+  if (onEditor) lastEditor.current = onMusic ? '/music' : '/'
   const listening = useEditorSound(onMusic)
   const {
     audio: sound,
@@ -57,7 +74,7 @@ export function ClientApp(): JSX.Element {
   // Keep share metadata in step with the URL. The shell owns every route except
   // the image page, which refines its own once its record loads — so this defers
   // there (null) rather than overwriting it with a neutral fallback.
-  useDocumentMeta(onImage ? null : staticPageMeta(pathname, window.location.origin + pathname))
+  useDocumentMeta(page === 'image' ? null : staticPageMeta(pathname, window.location.origin + pathname))
 
   // The effect registry: everything resolvable right now — builtins plus the
   // signed-in user's custom effects, loaded from their PDS. Signed out, it's
@@ -74,7 +91,7 @@ export function ClientApp(): JSX.Element {
   } = useEffectRegistry(session.did)
 
   const ready = registryReady && officialStatus !== 'idle' && session.status !== 'initializing'
-  const editor = useShaderEditor(registry, ready, { active: onEditor, catalog })
+  const editor = useShaderEditor(registry, { active: onEditor, catalog })
   const work = useProjects(editor, listening, registry, ready, onMusic)
   const {
     canvasRef,
@@ -108,8 +125,6 @@ export function ClientApp(): JSX.Element {
     handleUseRenderAsImageParam,
     handleDownload,
     handleImageDrop,
-    handleRemixLoad,
-    applyRecipe,
     remixParent,
     handleCanvasResize,
     visibleEffects,
@@ -132,15 +147,7 @@ export function ClientApp(): JSX.Element {
   }, [visibleEffects, remixParent, publicationError])
   const publish = usePublish(session, exportAtSourceSize, publishEdit, encodeAnimatedEdit)
 
-  // "Open in editor" from the gallery is the address /?remix=<at-uri>: this loads
-  // that image into the editor as a fresh source (carrying its {uri, cid} so a
-  // save records the lineage), wherever it's clicked from.
-  useRemix(handleRemixLoad, editor.setNotice)
-
-  // "Apply this recipe" from the gallery is /?recipe=<at-uri>: bring the saved
-  // look (its effect stack) onto the current image, wherever it's clicked from.
-  useApplyRecipe(applyRecipe, registry, ready, editor.setNotice, !!selectedShader)
-
+  useGalleryLinks(editor, registry, { active: onEditor, ready })
   const deleteImage = useLuminframeDelete(session.agent)
 
   // Persist the in-progress edit before sign-in navigates away to Bluesky, so it
@@ -163,7 +170,7 @@ export function ClientApp(): JSX.Element {
 
   return (
     <div
-      className={`flex flex-col bg-[#09090d] ${onEditor ? 'lf-editor' : onCreate ? 'min-h-screen md:h-screen md:overflow-hidden' : 'min-h-screen'}`}
+      className={`flex flex-col bg-[#09090d] ${onEditor ? 'lf-editor' : page === 'create' ? 'min-h-screen md:h-screen md:overflow-hidden' : 'min-h-screen'}`}
     >
       <HeaderBar session={headerSession} />
       <CopyDebugLog />
@@ -263,6 +270,7 @@ export function ClientApp(): JSX.Element {
               isSignedIn={session.status === 'signed-in'}
               publish={publish}
               onDownload={handleDownload}
+              currentRevision={editor.currentRevision}
               onImageDrop={handleImageDrop}
               onCanvasResize={handleCanvasResize}
             />
@@ -270,11 +278,11 @@ export function ClientApp(): JSX.Element {
         </div>
       </div>
 
-      {onGallery && <GalleryPage editorMode={lastEditor.current === '/music' ? '/music' : '/'} did={session.did} onDeleteImage={deleteImage} />}
-      {onImage && <ImagePage editorMode={lastEditor.current === '/music' ? '/music' : '/'} viewerDid={session.did} onDeleteImage={deleteImage} />}
+      {page === 'gallery' && <GalleryPage editorMode={lastEditor.current} did={session.did} onDeleteImage={deleteImage} />}
+      {page === 'image' && <ImagePage editorMode={lastEditor.current} viewerDid={session.did} onDeleteImage={deleteImage} />}
       {/* The creator mounts and unmounts (unlike the always-mounted editor):
           it owns its own WebGL surface, and leaving the room disposes it. */}
-      {onCreate && (
+      {page === 'create' && (
         <CreatorPage
           session={headerSession}
           sourceUrl={sourceUrl}
@@ -288,7 +296,7 @@ export function ClientApp(): JSX.Element {
           refreshPublished={refreshPublished}
         />
       )}
-      {onViewer && (
+      {page === 'viewer' && (
         <VisualizerViewer
           key={pageUri}
           uri={pageUri}

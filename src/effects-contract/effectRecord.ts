@@ -30,6 +30,15 @@ const isNumberPair = (v: unknown): v is [number, number] =>
 const isColorTriple = (v: unknown): v is [number, number, number] =>
   Array.isArray(v) && v.length === 3 && v.every((n) => isFiniteNumber(n) && n >= 0 && n <= 1)
 
+/** Scalar sliders and vector axes follow the same track rules. */
+function trackErrors(min: number, max: number, step: number, initial: number): string[] {
+  const errors: string[] = []
+  if (min >= max) errors.push('min must be less than max')
+  if (step <= 0) errors.push('step must be greater than 0')
+  if (initial < min || initial > max) errors.push('default outside [min, max]')
+  return errors
+}
+
 /** Validate one parsed param entry; push named errors, return the def when clean. */
 function parseParam(value: unknown, index: number, errors: string[]): EffectParamDef | null {
   const at = `param ${index + 1}`
@@ -57,19 +66,16 @@ function parseParam(value: unknown, index: number, errors: string[]): EffectPara
   switch (value.type) {
     case 'range': {
       const { default: def, min, max, step } = value
-      if (![def, min, max, step].every(isFiniteNumber)) {
+      if (!isFiniteNumber(def) || !isFiniteNumber(min) || !isFiniteNumber(max) || !isFiniteNumber(step)) {
         errors.push(`${subject}: default, min, max, step must be finite numbers`)
         return null
       }
-      const violations: string[] = []
-      if (!((min as number) < (max as number))) violations.push('min must be less than max')
-      if (!((step as number) > 0)) violations.push('step must be greater than 0')
-      if ((def as number) < (min as number) || (def as number) > (max as number)) violations.push('default outside [min, max]')
+      const violations = trackErrors(min, max, step, def)
       if (violations.length > 0) {
         errors.push(...violations.map((m) => `${subject}: ${m}`))
         return null
       }
-      return { type: 'range', ...base, default: def as number, min: min as number, max: max as number, step: step as number }
+      return { type: 'range', ...base, default: def, min, max, step }
     }
     case 'color':
       if (!isColorTriple(value.default)) {
@@ -94,8 +100,16 @@ function parseParam(value: unknown, index: number, errors: string[]): EffectPara
         return { type: 'vec2', ...base, default: value.default }
       }
       // Bounds travel together: a track needs all three to mean anything.
-      if (!bounds.every(isNumberPair)) {
+      if (!isNumberPair(min) || !isNumberPair(max) || !isNumberPair(step)) {
         errors.push(`${subject}: min, max, step must all be [x, y] pairs when bounds are declared`)
+        return null
+      }
+      const initial = value.default
+      const violations = [0, 1].flatMap((axis) =>
+        trackErrors(min[axis], max[axis], step[axis], initial[axis])
+          .map((message) => `${subject} ${axis === 0 ? 'X' : 'Y'}: ${message}`))
+      if (violations.length) {
+        errors.push(...violations)
         return null
       }
       const axisLabels =
@@ -106,9 +120,7 @@ function parseParam(value: unknown, index: number, errors: string[]): EffectPara
         type: 'vec2',
         ...base,
         default: value.default,
-        min: min as [number, number],
-        max: max as [number, number],
-        step: step as [number, number],
+        min, max, step,
         ...axisLabels,
       }
     }

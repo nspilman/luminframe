@@ -35,7 +35,7 @@ export async function restoreEdit(document: SerializedSession, available: Effect
 }
 
 export function restoredStack(state: EditorSessionState) {
-  return state.effects.reduce((p, e) => p.append(e.type, e.params, e.hidden, e.sound), EditPipeline.empty())
+  return EditPipeline.empty().withEffects(state.effects)
 }
 
 export function restoredPreview(state: EditorSessionState) {

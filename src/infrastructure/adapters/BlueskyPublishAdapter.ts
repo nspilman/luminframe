@@ -1,5 +1,5 @@
 import { createOnce } from '@/infrastructure/atproto/createOnce'
-import { Agent, AppBskyFeedPost, RichText } from '@atproto/api'
+import type { Agent } from '@atproto/api'
 import {
   PublishPort,
   PublishImageInput,
@@ -21,6 +21,7 @@ export class BlueskyPublishAdapter implements PublishPort {
   constructor(private readonly agent: Agent) {}
 
   async publishImage(input: PublishImageInput): Promise<PublishResult> {
+    const { AppBskyFeedPost, RichText } = await import('@atproto/api')
     // 1. Upload the encoded image to the user's PDS, yielding a blob ref.
     const upload = await this.agent.uploadBlob(input.bytes, {
       encoding: input.mimeType,

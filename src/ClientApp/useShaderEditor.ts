@@ -1,6 +1,6 @@
 import { withEffectVersions } from '@/lib/shaders/effectVersions'
 import { RenderLayout } from '@/domain/rendering/RenderLayout'
-import { useLayoutEffect, useState, useCallback, useEffect, useMemo, useRef } from 'react'
+import { type MutableRefObject, useLayoutEffect, useState, useCallback, useEffect, useMemo, useRef } from 'react'
 import { useRenderingEngine } from '@/hooks/useRenderingEngine'
 import { useOwnedImages } from '@/hooks/useOwnedImages'
 import { useImageLoader } from '@/hooks/useImageLoader'
@@ -15,7 +15,8 @@ import { HydratedStep } from '@/lib/shaders/hydrateRecipe'
 import { StrongRef } from '@/types/atproto'
 import { pushRecent, loadRecents, saveRecents } from '@/lib/shaders/recentEffects'
 import { sameEffectDefinition } from '@/lib/shaders/effectKeys'
-import { History, initHistory, pushHistory, undo, redo, canUndo, canRedo } from '@/lib/history'
+import { addImageInputs, commitEdit, historyReferences } from '@/lib/editHistory'
+import { History, initHistory, undo, redo, canUndo, canRedo } from '@/lib/history'
 import { restoreEdit, restoredStack } from '@/lib/restoreEdit'
 import { SerializedSession, serializeSession } from '@/lib/editorSession'
 
@@ -54,20 +55,18 @@ export function reconcileShaderParams(
   return reconciled
 }
 
-/**
- * Owns the shader-editor state and orchestration: which effect is selected,
- * its parameter values, and the render/resize/save wiring against the
- * rendering engine. Keeps ClientApp purely presentational.
- *
- * `registry` is every effect resolvable right now — builtins plus the user's
- * loaded custom effects — and is the only place a key becomes an effect here.
- * `registryReady` is false only while custom effects are still being fetched;
- * session restore waits for it so a snapshot referencing a custom effect
- * isn't judged against a registry that hasn't finished assembling.
- */
+/** Record intent immediately so a late read cannot commit before React renders. */
+function useEditCommand<A extends unknown[], R>(revision: MutableRefObject<number>, action: (...args: A) => R) {
+  return useCallback((...args: A) => {
+    revision.current++
+    return action(...args)
+  }, [revision, action])
+}
+
+/** The editor owns the current photo, layers and preview. Project and link
+ * loaders wait for their required definitions before asking it to restore. */
 export function useShaderEditor(
   registry: EffectRegistry,
-  registryReady: boolean,
   options: {
     catalog?: EffectRegistry
     active?: boolean
@@ -147,33 +146,19 @@ export function useShaderEditor(
   const { loadFromFile } = useImageLoader()
   const windowSize = useWindowSize()
 
-  const pendingRecipeRef = useRef<HydratedStep[] | null>(null)
-
-  const savedImages = useMemo(() => {
-    const images = new Set<Image>()
-    for (const entry of [...history.past, history.present, ...history.future]) {
-      if (entry.source) images.add(entry.source)
-      for (const layer of entry.effects)
-        for (const value of Object.values(layer.params)) if (value instanceof Image) images.add(value)
-    }
-    return images
-  }, [history])
+  const retained = useMemo(() => historyReferences(history), [history])
   useOwnedImages(useMemo(() => {
-    const images = new Set(savedImages)
-    for (const value of Object.values(varValues)) if (value instanceof Image) images.add(value)
+    const images = new Set(retained.images)
+    addImageInputs(images, varValues)
     return images
-  }, [savedImages, varValues]))
+  }, [retained, varValues]))
 
-  // Only live references can outlast discovery. The undo branch owns its definitions too.
   useLayoutEffect(() => {
     if (!retainEffects) return
-    const keys = new Set<string>()
-    for (const entry of [...history.past, history.present, ...history.future])
-      for (const layer of entry.effects) keys.add(layer.type)
-    for (const step of pendingRecipeRef.current ?? []) keys.add(step.type)
+    const keys = new Set(retained.effects)
     if (selectedShader) keys.add(selectedShader)
     retainEffects(keys)
-  }, [history, selectedShader, retainEffects, notice])
+  }, [retained, selectedShader, retainEffects])
   useLayoutEffect(() => () => retainEffects?.([]), [retainEffects])
 
   // Null when nothing is selected — or when the selection's key no longer
@@ -197,6 +182,7 @@ export function useShaderEditor(
 
   // Discard stale async reads if newer user work has arrived.
   const documentRevision = useRef(0)
+  const currentRevision = useCallback(() => documentRevision.current, [])
   const sourceOperation = useRef(0)
   useEffect(
     () => () => {
@@ -205,16 +191,11 @@ export function useShaderEditor(
     },
     []
   )
-  // Reconcile parameters when the selected effect changes. Nothing to reconcile
-  // when the selection is cleared to "no effect" — the draft params just go
-  // unused. Re-running when the registry updates is idempotent: reconciling
-  // against unchanged defaults returns the same values.
+  // Refresh defaults only when this definition changes.
   useEffect(() => {
-    if (!selectedShader) return
-    const next = registry[selectedShader]
-    if (!next) return
-    setVarValues((prev) => reconcileShaderParams(prev, next.defaultValues, next.inputs))
-  }, [selectedShader, registry])
+    if (!effect) return
+    setVarValues((prev) => reconcileShaderParams(prev, effect.defaultValues, effect.inputs))
+  }, [effect, selectedShader])
 
   const rendered = useRef<EditPipeline | null>(null)
   useEffect(() => {
@@ -256,22 +237,20 @@ export function useShaderEditor(
     setVarValues((prev) => ({ ...prev, [key]: value }))
   }, [])
 
-  // Commit the live draft. A new effect goes on top of the pipeline
-  // (stack-forward: each Apply adds); a revision goes back into the slot it
-  // came from, keeping its place in the order. Either way the commit consumes
-  // the draft: the values now live in the pipeline, so the canvas keeps showing
-  // them and nothing stays selected. Without that last part, an applied
-  // animated effect kept riding the chain as a live draft — turning every later
-  // download and save into a video even when the committed edit was a still.
-  const handleApply = useCallback(() => {
-    if (!selectedShader || !effect) return
-    setHistory((h) => pushHistory(h, preview))
-    setDraftSound(undefined)
+  const cancelEdit = useCallback(() => {
     setVarValues({})
-    recordRecent(selectedShader)
     setSelectedShader(null)
     setEditingIndex(null)
-  }, [selectedShader, effect, preview, recordRecent])
+    setDraftSound(undefined)
+  }, [])
+
+  // Promote exactly the preview on screen. Nothing remains in the draft.
+  const handleApply = useCallback(() => {
+    if (!selectedShader || !effect) return
+    setHistory(h => commitEdit(h, preview))
+    recordRecent(selectedShader)
+    cancelEdit()
+  }, [selectedShader, effect, preview, recordRecent, cancelEdit])
 
   // Open a committed effect for retuning, in its own place in the chain. Its
   // committed values seed the draft, so the sliders open where the effect was
@@ -288,63 +267,33 @@ export function useShaderEditor(
     [pipeline]
   )
 
-  // Leave a revision without committing it. The draft is dropped, so the canvas
-  // returns to the committed stack.
-  const cancelEdit = useCallback(() => {
-    setVarValues({})
-    setSelectedShader(null)
-    setEditingIndex(null)
-    setDraftSound(undefined)
-  }, [])
-
-  // Selecting from the library toggles: clicking the selected effect again
-  // deselects it. Browsing an effect must always be reversible — otherwise a
-  // glance at Wave leaves an animated draft stuck on the chain with no way off
-  // short of picking a different effect. Choosing from the library is always
-  // starting a new effect, so it ends any revision in progress.
+  // Clicking the selected effect again dismisses it. Opening a creator
+  // draft explicitly starts a fresh trial, even for the same selection.
   const selectShader = useCallback((shader: EffectKey, force = false) => {
-    setDraftSound(undefined)
-    setVarValues({})
-    setSelectedShader((prev) => (!force && prev === shader ? null : shader))
-    setEditingIndex(null)
-  }, [])
+    cancelEdit()
+    if (force || selectedShader !== shader) setSelectedShader(shader)
+  }, [selectedShader, cancelEdit])
 
-  // Restructuring the stack moves the slot a revision is aimed at. The index
-  // follows its effect rather than being cleared, so reordering mid-tune costs
-  // nothing; removing the very effect being revised ends the revision, since
-  // its slot is gone.
-  // Both of these decide where the revision lands *before* touching state.
-  // Removing one also clears the selection, and two pieces of state moving
-  // together is exactly what an updater function cannot express: React is free
-  // to call an updater more than once, so it is no place to put a second
-  // setter (see useNetworkEffects, where that shape fired a network fan-out
-  // twice). Reading editingIndex from the closure is safe here because both
-  // handlers are user gestures — one click, one render between them.
+  // The draft follows its layer through removals and reordering.
   const handleRemoveEffect = useCallback(
     (index: number) => {
-      setHistory((h) => pushHistory(h, h.present.removeAt(index)))
+      setHistory((h) => commitEdit(h, h.present.removeAt(index)))
       if (editingIndex === null) return
-      if (editingIndex === index) {
-        setVarValues({})
-        setSelectedShader(null)
-        setDraftSound(undefined)
-        setEditingIndex(null)
-      } else if (editingIndex > index) {
-        setEditingIndex(editingIndex - 1)
-      }
+      if (editingIndex === index) cancelEdit()
+      else if (editingIndex > index) setEditingIndex(editingIndex - 1)
     },
-    [editingIndex]
+    [editingIndex, cancelEdit]
   )
 
   // Mute or unmute a committed effect. A history-level action like remove and
   // reorder: the toggle is undoable, and the effect keeps its params and place.
   const handleToggleEffectVisibility = useCallback((index: number) => {
-    setHistory((h) => pushHistory(h, h.present.toggleHiddenAt(index)))
+    setHistory((h) => commitEdit(h, h.present.toggleHiddenAt(index)))
   }, [])
 
   const handleMoveEffect = useCallback(
     (from: number, to: number) => {
-      setHistory((h) => pushHistory(h, h.present.move(from, to)))
+      setHistory((h) => commitEdit(h, h.present.move(from, to)))
       if (editingIndex === null) return
       if (editingIndex === from) setEditingIndex(to)
       // A step passing over the revised one shifts it by exactly one slot.
@@ -354,26 +303,18 @@ export function useShaderEditor(
     [editingIndex]
   )
 
-  // A revision index can point at a different instance after undo; drop it.
-  const handleUndo = useCallback(() => {
-    if (!canUndo(history) && editingIndex === null) return
-    if (editingIndex !== null) {
-      cancelEdit()
-      return
-    }
-    setHistory(undo)
-  }, [history, editingIndex, cancelEdit])
-  const handleRedo = useCallback(() => {
-    if (!canRedo(history)) return
-    if (editingIndex !== null) {
-      cancelEdit()
-      return
-    }
-    setHistory(redo)
-  }, [history, editingIndex, cancelEdit])
+  // Buttons and shortcuts share precisely the same availability and behavior.
+  const undoAvailable = canUndo(history) || editingIndex !== null
+  const redoAvailable = canRedo(history)
+  const stepHistory = useCallback((direction: 'undo' | 'redo') => {
+    if (direction === 'undo' ? !undoAvailable : !redoAvailable) return
+    documentRevision.current++
+    if (editingIndex !== null) return cancelEdit()
+    setHistory(direction === 'undo' ? undo : redo)
+  }, [undoAvailable, redoAvailable, editingIndex, cancelEdit])
+  const handleUndo = useCallback(() => stepHistory('undo'), [stepHistory])
+  const handleRedo = useCallback(() => stepHistory('redo'), [stepHistory])
 
-  // ⌘Z / Ctrl+Z undoes a commit; adding Shift (or ⌘Y) redoes. setHistory's
-  // undo/redo are no-ops at the ends of history, so the guards stay simple.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (
@@ -385,24 +326,17 @@ export function useShaderEditor(
           (e.target.isContentEditable || e.target.closest('input, textarea, select, [role="textbox"]')))
       )
         return
-      const mod = e.metaKey || e.ctrlKey
-      if (!mod) return
+      if (!(e.metaKey || e.ctrlKey)) return
       const key = e.key.toLowerCase()
-      const isRedo = key === 'y' || (key === 'z' && e.shiftKey)
-      if (isRedo ? !canRedo(history) : !canUndo(history) && editingIndex === null) return
-      if (key === 'z' || key === 'y') documentRevision.current++
-      if (key === 'z') {
-        e.preventDefault()
-        if (e.shiftKey) handleRedo()
-        else handleUndo()
-      } else if (key === 'y') {
-        e.preventDefault()
-        handleRedo()
-      }
+      if (key !== 'z' && key !== 'y') return
+      const isRedo = key === 'y' || e.shiftKey
+      if (isRedo ? !redoAvailable : !undoAvailable) return
+      e.preventDefault()
+      stepHistory(isRedo ? 'redo' : 'undo')
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [handleUndo, handleRedo, shortcuts, history, editingIndex])
+  }, [stepHistory, shortcuts, undoAvailable, redoAvailable])
 
   const handleUseRenderAsImageParam = useCallback(
     async (name: string) => {
@@ -446,54 +380,29 @@ export function useShaderEditor(
     }
   }, [downloadImage, selectedShader, pipeline, registry, recordRecent, requireRender])
 
-  // Loading a source is the slowest first-contact in the editor, so it is the
-  // first surface to adopt the app's loading-state SoT: useAsyncStatus tracks the
-  // in-flight load, and the canvas shows a LoadingOverlay until the image lands.
-  // Both entry points — canvas drop and click-to-choose — funnel through this one
-  // task, the same slot the sidebar's upload fills (one door, two doorways).
-  const loadImage = useAsyncStatus(
-    useCallback(
-      async (file: File, parent?: StrongRef) => {
-        const operation = ++sourceOperation.current
-        documentRevision.current++
-        const image = await loadFromFile(file)
-        if (operation !== sourceOperation.current) return image.dispose()
-        const pending = pendingRecipeRef.current
-        pendingRecipeRef.current = null
-        setNotice('')
-        setHistory((h) => {
-          const base = pending
-            ? pending.reduce((p, s) => p.append(s.type, s.params), EditPipeline.empty())
-            : h.present
-          const next = base.withSource(image, parent)
-          return h.present.source ? pushHistory(h, next) : initHistory(next)
-        })
-      },
-      [loadFromFile]
-    )
-  )
-  const handleImageDrop = useCallback((file: File) => loadImage.run(file), [loadImage.run])
-  const handleRemixLoad = useCallback(
-    (file: File, parent?: StrongRef) => loadImage.run(file, parent),
-    [loadImage.run]
-  )
+  // Every source, including a gallery remix, keeps the chosen layer stack.
+  const loadImage = useAsyncStatus(async (file: File, parent?: StrongRef) => {
+    const operation = ++sourceOperation.current
+    documentRevision.current++
+    const image = await loadFromFile(file)
+    if (operation !== sourceOperation.current) return image.dispose()
+    setNotice('')
+    setHistory(h => {
+      const next = h.present.withSource(image, parent)
+      return h.present.source ? commitEdit(h, next) : initHistory(next)
+    })
+  })
 
-  // Apply a saved recipe (someone's look) to the current image. Replaces the
-  // committed stack — pushed, so the previous stack is one undo away — and keeps
-  // the source. With no image yet, it's held until the next load (see loadImage),
-  // so "pick a look, then choose a photo" works too.
+  // A recipe is a normal stack even while waiting for its first photo.
   const applyRecipe = useCallback(
     (steps: HydratedStep[]) => {
-      if (steps.length === 0) return
+      if (!steps.length) return
       cancelEdit()
-      if (hasImage) {
-        const recipePipeline = steps.reduce((p, s) => p.append(s.type, s.params), EditPipeline.empty())
-        setHistory((h) => pushHistory(h, recipePipeline.withSource(h.present.source!, h.present.remixOf)))
-        pendingRecipeRef.current = null
-      } else {
-        pendingRecipeRef.current = steps
-        setNotice('Look ready. Choose a photo to see it.')
-      }
+      setHistory(h => {
+        const next = h.present.withEffects(steps)
+        return h.present.source ? commitEdit(h, next) : initHistory(next)
+      })
+      setNotice(hasImage ? '' : 'Look ready. Choose a photo to see it.')
     },
     [hasImage, cancelEdit]
   )
@@ -530,7 +439,6 @@ export function useShaderEditor(
       if (revision !== documentRevision.current || stillCurrent?.() === false)
         throw new Error('Opening was canceled because the workspace changed. Your newer work was kept.')
       setNotice('')
-      pendingRecipeRef.current = null
       setSelectedShader(restored.selectedShader)
       setVarValues(restored.draftVars)
       setDraftSound(restored.draftSound)
@@ -541,44 +449,20 @@ export function useShaderEditor(
     [registry, source, remixParent]
   )
 
-  const edit =
-    <A extends unknown[], R>(action: (...args: A) => R) =>
-    (...args: A): R => {
-      documentRevision.current++
-      return action(...args)
-    }
-
-  const guarded_selectShader = useMemo(() => edit(selectShader), [selectShader])
-  const guarded_updateVarValue = useMemo(() => edit(updateVarValue), [updateVarValue])
-  const guarded_setDraftSound = useMemo(() => edit(setDraftSound), [setDraftSound])
-  const guarded_editAppliedEffect = useMemo(() => edit(editAppliedEffect), [editAppliedEffect])
-  const guarded_cancelEdit = useMemo(() => edit(cancelEdit), [cancelEdit])
-  const guarded_handleApply = useMemo(() => edit(handleApply), [handleApply])
-  const guarded_handleRemoveEffect = useMemo(() => edit(handleRemoveEffect), [handleRemoveEffect])
-  const guarded_handleMoveEffect = useMemo(() => edit(handleMoveEffect), [handleMoveEffect])
-  const guarded_handleToggleEffectVisibility = useMemo(
-    () => edit(handleToggleEffectVisibility),
-    [handleToggleEffectVisibility]
-  )
-  const guarded_handleUndo = useMemo(() => edit(handleUndo), [handleUndo])
-  const guarded_handleRedo = useMemo(() => edit(handleRedo), [handleRedo])
-  const guarded_handleImageDrop = useMemo(() => edit(handleImageDrop), [handleImageDrop])
-  const guarded_handleRemixLoad = useMemo(() => edit(handleRemixLoad), [handleRemixLoad])
-  const guarded_applyRecipe = useMemo(() => edit(applyRecipe), [applyRecipe])
-
   return {
     canvasRef,
+    currentRevision,
     selectedShader,
-    selectShader: guarded_selectShader,
+    selectShader: useEditCommand(documentRevision, selectShader),
     recentShaders,
     effect,
     varValues,
     draftSound,
-    setDraftSound: guarded_setDraftSound,
+    setDraftSound: useEditCommand(documentRevision, setDraftSound),
     // Named for the uniform here because that is what the sidebar merges it in
     // as: an effect declaring a `resolution` input reads this live value.
     resolution: sourceSize,
-    updateVarValue: guarded_updateVarValue,
+    updateVarValue: useEditCommand(documentRevision, updateVarValue),
     aspectRatioArray,
     hasImage,
     source,
@@ -590,23 +474,23 @@ export function useShaderEditor(
       loadImage.status === 'error' ? (loadImage.error?.message ?? 'Couldn\u2019t load that image.') : null,
     appliedEffects: pipeline.effects,
     editingIndex,
-    editAppliedEffect: guarded_editAppliedEffect,
-    cancelEdit: guarded_cancelEdit,
-    handleApply: guarded_handleApply,
-    handleRemoveEffect: guarded_handleRemoveEffect,
-    handleMoveEffect: guarded_handleMoveEffect,
-    handleToggleEffectVisibility: guarded_handleToggleEffectVisibility,
-    handleUndo: guarded_handleUndo,
-    handleRedo: guarded_handleRedo,
-    canUndo: canUndo(history) || editingIndex !== null,
-    canRedo: canRedo(history),
+    editAppliedEffect: useEditCommand(documentRevision, editAppliedEffect),
+    cancelEdit: useEditCommand(documentRevision, cancelEdit),
+    handleApply: useEditCommand(documentRevision, handleApply),
+    handleRemoveEffect: useEditCommand(documentRevision, handleRemoveEffect),
+    handleMoveEffect: useEditCommand(documentRevision, handleMoveEffect),
+    handleToggleEffectVisibility: useEditCommand(documentRevision, handleToggleEffectVisibility),
+    handleUndo,
+    handleRedo,
+    canUndo: undoAvailable,
+    canRedo: redoAvailable,
     handleUseRenderAsImageParam,
     handleDownload,
     encodeAnimatedEdit,
     exportAtSourceSize,
-    handleImageDrop: guarded_handleImageDrop,
-    handleRemixLoad: guarded_handleRemixLoad,
-    applyRecipe: guarded_applyRecipe,
+    handleImageDrop: loadImage.run,
+    handleRemixLoad: loadImage.run,
+    applyRecipe: useEditCommand(documentRevision, applyRecipe),
     remixParent,
     handleCanvasResize,
     previewEffects: preview.effects,
@@ -617,7 +501,6 @@ export function useShaderEditor(
     resetWorkspace: () => {
       documentRevision.current++
       sourceOperation.current++
-      pendingRecipeRef.current = null
       setNotice('')
       cancelEdit()
       setHistory(initHistory(EditPipeline.empty()))

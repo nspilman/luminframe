@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { EffectDefinition } from '@/effects-contract'
-import { unfinishedDraft, rememberUnfinished } from '@/lib/draftRecovery'
+import { parseParamsJson, type EffectDefinition } from '@/effects-contract'
+import { unfinishedDraft, rememberUnfinished, rememberParameters, unfinishedParameters } from '@/lib/draftRecovery'
 import { deleteDraft, draftEffectKey, loadDrafts, saveDraft, type StoredDraft } from '@/lib/effectDrafts'
 
 const SAVE_DEBOUNCE_MS = 500
@@ -32,13 +32,22 @@ void main() {
 export function useWorkingDraft(onEdit: () => void, onSwitch: () => void) {
   const [drafts, setDrafts] = useState<StoredDraft[]>(() => loadDrafts())
   const [recovery] = useState(unfinishedDraft)
-  const [current, setCurrent] = useState<StoredDraft | null>(recovery ?? drafts[0] ?? null)
-  const [invalidJson, setInvalidJson] = useState(false)
+  const [buffer] = useState(unfinishedParameters)
+  const [current, setCurrent] = useState<StoredDraft | null>(() =>
+    recovery ?? drafts.find((d) => (d.id ?? d.slug) === buffer?.id) ?? drafts[0] ?? null)
+  const [parameterJson, setParameterJson] = useState<{ text: string; errors: string[] } | null>(() => {
+    if (!buffer || !current || (current.id ?? current.slug) !== buffer.id) return null
+    return { text: buffer.text, errors: parseParamsJson(buffer.text).errors }
+  })
+  const invalidJson = !!parameterJson?.errors.length
+  const closeParameters = useCallback(() => {
+    setParameterJson(null)
+    rememberParameters(null)
+  }, [])
 
   const [saveError, setSaveError] = useState('')
-  const persistedSlugRef = useRef<string | null>(
-    drafts.find(d => (d.id ?? d.slug) === (current?.id ?? current?.slug))?.slug ?? null
-  )
+  const selectedSlug = drafts.find((draft) =>
+    (draft.id ?? draft.slug) === (current?.id ?? current?.slug))?.slug ?? null
   const persist = useCallback((draft: StoredDraft) => {
     if (!saveDraft({ ...draft, updatedAt: new Date().toISOString() })) {
       rememberUnfinished(draft)
@@ -47,7 +56,6 @@ export function useWorkingDraft(onEdit: () => void, onSwitch: () => void) {
     }
     rememberUnfinished(null)
     setSaveError('')
-    persistedSlugRef.current = draft.slug
     const saved = loadDrafts()
     setDrafts(saved)
     const latest = saved.find((d) => (d.id ?? d.slug) === (draft.id ?? draft.slug))
@@ -59,7 +67,7 @@ export function useWorkingDraft(onEdit: () => void, onSwitch: () => void) {
     if (!pendingSaveRef.current) return
     const draft = pendingSaveRef.current
     const timer = setTimeout(() => {
-      if (persist(draft)) pendingSaveRef.current = null
+      if (pendingSaveRef.current === draft && persist(draft)) pendingSaveRef.current = null
     }, SAVE_DEBOUNCE_MS)
     return () => clearTimeout(timer)
   }, [current, persist])
@@ -93,6 +101,24 @@ export function useWorkingDraft(onEdit: () => void, onSwitch: () => void) {
     setCurrent(next)
     onEdit()
   }, [current, onEdit])
+  const editParameterJson = (text: string | null) => {
+    if (!current) return
+    if (text === null) {
+      if (invalidJson && !window.confirm('Discard invalid JSON and return to the last valid parameters?')) return
+      closeParameters()
+      return
+    }
+    const { params, errors } = parseParamsJson(text)
+    setParameterJson({ text, errors })
+    if (!parameterJson && text === JSON.stringify(current.params, null, 2)) return
+    if (errors.length) {
+      rememberParameters({ id: current.id ?? current.slug, text })
+      onEdit()
+    } else {
+      rememberParameters(null)
+      if (JSON.stringify(params) !== JSON.stringify(current.params)) updateDraft({ params })
+    }
+  }
   const canSwitch = useCallback(() => {
     if (pendingSaveRef.current && !persist(pendingSaveRef.current)) return false
     pendingSaveRef.current = null
@@ -106,22 +132,20 @@ export function useWorkingDraft(onEdit: () => void, onSwitch: () => void) {
       const draft = loadDrafts().find((d) => d.slug === slug)
       if (!draft) return
       setCurrent(draft)
-      persistedSlugRef.current = draft.slug
-      setInvalidJson(false)
+      closeParameters()
       onSwitch()
     },
-    [persist, onSwitch, canSwitch]
+    [persist, onSwitch, canSwitch, closeParameters]
   )
 
   const newDraft = useCallback(() => {
     if (!canSwitch()) return
     const draft = freshDraft(loadDrafts())
-    persistedSlugRef.current = null
     setCurrent(draft)
-    setInvalidJson(false)
+    closeParameters()
     onSwitch()
     if (!persist(draft)) pendingSaveRef.current = draft
-  }, [persist, onSwitch, canSwitch])
+  }, [persist, onSwitch, canSwitch, closeParameters])
 
   const removeDraft = useCallback((slug: string) => {
     if (!deleteDraft(slug)) {
@@ -129,16 +153,15 @@ export function useWorkingDraft(onEdit: () => void, onSwitch: () => void) {
       return
     }
     setDrafts(loadDrafts())
-    if (persistedSlugRef.current === slug) {
+    if (selectedSlug === slug) {
       pendingSaveRef.current = null
-      persistedSlugRef.current = null
       rememberUnfinished(null)
       setSaveError('')
-      setInvalidJson(false)
+      closeParameters()
       onSwitch()
       setCurrent(null)
     }
-  }, [onSwitch])
+  }, [onSwitch, closeParameters, selectedSlug])
 
   // Open a published definition as the working draft. The slug is the caller's
   // decision and it is the whole difference between the two ways in: editing
@@ -160,13 +183,12 @@ export function useWorkingDraft(onEdit: () => void, onSwitch: () => void) {
         ...(def.animatedBy ? { animatedBy: def.animatedBy } : {}),
         updatedAt: new Date().toISOString(),
       }
-      if (!persist(draft)) return
       setCurrent(draft)
-      persistedSlugRef.current = slug
-      setInvalidJson(false)
+      closeParameters()
       onSwitch()
+      if (!persist(draft)) pendingSaveRef.current = draft
     },
-    [persist, onSwitch, canSwitch]
+    [persist, onSwitch, canSwitch, closeParameters]
   )
 
   const saveCurrent = () => {
@@ -178,17 +200,17 @@ export function useWorkingDraft(onEdit: () => void, onSwitch: () => void) {
 
   const discardChanges = () => {
     if (!window.confirm('Discard these unsaved changes? The last saved draft will be kept.')) return
-    const previous = loadDrafts().find(d => d.slug === persistedSlugRef.current)
+    const previous = loadDrafts().find(d => d.slug === selectedSlug)
     pendingSaveRef.current = null
     rememberUnfinished(null)
     setSaveError('')
-    setInvalidJson(false)
+    closeParameters()
     setCurrent(previous ?? null)
     onSwitch()
   }
 
   return {
-    drafts, current, updateDraft, newDraft, selectDraft, removeDraft, seedDraft,
-    saveCurrent, saveError, discardChanges, invalidJson, setInvalidJson,
+    drafts, current, selectedSlug, updateDraft, newDraft, selectDraft, removeDraft, seedDraft,
+    saveCurrent, saveError, discardChanges, invalidJson, parameterJson, editParameterJson,
   }
 }

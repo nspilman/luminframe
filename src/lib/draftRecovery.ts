@@ -24,3 +24,28 @@ export function unfinishedDraft(): StoredDraft | null {
   } catch { /* A damaged temporary copy cannot replace a saved draft. */ }
   return null
 }
+
+// Raw text can be incomplete even when the last usable definition saved
+// successfully. Never publish it or assign it to whichever draft sorts first.
+const parameterKey = 'luminframe:unfinished-parameters'
+type ParameterBuffer = { id: string; text: string }
+let parameterBuffer: ParameterBuffer | null = null
+
+export function rememberParameters(value: ParameterBuffer | null) {
+  parameterBuffer = value
+  try {
+    if (value) sessionStorage.setItem(parameterKey, JSON.stringify(value))
+    else sessionStorage.removeItem(parameterKey)
+  } catch {
+    // In-memory copy still survives navigation within this tab.
+  }
+}
+
+export function unfinishedParameters(): ParameterBuffer | null {
+  if (parameterBuffer) return parameterBuffer
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(parameterKey) ?? 'null')
+    if (typeof saved?.id === 'string' && typeof saved?.text === 'string') return saved
+  } catch { /* Ignore an unreadable buffer. */ }
+  return null
+}

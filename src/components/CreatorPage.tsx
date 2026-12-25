@@ -135,15 +135,13 @@ export function CreatorPage({
   } = useRecordPublish(agent, putEffectRecord, refreshPublished)
 
   const [trial, setTuning] = useState<ShaderInputVars>({})
-  const [formRevision, setFormRevision] = useState(0)
   const resetTrial = useCallback(() => {
-    setFormRevision(n => n + 1)
     setTuning({})
     resetPublish()
   }, [resetPublish])
   const {
-    drafts, current, updateDraft, newDraft, selectDraft, removeDraft, seedDraft,
-    saveCurrent, saveError, discardChanges, invalidJson, setInvalidJson,
+    drafts, current, selectedSlug, updateDraft, newDraft, selectDraft, removeDraft, seedDraft,
+    saveCurrent, saveError, discardChanges, invalidJson, parameterJson, editParameterJson,
   } = useWorkingDraft(resetPublish, resetTrial)
   const [remixError, setRemixError] = useState('')
 
@@ -175,25 +173,18 @@ export function CreatorPage({
     return assets
   }, [preview.image, tuning]))
   useEffect(() => {
-    if (validation.effect && preview.image) {
-      preview.showEffect(validation.effect, tuning)
-    }
-  }, [validation.effect, preview.image, tuning, preview.showEffect])
+    if (!validation.pending && preview.image) preview.showEffect(invalidJson ? null : validation.effect, tuning)
+  }, [validation.pending, validation.effect, invalidJson, preview.image, tuning, preview.showEffect])
 
-  const compileErrors = useMemo(
-    () =>
-      validation.compile?.status === 'failed' && current
-        ? bodyLinesFromCompileLog(
-            validation.compile.log,
-            // K = declared params + imageTexture + resolution + opacity
-            current.params.length + 3
-          )
-        : [],
-    [validation.compile, current]
-  )
+  const compileErrors = useMemo(() => {
+    if (!current || validation.compile?.status !== 'failed') return []
+    const { log } = validation.compile
+    const errors = bodyLinesFromCompileLog(log, current.params.length + 3)
+    return errors.length ? errors : [{ bodyLine: null, message: log || 'The shader could not compile.' }]
+  }, [validation.compile, current])
 
   // Tuning writes back into the authored defaults only by explicit request.
-  const applyTuningAsDefaults = useCallback(() => {
+  const applyTuningAsDefaults = () => {
     if (!current) return
     const params = current.params.map((p): EffectParamDef => {
       const v = tuning[p.name]
@@ -219,8 +210,12 @@ export function CreatorPage({
           return p
       }
     })
-    updateDraft({ params })
-  }, [current, tuning, updateDraft])
+    if (parameterJson) editParameterJson(JSON.stringify(params, null, 2))
+    else updateDraft({ params })
+    setTuning((previous) => Object.fromEntries(
+      Object.entries(previous).filter(([key]) => !params.some((p) => p.name === key && p.type !== 'image'))
+    ))
+  }
 
   const publishDraft = () => {
     if (current && def && validation.effect && saveCurrent()) void publish(current.slug, def)
@@ -262,7 +257,8 @@ export function CreatorPage({
       }
       setRemixError('')
       seedDraft(def, remixSlug(def.name, [...drafts.map((d) => d.slug), ...publishedSlugs]))
-    }
+    },
+    { notify: setRemixError }
   )
 
   const deletePublished = useCallback(
@@ -274,7 +270,8 @@ export function CreatorPage({
   )
 
   const fileInputRef = useRef<HTMLInputElement>(null)
-  const tuned = Object.keys(tuning).length > 0
+  const tuned = current?.params.some((param) =>
+    param.type !== 'image' && Object.hasOwn(tuning, param.name) && tuning[param.name] !== validation.effect?.defaultValues[param.name])
 
   const togglePanel = (k: PanelKey) => setPanelsCollapsed((c) => ({ ...c, [k]: !c[k] }))
   const focusPanel = (k: PanelKey) =>
@@ -318,7 +315,7 @@ export function CreatorPage({
         )}
         <DraftListPanel
           drafts={drafts}
-          selectedSlug={current?.slug ?? null}
+          selectedSlug={selectedSlug}
           onSelect={selectDraft}
           onNew={newDraft}
           onDelete={removeDraft}
@@ -332,12 +329,9 @@ export function CreatorPage({
         {current && (
           <>
             <EffectMetaForm draft={current} onChange={updateDraft} publishedSlugs={publishedSlugs} />
-            {/* Reset on open or discard, even for the same draft: the JSON editor's text is its own source of
-                truth while open, so a draft switch must remount it — otherwise
-                the old draft's text commits into the new draft. */}
             <ParamBuilder
-              key={formRevision}
-              onInvalid={setInvalidJson}
+              json={parameterJson}
+              onJson={editParameterJson}
               params={current.params}
               onChange={(params) => updateDraft({ params })}
             />
@@ -361,6 +355,7 @@ export function CreatorPage({
             grammarErrors={validation.grammarErrors}
             compileErrors={compileErrors}
             pending={validation.pending}
+            unavailable={validation.compile?.status === 'unavailable'}
           />
         ) : (
           <div className="flex flex-1 items-center justify-center text-center">
@@ -395,6 +390,7 @@ export function CreatorPage({
         }`}
       >
         {preview.error && <p role="alert" className="text-sm text-red-300">{preview.error}</p>}
+        {invalidJson && <p role="status" className="text-sm text-amber-300">Fix the parameter JSON to resume previewing.</p>}
         <canvas ref={preview.canvasRef} className="w-full rounded-lg border border-zinc-800/60 bg-black/40" />
         <div className="flex items-center gap-2">
           <Button
@@ -428,7 +424,7 @@ export function CreatorPage({
             }}
           />
         </div>
-        {current && validation.effect && (
+        {current && validation.effect && !invalidJson && (
           <div className="space-y-3">
             <ShaderControls
               effect={validation.effect}

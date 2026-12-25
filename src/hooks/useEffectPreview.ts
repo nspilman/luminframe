@@ -38,11 +38,12 @@ export interface EffectPreview {
   error: string | null
   loadSample: () => Promise<void>
   loadFile: (file: File) => Promise<void>
-  showEffect: (effect: ShaderEffect, values: ShaderInputVars) => void
+  showEffect: (effect: ShaderEffect | null, values: ShaderInputVars) => void
 }
 
 export function useEffectPreview(sourceUrl?: string | null, active = true): EffectPreview {
   const generation = useRef(0)
+  const [renderError, setRenderError] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [image, setImage] = useState<Image | null>(null)
   const canvasElRef = useRef<HTMLCanvasElement | null>(null)
@@ -104,8 +105,7 @@ export function useEffectPreview(sourceUrl?: string | null, active = true): Effe
 
   useEffect(() => { adapterRef.current?.setPreviewActive(active) }, [active])
 
-  const showEffect = useCallback((effect: ShaderEffect, values: ShaderInputVars) => {
-    if (!active) return
+  const render = useCallback((effect: ShaderEffect, values: ShaderInputVars) => {
     const renderEdit = engine()
     if (!renderEdit || !image || !repoRef.current || !adapterRef.current) return
     // Size the buffer to the image so the render is pixel-true to it.
@@ -122,7 +122,18 @@ export function useEffectPreview(sourceUrl?: string | null, active = true): Effe
       ],
       dims.toArray()
     )
-  }, [active, engine, image])
+  }, [engine, image])
 
-  return { canvasRef, image, error, loadSample, loadFile: load, showEffect }
+  const showEffect = useCallback((effect: ShaderEffect | null, values: ShaderInputVars) => {
+    if (!active) return
+    try {
+      if (effect) render(effect, values)
+      else adapterRef.current?.clearEdit()
+      setRenderError(null)
+    } catch {
+      setRenderError('Preview unavailable. Your shader edits are still here.')
+    }
+  }, [active, render])
+
+  return { canvasRef, image, error: error ?? renderError, loadSample, loadFile: load, showEffect }
 }

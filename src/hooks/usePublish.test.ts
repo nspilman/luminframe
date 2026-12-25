@@ -54,3 +54,48 @@ test('a pinned definition with a changed public contract blocks capture', async 
   expect(capture).not.toHaveBeenCalled()
   expect(result.current.error).toEqual('Wave changed')
 })
+
+test('one delivery has one row per destination and never repeats a confirmed write', async () => {
+  const save = jest.spyOn(LuminframePublishAdapter.prototype, 'publishImage').mockResolvedValue(receipt)
+  const post = jest.spyOn(BlueskyPublishAdapter.prototype, 'publishImage').mockResolvedValue(receipt)
+  const result = setup()
+  await act(async () => { await result.current.publish({ ...publish, shareTo: ['bluesky', 'bluesky'] }) })
+  expect(result.current.outcomes.map(row => row.target)).toEqual(['luminframe', 'bluesky'])
+  await act(async () => { await result.current.publish({ ...publish, shareTo: ['bluesky'] }) })
+  expect(save).toHaveBeenCalledTimes(1)
+  expect(post).toHaveBeenCalledTimes(1)
+})
+
+test('an edit changing during capture cannot publish mixed pixels and metadata', async () => {
+  const save = jest.spyOn(LuminframePublishAdapter.prototype, 'publishImage').mockResolvedValue(receipt)
+  let complete!: (value: typeof still) => void
+  capture.mockReturnValueOnce(new Promise(resolve => { complete = resolve }))
+  const { result, rerender } = renderHook((edit: PublishEdit) => usePublish(session, capture, edit), {
+    initialProps: { effects: ['wave'] },
+  })
+  let writing!: Promise<void>
+  act(() => { writing = result.current.publish(publish) })
+  rerender({ effects: ['echo'] })
+  await act(async () => { complete(still); await writing })
+  expect(save).not.toHaveBeenCalled()
+  expect(result.current.error).toMatch(/changed/)
+})
+
+test('account switches stop further writes without erasing a confirmed save', async () => {
+  const other = { agent: { assertDid: 'did:plc:other' } } as unknown as AtprotoSession
+  const post = jest.spyOn(BlueskyPublishAdapter.prototype, 'publishImage')
+  const grain = jest.spyOn(GrainPublishAdapter.prototype, 'publishImage')
+  const { result, rerender } = renderHook((account) => usePublish(account, capture), { initialProps: session })
+  capture.mockResolvedValue(still)
+  let finish!: (value: typeof receipt) => void
+  const waiting = new Promise<typeof receipt>(resolve => { finish = resolve })
+  jest.spyOn(LuminframePublishAdapter.prototype, 'publishImage').mockReturnValueOnce(waiting)
+  let writing!: Promise<void>
+  await act(async () => { writing = result.current.publish(publish) })
+  rerender(other)
+  await act(async () => { finish(receipt); await writing })
+  expect(post).not.toHaveBeenCalled()
+  expect(grain).not.toHaveBeenCalled()
+  expect(result.current.outcomes.map(row => row.status)).toEqual(['ok', 'failed', 'failed'])
+  expect(result.current.retryFailed).toBeUndefined()
+})

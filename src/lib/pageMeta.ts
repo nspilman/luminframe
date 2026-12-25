@@ -9,9 +9,10 @@
  *     Discord, iMessage — unfurl a shared link correctly. That server-side pass is
  *     what makes sharing robust for a client-rendered app.
  *
- * Deliberately zero-import so the exact same module runs in the Vite app and in
- * the Deno edge runtime.
+ * Routes and metadata stay independent of React and the browser so the
+ * same modules can run in Vite and the Deno edge runtime.
  */
+import { pageFromPath, parseImagePath, tabFromPath } from './galleryRoute.ts'
 
 export const SITE = {
   name: 'Luminframe',
@@ -81,11 +82,7 @@ export function imageTargetFromUrl(
   pathname: string,
   search: string
 ): { did: string; rkey: string } | null {
-  const path = pathname.replace(/\/+$/, '') || '/'
-  const onPath = path.match(/^\/image\/([^/]+)\/([^/]+)$/)
-  if (onPath) {
-    return { did: decodeURIComponent(onPath[1]), rkey: decodeURIComponent(onPath[2]) }
-  }
+  if (pageFromPath(pathname) === 'image') return parseImagePath(pathname)
   const uri = new URLSearchParams(search).get('image')
   const parts = uri?.match(/^at:\/\/([^/]+)\/([^/]+)\/([^/]+)$/)
   return parts && parts[2] === IMAGE_COLLECTION ? { did: parts[1], rkey: parts[3] } : null
@@ -183,13 +180,13 @@ export function staticPageMeta(pathname: string, url: string): PageMeta {
     card: 'summary_large_image' as const,
     type: 'website' as const,
   }
-  const p = pathname.replace(/\/+$/, '') || '/'
+  const page = pageFromPath(pathname)
 
-  if (p === '/music') return { ...base, title: 'Music — Luminframe', description: 'Compose photo effects that respond to music. Save your composition and return to it later.' }
-  if (p === '/page' || p.startsWith('/page/')) return { ...base, title: `Visualizer — ${SITE.name}`, description: `A shared music visualizer made with ${SITE.name}.` }
+  if (page === 'music') return { ...base, title: 'Music — Luminframe', description: 'Compose photo effects that respond to music. Save your composition and return to it later.' }
+  if (page === 'viewer') return { ...base, title: `Visualizer — ${SITE.name}`, description: `A shared music visualizer made with ${SITE.name}.` }
 
-  if (p === '/gallery' || p.startsWith('/gallery/')) {
-    const mine = p === '/gallery/mine'
+  if (page === 'gallery') {
+    const mine = tabFromPath(pathname) === 'mine'
     return {
       ...base,
       title: `Gallery — ${SITE.name}`,
@@ -199,7 +196,7 @@ export function staticPageMeta(pathname: string, url: string): PageMeta {
     }
   }
 
-  if (p === '/create' || p.startsWith('/create/')) {
+  if (page === 'create') {
     return {
       ...base,
       title: `Shader Editor — ${SITE.name}`,
@@ -207,7 +204,7 @@ export function staticPageMeta(pathname: string, url: string): PageMeta {
     }
   }
 
-  if (p === '/image' || p.startsWith('/image/')) {
+  if (page === 'image') {
     // A neutral image-page fallback; the edge function and the client refine this
     // with the actual record once it resolves.
     return { ...base, title: `${SITE.name} image`, description: SITE.description }

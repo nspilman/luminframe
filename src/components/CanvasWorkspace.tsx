@@ -23,9 +23,8 @@ import { Dimensions } from '@/domain/value-objects/Dimensions'
 import { PublishDialog } from './PublishDialog'
 import { SourcePickerDialog } from './SourcePickerDialog'
 import { Publisher } from '@/hooks/usePublish'
-import { useSurpriseMe } from '@/hooks/useSurpriseMe'
-import { urlToFile } from '@/lib/urlToFile'
 import { SAMPLE_IMAGE_URL } from '@/lib/sampleImage'
+import { useExamplePhoto } from '@/hooks/useExamplePhoto'
 
 interface CanvasWorkspaceProps {
   dimensions: [number, number]
@@ -41,6 +40,7 @@ interface CanvasWorkspaceProps {
   isSignedIn: boolean
   publish: Publisher
   onDownload: () => void
+  currentRevision: () => number
   onImageDrop: (file: File) => void
   onCanvasResize?: (dimensions: Dimensions, layout?: RenderLayout) => void
   session?: import('@/hooks/useAtprotoSession').AtprotoSession
@@ -68,6 +68,7 @@ export const CanvasWorkspace = forwardRef<HTMLCanvasElement, CanvasWorkspaceProp
       isSignedIn,
       publish,
       onDownload,
+      currentRevision,
       onImageDrop,
       onCanvasResize,
     },
@@ -86,10 +87,11 @@ export const CanvasWorkspace = forwardRef<HTMLCanvasElement, CanvasWorkspaceProp
         onResumed?.()
       }
     }, [resumePublish, hasImage, onResumed])
-    const [loadingSample, setLoadingSample] = useState(false)
     const [pickerOpen, setPickerOpen] = useState(false)
     const [downloading, setDownloading] = useState(false)
-    const { surprise, isFinding } = useSurpriseMe()
+    const { choose, pending } = useExamplePhoto(currentRevision, onImageDrop, setProblem)
+    const loadingSample = pending === 'sample'
+    const isFinding = pending === 'surprise'
 
     // Download can be slow for an animated edit (it renders and encodes a video),
     // so show progress — and yield a frame first so the button paints its loading
@@ -102,25 +104,6 @@ export const CanvasWorkspace = forwardRef<HTMLCanvasElement, CanvasWorkspaceProp
       } finally {
         setDownloading(false)
       }
-    }
-
-    // Load the bundled sample through the same door a drop uses. urlToFile keeps
-    // it same-origin so the result stays exportable, just like a real upload.
-    const loadSample = async () => {
-      setLoadingSample(true)
-      const file = await urlToFile(SAMPLE_IMAGE_URL, 'sample')
-      if (file) {
-        setProblem('')
-        onImageDrop(file)
-      } else setProblem('Could not load the sample. Try again or choose a photo.')
-      setLoadingSample(false)
-    }
-
-    // Remix a random network creation; if the network has nothing yet, fall back
-    // to the bundled sample so the button never dead-ends.
-    const handleSurprise = async () => {
-      const found = await surprise()
-      if (!found) await loadSample()
     }
 
     const openPublish = () => {
@@ -227,7 +210,7 @@ export const CanvasWorkspace = forwardRef<HTMLCanvasElement, CanvasWorkspaceProp
                 <div className="flex flex-wrap items-center justify-center gap-2">
                   <button
                     type="button"
-                    onClick={loadSample}
+                    onClick={() => choose('sample')}
                     disabled={loadingSample || isFinding}
                     className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-600/80 bg-black/40 px-3.5 py-2 text-xs font-medium text-zinc-200 transition-colors hover:border-violet-400 hover:text-violet-200 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400"
                   >
@@ -236,7 +219,7 @@ export const CanvasWorkspace = forwardRef<HTMLCanvasElement, CanvasWorkspaceProp
                   </button>
                   <button
                     type="button"
-                    onClick={handleSurprise}
+                    onClick={() => choose('surprise')}
                     disabled={loadingSample || isFinding}
                     className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-600/80 bg-black/40 px-3.5 py-2 text-xs font-medium text-zinc-200 transition-colors hover:border-violet-400 hover:text-violet-200 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400"
                   >

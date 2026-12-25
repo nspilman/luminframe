@@ -41,6 +41,11 @@ export class EditPipeline {
     return new EditPipeline(source, this.effects, remixOf)
   }
 
+  /** A recipe can be chosen before or after the photo. Keep any existing provenance. */
+  withEffects(effects: readonly AppliedEffect[]): EditPipeline {
+    return new EditPipeline(this.source, [...effects], this.remixOf)
+  }
+
   /** A trial is either one new layer or a replacement of one existing occurrence. */
   preview(type: EffectKey | null, params: ShaderInputVars, index: number | null, sound?: SoundRouting) {
     if (!type) return this

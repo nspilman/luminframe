@@ -11,7 +11,7 @@ import * as store from '@/infrastructure/composition/CompositionStore'
 import { Image } from '@/domain/models/Image'
 import { Dimensions } from '@/domain/value-objects/Dimensions'
 import type { Composition } from '@/domain/composition/Composition'
-jest.mock('@/hooks/useSurpriseMe', () => ({ useSurpriseMe: () => ({ isFinding: false }) }))
+jest.mock('@/hooks/useExamplePhoto', () => ({ useExamplePhoto: () => ({ pending: null }) }))
 jest.mock('./BlueskyAuth', () => ({ BlueskyAuth: () => null }))
 jest.mock('./SourcePickerDialog', () => ({ SourcePickerDialog: () => null }))
 jest.mock('./sound/SoundDebugPanel', () => ({ SoundDebugPanel: () => null }))

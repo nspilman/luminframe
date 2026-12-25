@@ -58,9 +58,9 @@ export async function renderEffectThumbnails(
   const renderEdit = new RenderEditUseCase(repository, adapter)
 
   const resolution = dims.toArray()
-  const pipeline = stack
-    .filter((e) => !e.hidden && effects[e.type])
-    .reduce((p, e) => p.append(e.type, e.params), EditPipeline.empty().withSource(source))
+  const pipeline = EditPipeline.empty().withSource(source).withEffects(
+    stack.filter(e => !e.hidden && effects[e.type]).map(({ type, params }) => ({ type, params }))
+  )
   // The repository resolves every key here because every key was registered
   // above — it is the one resolver.
   const renderPass = (type: EffectKey) =>

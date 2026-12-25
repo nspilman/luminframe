@@ -109,7 +109,7 @@ test('song edits during image decoding cancel the whole open, while a fresh retr
     .mockImplementationOnce(async () => { await pending; return decoded })
     .mockResolvedValueOnce(decoded)
   const { result, rerender } = renderHook((title) => {
-    const live = useShaderEditor({}, true)
+    const live = useShaderEditor({})
     const audio = { snapshot: { ...initialSoundSelection(), title }, restoreSelection }
     const work = useProjects(live, { audio }, {}, true, true)
     return { live, work }

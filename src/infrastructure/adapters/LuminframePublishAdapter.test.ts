@@ -2,7 +2,8 @@ import type { Agent } from '@atproto/api'
 import type { PublishImageInput } from '@/application/ports/PublishPort'
 import { LuminframePublishAdapter } from './LuminframePublishAdapter'
 
-jest.mock('@/infrastructure/atproto/repoRecords', () => ({ readRecordByUri: async () => null }))
+import { readRecordByUri } from '@/infrastructure/atproto/repoRecords'
+jest.mock('@/infrastructure/atproto/repoRecords', () => ({ readRecordByUri: jest.fn(async () => null) }))
 
 const input: PublishImageInput = {
   delivery: { id: 'same-key', createdAt: '2026-01-01T00:00:00Z' },
@@ -11,7 +12,7 @@ const input: PublishImageInput = {
   video: { bytes: new Uint8Array([2]), mimeType: 'video/mp4' },
 }
 function setup() {
-  const createRecord = jest.fn().mockResolvedValue({ data: { uri: 'at://account/image/same-key', cid: 'stored' } })
+  const createRecord = jest.fn().mockResolvedValue({ data: { uri: 'at://did:plc:test/com.luminframe.image/same-key', cid: 'stored' } })
   const uploadBlob = jest.fn().mockResolvedValueOnce({ data: { blob: 'still' } })
     .mockResolvedValue({ data: { blob: 'video' } })
   const adapter = new LuminframePublishAdapter({
@@ -37,4 +38,21 @@ test('successful animation uploads are reported and attached to the photo', asyn
   await expect(save()).resolves.toMatchObject({ videoSaved: true })
   expect(uploadBlob).toHaveBeenLastCalledWith(input.video!.bytes, { encoding: 'video/mp4' })
   expect(createRecord.mock.calls[0][0].record.video).toBe('video')
+})
+
+test('a 400 with an unreachable record cannot justify a second, different write', async () => {
+  const { createRecord, save } = setup()
+  createRecord.mockRejectedValueOnce({ status: 400 })
+  jest.mocked(readRecordByUri).mockRejectedValueOnce(Error('offline'))
+  await expect(save()).rejects.toMatchObject({ status: 400 })
+  expect(createRecord).toHaveBeenCalledTimes(1)
+})
+
+test('retry after an uncertain still fallback keeps the exact payload without re-uploading', async () => {
+  const { createRecord, save, uploadBlob } = setup()
+  createRecord.mockRejectedValueOnce({ status: 400 }).mockRejectedValueOnce(Error('offline'))
+  await expect(save()).rejects.toThrow('offline')
+  await expect(save()).resolves.toMatchObject({ videoSaved: false })
+  expect(uploadBlob).toHaveBeenCalledTimes(2)
+  expect(createRecord.mock.calls[1]).toEqual(createRecord.mock.calls[2])
 })

@@ -1,7 +1,7 @@
 import { RenderingPort } from '@/application/ports/RenderingPort';
 import { ImageExportPort } from '@/application/ports/ImageExportPort';
 import { ImageFormat } from '@/domain/value-objects/ImageFormat';
-import { encodeAnimation, AnimationEncoding } from '@/lib/encodeAnimation';
+import type { AnimationEncoding } from '@/lib/encodeAnimation';
 
 /** Animation capture settings — ~2.4s at 15fps, capped so the clip stays a sane size. */
 const ANIM = { fps: 15, frameCount: 36, maxSize: 480 } as const;
@@ -57,6 +57,7 @@ export class ExportCanvasUseCase {
     if (!this.renderingPort.isAnimated()) return null;
     const frames = await this.renderingPort.captureAnimationFrames(ANIM);
     if (frames.length === 0) return null;
+    const { encodeAnimation } = await import('@/lib/encodeAnimation');
     return encodeAnimation(frames, ANIM.fps);
   }
 }

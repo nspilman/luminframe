@@ -1,4 +1,3 @@
-import { useState } from 'react'
 import { Braces, Plus, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -11,10 +10,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { EffectParamDef, parseParamsJson } from '@/effects-contract'
+import type { EffectParamDef } from '@/effects-contract'
 
 type ParamBuilderProps = {
-  onInvalid?: (invalid: boolean) => void
+  json: { text: string; errors: string[] } | null
+  onJson: (text: string | null) => void
   params: readonly EffectParamDef[]
   onChange: (params: EffectParamDef[]) => void
 }
@@ -48,33 +48,9 @@ export function newParam(type: EffectParamDef['type'], existing: readonly Effect
  * names and bounds stays with parseEffectRecord in the validation loop, whose
  * errors name the offending param.
  */
-export function ParamBuilder({ params, onChange, onInvalid }: ParamBuilderProps) {
-  // JSON mode: the same param list as editable text, judged by the same
-  // grammar records get (parseParamsJson). The textarea is the source of
-  // truth while open — only a clean parse commits to the draft, so the form
-  // (and the draft) always holds the last valid set.
-  const [jsonText, setJsonText] = useState<string | null>(null)
-  const [jsonErrors, setJsonErrors] = useState<string[]>([])
-  const jsonMode = jsonText !== null
-
-  const toggleJson = () => {
-    if (jsonMode) {
-      if (jsonErrors.length && !window.confirm('Discard invalid JSON and return to the last valid parameters?')) return
-      onInvalid?.(false)
-      setJsonText(null)
-      setJsonErrors([])
-    } else {
-      setJsonText(JSON.stringify(params, null, 2))
-    }
-  }
-
-  const editJson = (text: string) => {
-    setJsonText(text)
-    const { params: parsed, errors } = parseParamsJson(text)
-    setJsonErrors(errors)
-    onInvalid?.(errors.length > 0)
-    if (errors.length === 0) onChange(parsed)
-  }
+export function ParamBuilder({ params, onChange, json, onJson }: ParamBuilderProps) {
+  const jsonMode = json !== null
+  const toggleJson = () => onJson(jsonMode ? null : JSON.stringify(params, null, 2))
 
   const patch = (index: number, changes: Partial<EffectParamDef>) => {
     onChange(params.map((p, i) => (i === index ? ({ ...p, ...changes } as EffectParamDef) : p)))
@@ -85,17 +61,21 @@ export function ParamBuilder({ params, onChange, onInvalid }: ParamBuilderProps)
   const numberField = (
     value: number,
     commit: (v: number) => void,
-    attrs: { step?: number; placeholder?: string } = {}
+    label: string
   ) => (
     <Input
       type="number"
       defaultValue={value}
       key={value}
-      step={attrs.step ?? 'any'}
-      placeholder={attrs.placeholder}
+      step="any"
+      aria-label={label}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter') event.currentTarget.blur()
+      }}
       onBlur={(e) => {
         const v = e.target.valueAsNumber
-        if (Number.isFinite(v) && v !== value) commit(v)
+        if (!Number.isFinite(v)) e.currentTarget.value = String(value)
+        else if (v !== value) commit(v)
       }}
       className="h-8 px-2 text-xs"
     />
@@ -134,16 +114,17 @@ export function ParamBuilder({ params, onChange, onInvalid }: ParamBuilderProps)
       {jsonMode && (
         <div className="space-y-2">
           <Textarea
-            value={jsonText}
-            onChange={(e) => editJson(e.target.value)}
+            aria-invalid={json.errors.length > 0}
+            value={json.text}
+            onChange={(e) => onJson(e.target.value)}
             spellCheck={false}
-            rows={Math.min(24, Math.max(8, jsonText.split('\n').length + 1))}
+            rows={Math.min(24, Math.max(8, json.text.split('\n').length + 1))}
             className="font-mono text-xs"
             aria-label="Params as JSON"
           />
-          {jsonErrors.length > 0 && (
+          {json.errors.length > 0 && (
             <ul className="space-y-0.5 px-1 text-xs text-red-400">
-              {jsonErrors.map((err, i) => (
+              {json.errors.map((err, i) => (
                 <li key={i}>✗ {err}</li>
               ))}
             </ul>
@@ -152,7 +133,7 @@ export function ParamBuilder({ params, onChange, onInvalid }: ParamBuilderProps)
       )}
       {jsonMode ? null : params.length === 0 && (
         <p className="px-1 text-xs text-zinc-500">
-          No knobs yet — the effect will still get the free Opacity control.
+          Every effect includes a Strength control.
         </p>
       )}
       {!jsonMode && params.map((param, i) => (
@@ -164,7 +145,7 @@ export function ParamBuilder({ params, onChange, onInvalid }: ParamBuilderProps)
                 onChange(params.map((p, j) => (j === i ? { ...newParam(type as EffectParamDef['type'], params.filter((_, k) => k !== i)), name: p.name, label: p.label } : p)))
               }
             >
-              <SelectTrigger className="h-8 w-24 text-xs">
+              <SelectTrigger aria-label={`Parameter ${i + 1} type`} className="h-8 w-24 text-xs">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -189,6 +170,7 @@ export function ParamBuilder({ params, onChange, onInvalid }: ParamBuilderProps)
             <div>
               <span className="mb-0.5 block text-[10px] uppercase tracking-wide text-zinc-500">name (GLSL)</span>
               <Input
+                aria-label={`Parameter ${i + 1} GLSL name`}
                 value={param.name}
                 onChange={(e) => patch(i, { name: e.target.value })}
                 autoCapitalize="none"
@@ -199,6 +181,7 @@ export function ParamBuilder({ params, onChange, onInvalid }: ParamBuilderProps)
             <div>
               <span className="mb-0.5 block text-[10px] uppercase tracking-wide text-zinc-500">label</span>
               <Input
+                aria-label={`Parameter ${i + 1} label`}
                 value={param.label}
                 onChange={(e) => patch(i, { label: e.target.value })}
                 className="h-8 px-2 text-xs"
@@ -210,7 +193,7 @@ export function ParamBuilder({ params, onChange, onInvalid }: ParamBuilderProps)
               {(['default', 'min', 'max', 'step'] as const).map((field) => (
                 <div key={field}>
                   <span className="mb-0.5 block text-[10px] uppercase tracking-wide text-zinc-500">{field}</span>
-                  {numberField(param[field], (v) => patch(i, { [field]: v }))}
+                  {numberField(param[field], (v) => patch(i, { [field]: v }), `${param.name} ${field}`)}
                 </div>
               ))}
             </div>
@@ -224,7 +207,7 @@ export function ParamBuilder({ params, onChange, onInvalid }: ParamBuilderProps)
                     const next = [...param.default] as [number, number, number]
                     next[c] = v
                     patch(i, { default: next })
-                  })}
+                  }, `${param.name} ${channel}`)}
                 </div>
               ))}
             </div>
@@ -244,7 +227,7 @@ export function ParamBuilder({ params, onChange, onInvalid }: ParamBuilderProps)
                     const next = [...param.default] as [number, number]
                     next[c] = v
                     patch(i, { default: next })
-                  })}
+                  }, `${param.name} ${axis}`)}
                 </div>
               ))}
             </div>
@@ -257,6 +240,7 @@ export function ParamBuilder({ params, onChange, onInvalid }: ParamBuilderProps)
               <div>
                 <span className="mb-0.5 block text-[10px] uppercase tracking-wide text-zinc-500">default</span>
                 <Input
+                  aria-label={`Parameter ${i + 1} default`}
                   value={param.default}
                   onChange={(e) => patch(i, { default: e.target.value })}
                   className="h-8 px-2 text-xs"
@@ -265,6 +249,7 @@ export function ParamBuilder({ params, onChange, onInvalid }: ParamBuilderProps)
               <div>
                 <span className="mb-0.5 block text-[10px] uppercase tracking-wide text-zinc-500">placeholder</span>
                 <Input
+                  aria-label={`Parameter ${i + 1} placeholder`}
                   value={param.placeholder ?? ''}
                   onChange={(e) => patch(i, { placeholder: e.target.value || undefined })}
                   className="h-8 px-2 text-xs"

@@ -1,7 +1,7 @@
 import { TID } from '@atproto/common-web/dist/tid.js'
-import { useState, useCallback, useRef } from 'react'
+import { useState, useCallback, useMemo, useRef } from 'react'
 import { AtprotoSession } from './useAtprotoSession'
-import { PublishPort, PublishImageInput } from '@/application/ports/PublishPort'
+import { PublishPort, PublishImageInput, PublishResult } from '@/application/ports/PublishPort'
 import { BlueskyPublishAdapter } from '@/infrastructure/adapters/BlueskyPublishAdapter'
 import { GrainPublishAdapter } from '@/infrastructure/adapters/GrainPublishAdapter'
 import { LuminframePublishAdapter } from '@/infrastructure/adapters/LuminframePublishAdapter'
@@ -72,19 +72,12 @@ export interface Publisher extends PublishState {
 const EMPTY_EDIT: PublishEdit = { effects: [] }
 const IDLE: PublishState = { phase: 'idle', outcomes: [], error: null }
 
-/** The adapter that cross-posts to a given social network. */
-function shareAdapterFor(
-  target: ShareTarget,
-  agent: NonNullable<AtprotoSession['agent']>
-): PublishPort {
-  return target === 'grain' ? new GrainPublishAdapter(agent) : new BlueskyPublishAdapter(agent)
-}
-
 interface Attempt {
   owner: string
   edit: PublishEdit
   input: PublishImageInput
   animated: boolean
+  confirmed: Partial<Record<PublishTarget, PublishResult>>
 }
 
 /** One click prepares one immutable render. A retry can deliver only the unfinished parts. */
@@ -96,8 +89,17 @@ export function usePublish(
 ): Publisher {
   const [state, setState] = useState<PublishState>(IDLE)
 
+  // An adapter may retain receipts for an input. Re-authentication replaces
+  // the adapters without changing any addresses already reserved by the job.
+  const adapters = useMemo<Record<PublishTarget, PublishPort> | null>(() => session.agent && ({
+    luminframe: new LuminframePublishAdapter(session.agent),
+    grain: new GrainPublishAdapter(session.agent),
+    bluesky: new BlueskyPublishAdapter(session.agent),
+  }), [session.agent])
   const attempt = useRef<Attempt>()
   const busy = useRef(false)
+  const latest = useRef({ agent: session.agent, edit })
+  latest.current = { agent: session.agent, edit }
   const patch = useCallback((target: PublishTarget, next: Partial<PublishOutcome>) =>
     setState(prev => ({
       ...prev,
@@ -105,18 +107,19 @@ export function usePublish(
     })), [])
   const share = useCallback(async (job: Attempt, targets: ShareTarget[]) => {
     const agent = session.agent
-    if (!agent || job.owner !== agent.assertDid) return
     await Promise.all(targets.map(async target => {
       patch(target, { status: 'active' })
       try {
-        const res = await shareAdapterFor(target, agent).publishImage(job.input)
+        if (!agent || !adapters || latest.current.agent !== agent || job.owner !== agent.assertDid)
+          throw Error('The publishing account changed.')
+        const res = job.confirmed[target] ??= await adapters[target].publishImage(job.input)
         patch(target, { status: 'ok', url: publicUrlFor(target, res.uri, session.handle) })
       } catch {
         patch(target, { status: 'failed', url: null })
       }
     }))
     setState(prev => ({ ...prev, phase: 'success' }))
-  }, [session.agent, session.handle, patch])
+  }, [session.agent, session.handle, adapters, patch])
 
   const retryFailed = async () => {
     const job = attempt.current
@@ -131,11 +134,12 @@ export function usePublish(
 
   const publish = useCallback(
     async ({ alt, caption, shareTo }: PublishInput) => {
+      if (busy.current) return
       if (edit.publicationError) {
         setState({ phase: 'error', outcomes: [], error: edit.publicationError })
         return
       }
-      if (!session.agent) {
+      if (!session.agent || !adapters) {
         setState({ phase: 'error', outcomes: [], error: 'Sign in first.' })
         return
       }
@@ -153,14 +157,14 @@ export function usePublish(
       }
       const agent = session.agent
 
-      if (busy.current) return
+      const targets = [...new Set(shareTo)]
       busy.current = true
       // Seed the live checklist: the save is up first (active), shares queued.
       setState({
         phase: 'publishing',
         outcomes: [
           { target: 'luminframe', status: 'active', url: null },
-          ...shareTo.map((target): PublishOutcome => ({ target, status: 'pending', url: null })),
+          ...targets.map((target): PublishOutcome => ({ target, status: 'pending', url: null })),
         ],
         error: null,
       })
@@ -171,7 +175,12 @@ export function usePublish(
             job.input.alt !== alt || job.input.caption !== caption) {
           const still = await exportAtSourceSize(exportCanvasForUpload)
           const animation = await encodeAnimatedEdit?.()
+          if (latest.current.agent !== agent || latest.current.edit !== edit) {
+            setState({ phase: 'error', outcomes: [], error: 'The photo or account changed. Review it before publishing.' })
+            return
+          }
           job = {
+            confirmed: {},
             owner: agent.assertDid,
             animated: !!animation,
             edit,
@@ -188,17 +197,17 @@ export function usePublish(
           }
           attempt.current = job
         }
-        const save = await new LuminframePublishAdapter(agent).publishImage(job.input)
+        const save = job.confirmed.luminframe ??= await adapters.luminframe.publishImage(job.input)
         patch('luminframe', {
           status: 'ok', url: toLuminframeUrl(save.uri), stillOnly: job.animated && !save.videoSaved,
         })
-        await share(job, [...new Set(shareTo)])
+        await share(job, targets)
       } catch (err) {
         console.error('Save failed:', err)
         // A dead session can only be discovered on a failed write (no
         // session-deleted event in this client). Drop it so the UI returns to
         // signed-out and the user can re-authenticate.
-        if (isSessionExpiredError(err)) {
+        if (isSessionExpiredError(err) && latest.current.agent === agent) {
           session.clearSession()
           setState({
             phase: 'error',
@@ -216,7 +225,7 @@ export function usePublish(
         busy.current = false
       }
     },
-    [session.agent, session.clearSession, exportAtSourceSize, encodeAnimatedEdit, edit, share, patch]
+    [session.agent, session.clearSession, exportAtSourceSize, encodeAnimatedEdit, edit, adapters, share, patch]
   )
 
   const reset = useCallback(() => {
@@ -225,5 +234,8 @@ export function usePublish(
     setState(IDLE)
   }, [])
 
-  return { ...state, publish, reset, retryFailed }
+  return {
+    ...state, publish, reset,
+    retryFailed: attempt.current && attempt.current.owner === session.agent?.assertDid ? retryFailed : undefined,
+  }
 }

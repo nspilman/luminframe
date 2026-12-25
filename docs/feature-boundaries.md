@@ -11,7 +11,7 @@ depend on the same rule. They are also a guide to where a change belongs.
 | Finding | Owner | What the user can rely on |
 | --- | --- | --- |
 | R1 · View changes | ClientApp and useProjects | Image and Music share one revision. Opening a project keeps the current workspace. Sign-in remembers where to return. |
-| S5 · Gallery return | Gallery routes and ImageDetail | Opening a source or remix from Music can return to Music. |
+| S5 · Gallery return | Gallery routes and ImageDetail | Links preserve the originating workspace. A delayed recipe, sample or remix yields to newer edits. Client screens and edge metadata use the same route parser. |
 | S2 · Preview and capture | EditPipeline.preview and useShaderEditor | A pending change appears once. Apply keeps that result. Cancel restores the original layer including visibility. Capture checks the current render before reading pixels. |
 | S3 · Image ownership | useOwnedImages and ThreeJSRenderingAdapter | Undo and redo keep photos alive. Thumbnails borrow them. GPU textures can be released independently and a hidden editor pauses its loop. |
 | S1 · Secondary photos | Image upload and publication checks | A second photo has a visible error and removal path. A full project preserves it. A single-photo visualizer refuses unsupported inputs. |
@@ -26,9 +26,9 @@ depend on the same rule. They are also a guide to where a change belongs.
 | R12 · Library refresh | useOfficialEffects and useFollowedCollections | Failed or incomplete refreshes leave a usable snapshot intact. A successful empty response can replace it. |
 | R11 · Lookup retry | publicNetwork | Concurrent lookups share work. A failed request can be retried. |
 | S4 · Incomplete results | repoRecords, luminframeFeed and useLineage | A truncated or failed listing can be distinguished from a complete result. |
-| R6 · Reused recipes | readRecipe | An unavailable or incompatible step is identified. Using the compatible subset requires a decision. |
+| R6 · Reused recipes | readRecipe | An unavailable or incompatible step is identified. Using the compatible subset requires a decision. A look selected before a photo already occupies the normal layer stack. |
 | S6 · Value interpretation | parameterValues and restoreEdit | Range, boolean, text, image, vector and color values are checked against the effect inputs. Restoring a project also checks sound targets. |
-| S8 · Effect authoring | useWorkingDraft, useDraftValidation and useRecordPublish | A conflicting slug preserves the unsaved draft separately. An old validation or publish response cannot bless a later edit. A manual preview selection takes precedence over a delayed initial photo. |
+| S8 · Effect authoring | useWorkingDraft, useDraftValidation and useRecordPublish | A conflicting slug preserves the unsaved draft separately. Incomplete parameter JSON stays with that draft in the tab. An old validation or publish response cannot bless a later edit. A manual preview selection takes precedence over a delayed initial photo. |
 
 ## Projects and recovery
 
@@ -49,11 +49,19 @@ depend on the same rule. They are also a guide to where a change belongs.
 | S9 · Public viewing | VisualizerViewer and restoreEdit | The viewer uses the same decoding and rendering rules without starting editor history, shortcuts or saving. |
 | S7 · Partial delivery | usePublish, createOnce and visualizerDelivery | Repeating an uncertain write uses its reserved address. A matching record confirms delivery. Failed shares can retry separately. A still-only result is disclosed. |
 
+## Startup
+
+The editor stays mounted while the gallery, individual image page, visualizer
+and shader editor load on demand. A failed screen load leaves the navigation
+and edit accessible. Session discovery still runs on startup. Only an authenticated
+session loads the write SDK. Animation encoding loads when there are frames to
+export.
+
 ## Limits and checks
 
 - Retaining an effect in an open edit does not archive its code. New saves in secure browser contexts can detect a changed definition. Legacy files without fingerprints rely on parameter validation. See [compositions.md](compositions.md).
-- Undo retains source assets for as long as history references them. This release sets no history size limit.
-- Photo retries share the same capture within the open dialog. A visualizer can resume an unfinished page write across reloads when storage is available. The browser keeps up to 24 pending entries with a content digest, record key, timestamp and optional public CID.
+- Undo keeps up to 100 past edits and estimates a 128 MiB budget for historical photos beyond the live edit. Count each additional image once at the larger of its encoded size and four bytes per pixel. A commit always retains its immediate predecessor, even if that one step exceeds the budget. Actual browser and GPU memory can exceed this estimate.
+- Photo retries share the same capture and skip confirmed writes within the open dialog. Grain resumes at the first unconfirmed photo, gallery or item write. A visualizer can resume an unfinished page write across reloads when storage is available. The browser keeps up to 24 pending entries with a content digest, record key, timestamp and optional public CID.
 - The optional clip uses the OAuth permission `blob:video/mp4`. An existing session may need a fresh sign-in. Network tests use simulated responses. Live account publishing remains a release check.
 
 Run `node_modules/.bin/jest --runInBand` and `npm run build`. The fixtures under

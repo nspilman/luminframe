@@ -1,6 +1,6 @@
 import { act, renderHook } from '@testing-library/react'
 import { useWorkingDraft } from './useWorkingDraft'
-import { rememberUnfinished } from '@/lib/draftRecovery'
+import { rememberUnfinished, rememberParameters } from '@/lib/draftRecovery'
 import { loadDrafts, saveDraft, type StoredDraft } from '@/lib/effectDrafts'
 import { useRecordPublish } from './useRecordPublish'
 import type { Agent } from '@atproto/api'
@@ -13,11 +13,13 @@ const open = () => renderHook(() => useWorkingDraft(noop, noop))
 beforeEach(() => {
   localStorage.clear()
   rememberUnfinished(null)
+  rememberParameters(null)
   saveDraft(draft('one'))
   saveDraft(draft('two'))
 })
 afterEach(() => {
   rememberUnfinished(null)
+  rememberParameters(null)
   jest.restoreAllMocks()
 })
 test('a conflicting slug preserves both saved definitions and the unsaved working copy across navigation', () => {
@@ -38,7 +40,7 @@ test('a conflicting slug preserves both saved definitions and the unsaved workin
 test('a canceled discard keeps invalid JSON from switching or publishing an earlier valid value', () => {
   const { result } = open()
   jest.spyOn(window, 'confirm').mockReturnValue(false)
-  act(() => result.current.setInvalidJson(true))
+  act(() => result.current.editParameterJson('[{'))
   act(() => result.current.selectDraft('one'))
   expect(result.current.current?.slug).toBe('two')
   expect(result.current.saveCurrent()).toBeUndefined()
@@ -55,4 +57,52 @@ test('a late publication receipt cannot label an edited draft as published', asy
   await act(async () => { finish({ uri: 'at://test' }); await pending })
   expect(result.current.state.phase).toBe('idle')
   expect(refresh).toHaveBeenCalledWith('at://test')
+})
+
+test('incomplete parameter JSON belongs to its draft across navigation and is cleared after correction', () => {
+  const first = open()
+  act(() => first.result.current.selectDraft('one'))
+  act(() => first.result.current.editParameterJson('[{"name":"point",'))
+  expect(first.result.current.invalidJson).toBe(true)
+  first.unmount()
+  const recovered = open()
+  expect(recovered.result.current.current?.slug).toBe('one')
+  expect(recovered.result.current.parameterJson?.text).toBe('[{"name":"point",')
+  expect(recovered.result.current.saveCurrent()).toBeUndefined()
+  act(() => recovered.result.current.editParameterJson('[{"type":"boolean","name":"flip","label":"Flip","default":false}]'))
+  expect(recovered.result.current.invalidJson).toBe(false)
+  recovered.unmount()
+  const final = open()
+  expect(final.result.current.parameterJson).toBeNull()
+  expect(final.result.current.current?.params[0].name).toBe('flip')
+})
+
+test('a conflicting slug and an incomplete parameter list recover together', () => {
+  const first = open()
+  act(() => first.result.current.updateDraft({ slug: 'one', body: 'Unsaved' }))
+  act(() => first.result.current.editParameterJson('['))
+  first.unmount()
+  const second = open()
+  expect(second.result.current.current?.body).toBe('Unsaved')
+  expect(second.result.current.parameterJson?.text).toBe('[')
+  jest.spyOn(window, 'confirm').mockReturnValue(true)
+  act(() => second.result.current.discardChanges())
+  expect(second.result.current.current?.slug).toBe('two')
+  expect(second.result.current.parameterJson).toBeNull()
+  second.unmount()
+  expect(open().result.current.parameterJson).toBeNull()
+})
+
+test('opening JSON leaves the stored definition untouched and discarding never leaks text into the next draft', () => {
+  const onEdit = jest.fn()
+  const first = renderHook(() => useWorkingDraft(onEdit, noop))
+  act(() => first.result.current.editParameterJson('[]'))
+  expect(onEdit).not.toHaveBeenCalled()
+  act(() => first.result.current.editParameterJson(''))
+  expect(first.result.current.invalidJson).toBe(true)
+  jest.spyOn(window, 'confirm').mockReturnValue(true)
+  act(() => first.result.current.selectDraft('one'))
+  expect(first.result.current.parameterJson).toBeNull()
+  expect(first.result.current.invalidJson).toBe(false)
+  expect(first.result.current.current?.slug).toBe('one')
 })

@@ -1,58 +1,61 @@
 import { useEffect, useRef } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
+
+export interface ActionOptions {
+  enabled?: boolean
+  currentRevision?: () => number
+  notify?: (message: string) => void
+}
 
 /**
- * Honors a one-shot URL query param: resolve it to some data, commit that data,
- * then remove the param. This is the shape the editor's transient addresses share
- * — ?remix=<at-uri> and ?recipe=<at-uri>. Each is an *instruction*, not a place:
- * once carried out it is deleted with { replace: true }, so a reload or Back won't
- * re-fire it and a shared link never keeps a spent instruction in its meaning.
- *
- * The two phases are separate on purpose. `resolve` is the async fetch/transform;
- * `commit` is the synchronous mutation of app state. The seam between them is where
- * "is this still the current param?" must be checked: if the param changed (or the
- * host unmounted) while `resolve` was in flight, the stale result is dropped before
- * it can touch state — so a rapid second remix can't be overwritten by the first
- * one resolving late. Callbacks are held in refs so the effect depends only on the
- * param's value: it fires once per distinct value, not on every render.
+ * Resolve a link once, while its destination still owns the action. A new
+ * location cancels the request. A newer local edit consumes the old link
+ * without letting it overwrite the work, even when both share a URL.
  */
 export function useUrlParamAction<T>(
   param: string,
   resolve: (value: string) => Promise<T>,
   commit: (resolved: T) => void,
-  // While false, the instruction is left in the URL unconsumed — for callers
-  // whose resolve needs app state that is still assembling (e.g. a recipe that
-  // can only hydrate once the effect registry has settled).
-  enabled: boolean = true
+  options: ActionOptions = {}
 ): void {
-  const [searchParams, setSearchParams] = useSearchParams()
-  const value = searchParams.get(param)
-
-  const resolveRef = useRef(resolve)
-  resolveRef.current = resolve
-  const commitRef = useRef(commit)
-  commitRef.current = commit
+  const location = useLocation()
+  const navigate = useNavigate()
+  const { enabled = true } = options
+  const requested = useRef<{ key: string; revision?: number }>()
+  const latest = useRef({ resolve, commit, options })
+  latest.current = { resolve, commit, options }
 
   useEffect(() => {
-    if (!value || !enabled) return
+    const params = new URLSearchParams(location.search)
+    const value = params.get(param)
+    if (!value) {
+      requested.current = undefined
+      return
+    }
+    // Start the clock when the link arrives. Catalog startup can itself be slow.
+    if (requested.current?.key !== location.key)
+      requested.current = { key: location.key, revision: latest.current.options.currentRevision?.() }
+    if (!enabled) return
+    const { revision } = requested.current
     let active = true
 
-    ;(async () => {
-      const resolved = await resolveRef.current(value)
-      if (!active) return
-      commitRef.current(resolved)
-      setSearchParams(
-        (prev) => {
-          prev.delete(param)
-          return prev
-        },
-        { replace: true }
-      )
-    })()
-
-    return () => {
-      active = false
+    async function open(value: string) {
+      try {
+        const result = await latest.current.resolve(value)
+        if (!active) return
+        const { commit, options } = latest.current
+        if (revision === options.currentRevision?.()) commit(result)
+        else options.notify?.('Your edit changed while the link opened. Your newer work was kept.')
+      } catch {
+        if (!active) return
+        latest.current.options.notify?.('Could not open this link. Check your connection and try again.')
+      }
+      params.delete(param)
+      navigate({ pathname: location.pathname, search: params.toString(), hash: location.hash },
+        { replace: true, state: location.state })
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [value, enabled])
+
+    void open(value)
+    return () => { active = false }
+  }, [param, enabled, location, navigate])
 }

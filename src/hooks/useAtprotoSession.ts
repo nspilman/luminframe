@@ -1,5 +1,5 @@
-import { useState, useEffect, useCallback, useRef } from 'react'
-import { Agent } from '@atproto/api'
+import { useState, useEffect, useCallback } from 'react'
+import type { Agent } from '@atproto/api'
 import type { OAuthSession } from '@atproto/oauth-client-browser'
 import { getOAuthClient, initOAuth } from '@/infrastructure/atproto/oauthClient'
 
@@ -30,34 +30,11 @@ export interface AtprotoSession {
  * context) — it drives the one-time `initOAuth()` call.
  */
 export function useAtprotoSession(): AtprotoSession {
-  const [status, setStatus] = useState<AtprotoAuthStatus>('initializing')
-  const [agent, setAgent] = useState<Agent | null>(null)
-  const [did, setDid] = useState<string | null>(null)
-  const [handle, setHandle] = useState<string | null>(null)
+  // An account exists only as a complete session + write client. Keep the
+  // optional profile with that account so a delayed lookup cannot revive it.
+  const [account, setAccount] = useState<{ session: OAuthSession; agent: Agent; handle: string | null } | null>()
   const [error, setError] = useState<string | null>(null)
-  const sessionRef = useRef<OAuthSession | null>(null)
-
-  const adopt = useCallback(async (session: OAuthSession) => {
-    sessionRef.current = session
-    const nextAgent = new Agent(session)
-    setAgent(nextAgent)
-    setDid(session.did)
-    setStatus('signed-in')
-    try {
-      const profile = await nextAgent.getProfile({ actor: session.did })
-      setHandle(profile.data.handle)
-    } catch {
-      // The handle is cosmetic; a failed profile fetch must not drop the session.
-    }
-  }, [])
-
-  const reset = useCallback(() => {
-    sessionRef.current = null
-    setAgent(null)
-    setDid(null)
-    setHandle(null)
-    setStatus('signed-out')
-  }, [])
+  const reset = useCallback(() => setAccount(null), [])
 
   useEffect(() => {
     let active = true
@@ -68,8 +45,18 @@ export function useAtprotoSession(): AtprotoSession {
     initOAuth()
       .then(async (result) => {
         if (!active) return
-        if (result?.session) await adopt(result.session)
-        else setStatus('signed-out')
+        const session = result?.session
+        if (!session) return reset()
+        const { Agent } = await import('@atproto/api')
+        if (!active) return
+        const agent = new Agent(session)
+        setAccount({ session, agent, handle: null })
+        try {
+          const { data } = await agent.getProfile({ actor: session.did })
+          if (active) setAccount(current => current?.agent === agent ? { ...current, handle: data.handle } : current)
+        } catch {
+          // A missing display handle does not invalidate a working session.
+        }
       })
       .catch((err) => {
         // On a `localhost` origin the client throws while it redirects the page
@@ -80,14 +67,14 @@ export function useAtprotoSession(): AtprotoSession {
         console.error('Failed to initialize atproto OAuth client:', err)
         if (active) {
           setError('Could not start Bluesky sign-in.')
-          setStatus('signed-out')
+          reset()
         }
       })
 
     return () => {
       active = false
     }
-  }, [adopt])
+  }, [reset])
 
   const signIn = useCallback(async (input: string) => {
     const trimmed = input.trim()
@@ -106,12 +93,18 @@ export function useAtprotoSession(): AtprotoSession {
 
   const signOut = useCallback(async () => {
     try {
-      await sessionRef.current?.signOut()
+      await account?.session.signOut()
     } catch (err) {
       console.error('Bluesky sign-out failed:', err)
     }
     reset()
-  }, [reset])
+  }, [account, reset])
 
-  return { status, agent, did, handle, error, signIn, signOut, clearSession: reset }
+  return {
+    status: account === undefined ? 'initializing' : account ? 'signed-in' : 'signed-out',
+    agent: account?.agent ?? null,
+    did: account?.session.did ?? null,
+    handle: account?.handle ?? null,
+    error, signIn, signOut, clearSession: reset,
+  }
 }

@@ -5,7 +5,8 @@ import {
   LuminframeImageView,
 } from '@/infrastructure/atproto/luminframeFeed'
 
-export type FeedTab = 'mine' | 'network'
+import type { FeedTab } from '@/lib/galleryRoute'
+export type { FeedTab } from '@/lib/galleryRoute'
 
 export type FeedStatus = 'loading' | 'loaded' | 'error' | 'signed-out'
 
