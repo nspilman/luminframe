@@ -136,3 +136,20 @@ it('returns to the chosen row when applying adds a duplicate to Recent', () => {
   expect(screen.getAllByRole('button', { name: /^Film Grain / })).toHaveLength(2)
   expect(chosen).toHaveFocus()
 })
+
+it('offers only the reviewed revision across family, recents and search, and falls back if unavailable', () => {
+  const original = { ...effect('Gaussian Blur'), preferredKey: 'gaussianBlurV2' }
+  const current = { gaussianBlur: original, gaussianBlurV2: effect('Gaussian Blur', 'normalized') }
+  const view = render(<EffectPicker {...props} catalog={current} registry={current}
+    recentShaders={['gaussianBlur', 'gaussianBlurV2']} />)
+  const buttons = screen.getAllByRole('button', { name: /Gaussian Blur/ })
+  expect(buttons).toHaveLength(2)
+  buttons.forEach(b => expect(b).toHaveAttribute('data-effect-key', 'gaussianBlurV2'))
+  type('Gaussian Blur')
+  expect(screen.getAllByRole('button', { name: /Gaussian Blur/ })).toHaveLength(1)
+  enter()
+  expect(props.onShaderSelect).toHaveBeenCalledWith('gaussianBlurV2')
+  const old = { gaussianBlur: original }
+  view.rerender(<EffectPicker {...props} catalog={old} registry={old} />)
+  expect(screen.getByRole('button', { name: /Gaussian Blur/ })).toHaveAttribute('data-effect-key', 'gaussianBlur')
+})

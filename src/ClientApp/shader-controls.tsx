@@ -1,26 +1,30 @@
 'use client'
 
+import { controlInputs, degreeReadout } from '@/lib/shaders/controlPresentation'
+import { soundRoutes, type SoundRouting } from '@/domain/audio/SoundBinding'
 import { ReactNode } from 'react'
 import { ShaderEffect, ShaderInputVars } from '@/types/shader'
 import { useParameterRegistry } from '@/parameters'
 
 type ShaderControlsProps = {
+  sound?: SoundRouting
   soundControl?: (key: string) => ReactNode
   effect: ShaderEffect
   values: ShaderInputVars
   onChange: (key: keyof ShaderInputVars, value: ShaderInputVars[string]) => void
 }
 
-export function ShaderControls({ effect, values, onChange, soundControl }: ShaderControlsProps) {
+export function ShaderControls({ effect, values, onChange, soundControl, sound }: ShaderControlsProps) {
   const paramRegistry = useParameterRegistry()
 
   return (
     <div className="space-y-6">
-      {Object.entries(effect.inputs).map(([key, input]) => {
-        // The source image is supplied by the edit pipeline (loaded through the
-        // app's one image door), not tuned per-effect — rendering its picker
-        // here would be a second, redundant door. Every other input is a knob.
-        if (key === 'imageTexture') return null
+      {[...controlInputs(effect)].map(([key, input]) => {
+        if (effect.officialKey === 'lightThresholdSwap' && key === 'transitionAmount' &&
+            (values.transitionSize ?? effect.defaultValues.transitionSize) === 0 &&
+            !soundRoutes(sound).some(r => r.target === 'transitionSize' || r.target === 'transitionAmount')) {
+          return <p key={key} className="text-xs text-zinc-400">Increase Feather Radius to adjust Feather Amount.</p>
+        }
 
         // The input descriptor is what the renderer consumes directly — no
         // bridging type. Pick the control by its type, seed it with the live
@@ -36,9 +40,7 @@ export function ShaderControls({ effect, values, onChange, soundControl }: Shade
 
         return (
           <div key={key}>
-            {renderer.render(key === 'opacity' ? { ...input, label: 'Strength' } : input, value, (v) =>
-              onChange(key, v)
-            )}
+            {renderer.render(input, value, v => onChange(key, v), degreeReadout(effect, key))}
             {input.type === 'range' && soundControl?.(key)}
           </div>
         )

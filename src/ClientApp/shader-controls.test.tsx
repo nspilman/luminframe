@@ -1,3 +1,4 @@
+import { resolveSoundBinding } from '@/domain/audio/resolveSoundBinding'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { Color } from '@/domain/value-objects/Color'
 import { ParameterRegistryProvider } from '@/parameters'
@@ -50,7 +51,7 @@ test('each control has a name and the second color edits only its own field', ()
   expect(change).toHaveBeenCalledWith('reverse', true)
   expect(screen.getByRole('switch', { name: 'Reverse' })).toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Choose Mask' })).toBeInTheDocument()
-  expect(screen.getByRole('slider', { name: 'Strength' })).toBeInTheDocument()
+  expect(screen.getByRole('slider', { name: 'Overall Strength' })).toBeInTheDocument()
 })
 
 test('axis labels and readouts preserve the precision and independent keyboard steps', () => {
@@ -63,4 +64,48 @@ test('axis labels and readouts preserve the precision and independent keyboard s
   expect(change).toHaveBeenLastCalledWith('offset', [0.024, 8])
   fireEvent.keyDown(y, { key: 'ArrowLeft' })
   expect(change).toHaveBeenLastCalledWith('offset', [0.023, 7])
+})
+
+const range = { type: 'range', label: 'Strength', min: 0, max: 1, step: 0.01 } as const
+const split: ShaderEffect = {
+  name: 'Split Tone', officialKey: 'splitTone', declarationVars: {}, getBody: () => '',
+  defaultValues: { strength: .5, opacity: 1 }, inputs: { strength: range, opacity: range },
+}
+test('Split Tone names the two distinct edits and sound routes consistently', () => {
+  const change = jest.fn()
+  const route = (target: string) => resolveSoundBinding(split, {},
+    { feature: 'level', depth: .5, target, enabled: true }).label
+  render(<ParameterRegistryProvider><ShaderControls effect={split} values={{}} onChange={change}
+    soundControl={key => <span>{'Sound → ' + route(key)}</span>} /></ParameterRegistryProvider>)
+  for (const [key, label] of [['strength', 'Tint Intensity'], ['opacity', 'Overall Strength']]) {
+    fireEvent.keyDown(screen.getByRole('slider', { name: label }), { key: 'ArrowLeft' })
+    expect(change).toHaveBeenLastCalledWith(key, key === 'strength' ? .49 : .99)
+    expect(screen.getByText('Sound → ' + label)).toBeInTheDocument()
+  }
+})
+test('degree readouts preserve radians in the recipe and the keyboard step', () => {
+  const change = jest.fn()
+  const effect: ShaderEffect = { ...split, officialKey: 'rgbSplit',
+    inputs: { angle: { ...range, label: 'Split Angle', max: 2 * Math.PI } } }
+  render(<ParameterRegistryProvider><ShaderControls effect={effect} values={{angle: 0}} onChange={change} /></ParameterRegistryProvider>)
+  const angle = screen.getByRole('slider', { name: 'Split Angle' })
+  expect(angle).toHaveAttribute('aria-valuetext', '0°')
+  expect(screen.getByText('360°')).toBeInTheDocument()
+  fireEvent.keyDown(angle, { key: 'ArrowRight' })
+  expect(change).toHaveBeenCalledWith('angle', .01)
+})
+test('Tone Swap explains when feather amount matters and keeps sound-driven controls accessible', () => {
+  const effect: ShaderEffect = { ...split, officialKey: 'lightThresholdSwap',
+    inputs: { transitionSize: range, transitionAmount: range } }
+  const controls = (size: number, featherDriven = false) => <ParameterRegistryProvider>
+    <ShaderControls effect={effect} values={{transitionSize: size, transitionAmount: 1}}
+      onChange={jest.fn()} sound={featherDriven ? { feature: 'bass', target: 'transitionSize', depth: .5, enabled: true } : undefined} />
+  </ParameterRegistryProvider>
+  const panel = render(controls(0))
+  expect(screen.queryByRole('slider', { name: 'Feather Amount' })).toBeNull()
+  expect(screen.getByText(/Increase Feather Radius/)).toBeInTheDocument()
+  for (const state of [controls(2), controls(0, true)]) {
+    panel.rerender(state)
+    expect(screen.getByRole('slider', { name: 'Feather Amount' })).toBeInTheDocument()
+  }
 })

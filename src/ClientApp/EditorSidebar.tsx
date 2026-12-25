@@ -1,3 +1,4 @@
+import { controlInputs, controlLabel } from '@/lib/shaders/controlPresentation'
 import { soundRoutes } from '@/domain/audio/SoundBinding'
 import { LABELS } from '@/components/sound/SoundControls'
 import { ReactNode, useLayoutEffect, useRef, useState } from 'react'
@@ -245,9 +246,7 @@ export function EditorSidebar({
                     .map((r) => (
                       <span className="block truncate text-xs text-violet-300" key={r.target ?? 'opacity'}>
                         {LABELS[r.feature]} →{' '}
-                        {r.target && r.target !== 'opacity'
-                          ? (registry[applied.type]?.inputs[r.target]?.label ?? r.target)
-                          : 'Strength'}
+                        {controlLabel(registry[applied.type], r.target)}
                       </span>
                     ))}
                 </button>
@@ -460,6 +459,7 @@ export function EditorSidebar({
                     </p>
                   )}
                   <ShaderControls
+                    sound={draftSound}
                     soundControl={soundControl}
                     effect={tuning}
                     values={values}
@@ -470,7 +470,7 @@ export function EditorSidebar({
                       declarations, so an effect with three slots gets three
                       buttons and one with none gets nothing. imageTexture is
                       excluded because it is the pass input, not a slot. */}
-                  {Object.entries(tuning.inputs)
+                  {[...controlInputs(tuning)]
                     .filter(([name, input]) => input.type === 'image' && name !== 'imageTexture')
                     .map(([name, input]) => (
                       <button

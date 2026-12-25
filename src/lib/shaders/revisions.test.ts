@@ -1,0 +1,70 @@
+import { LUMINFRAME_DID } from '@/effects-contract'
+import { controlInputs, controlLabel } from './controlPresentation'
+import { rekeyOfficialEntries } from '@/hooks/useOfficialEffects'
+import { resolveSoundBinding } from '@/domain/audio/resolveSoundBinding'
+import { buildCustomEffectEntries } from '@/hooks/useCustomEffects'
+import { readRecipe } from './hydrateRecipe'
+import { familyOf } from './catalog'
+import { effectDefinitionJson } from './effectKeys'
+import { revisedEntries } from './revisions'
+import { reviewed, pickerKey, originalKey } from './revisionKeys'
+import { slugForEffectKey } from './toEffectDefinition'
+import { serializeRecipe } from './serializeRecipe'
+import { stillEffect } from './testEffects'
+import type { RawEffectRecord } from '@/infrastructure/atproto/effectRecords'
+
+jest.mock('./compileCheck', () => ({ checkEffectCompiles: () => ({ status: 'unavailable' }) }))
+declare const __EFFECT_REVISIONS__: RawEffectRecord[]
+const revisions = Object.fromEntries(revisedEntries().map(entry => [entry.key, entry.effect]))
+
+it('retains both recipe identities and preserves the compatibility contract for every revised effect', () => {
+  expect(Object.keys(revisions)).toHaveLength(Object.keys(reviewed).length)
+  for (const [base, cid] of Object.entries(reviewed)) {
+    const key = base + 'V2'
+    const uri = `at://${LUMINFRAME_DID}/com.luminframe.effect/${slugForEffectKey(base)}`
+    const record = __EFFECT_REVISIONS__.find(r => r.uri === key)!
+    const [raw] = buildCustomEffectEntries([{ ...record, uri, cid }]).entries
+    const [old] = rekeyOfficialEntries([raw])
+    const registry = { ...revisions, [base]: old.effect }
+    expect(effectDefinitionJson(old.effect)).toBe(effectDefinitionJson(raw.effect))
+    expect(pickerKey(base, registry)).toEqual(key)
+    expect(originalKey(key)).toEqual(base)
+    expect(familyOf(key)).toEqual(familyOf(base))
+    expect(rekeyOfficialEntries([{ ...raw, cid: 'future' }])[0].effect.preferredKey).toBeUndefined()
+    const other = { ...raw, key: uri.replace(LUMINFRAME_DID, 'did:plc:other') }
+    expect(rekeyOfficialEntries([other])[0]).toBe(other)
+    const labels = [...controlInputs(registry[key]).values()].map(c => c.label)
+    expect(labels.at(-1)).toBe('Overall Strength')
+    expect(new Set(labels).size).toBe(labels.length)
+    const both = [base, key].map(type => ({ type, params: { opacity: .33 } }))
+    const read = readRecipe(serializeRecipe(both), registry)
+    expect(read.missing).toEqual([])
+    expect(read.steps).toMatchObject(both)
+  }
+})
+
+it('starts new single-mix controls at their intended intensity and keeps old sound connections', () => {
+  for (const [key, opacity] of Object.entries({ blendV2: .5, colorTintV2: .5, sepiaV2: 1, neonGlowV2: .3, vignetteV2: .5 })) {
+    expect(revisions[key].defaultValues.opacity).toBe(opacity)
+    expect(Object.keys(revisions[key].inputs).filter(k => /strength|intensity/i.test(k))).toEqual([])
+  }
+  const old = { ...stillEffect, inputs: { ...stillEffect.inputs, blendStrength: stillEffect.inputs.amount } }
+  const recipe = [{ type: 'blend', params: { blendStrength: .17, opacity: .73 } }]
+  const { steps, missing } = readRecipe(recipe, { ...revisions, blend: old })
+  expect(missing).toEqual([])
+  expect(steps).toMatchObject(recipe)
+  const target = (target: string) => resolveSoundBinding(old, steps[0].params,
+    { target, depth: .4, enabled: true, feature: 'level' })
+  expect(target('blendStrength').base).toBe(.17)
+  expect(target('opacity').base).toBe(.73)
+})
+
+it('disambiguates old community controls without mutating the stored inputs', () => {
+  const amount = stillEffect.inputs.amount
+  const effect = { ...stillEffect, inputs: { ...stillEffect.inputs,
+    another: { ...amount, label: '  amount ' }, other: { ...amount, label: 'Overall Strength' } } }
+  expect(controlLabel(effect, 'amount')).toBe('Amount')
+  expect(controlLabel(effect, 'another')).toBe('amount 2')
+  expect(controlLabel(effect, 'other')).toBe('Overall Strength 2')
+  expect(effect.inputs.other.label).toBe('Overall Strength')
+})

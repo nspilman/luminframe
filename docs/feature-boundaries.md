@@ -37,6 +37,16 @@ depend on the same rule. They are also a guide to where a change belongs.
 | S6 · Value interpretation | parameterValues and restoreEdit | Range, boolean, text, image, vector and color values are checked against the effect inputs. Restoring a project also checks sound targets. Numeric controls share step precision. Colors and vector axes each have their own accessible label. |
 | S8 · Effect authoring | useWorkingDraft, effectDrafts, useDraftValidation and useRecordPublish | Changed or missing drafts can be saved as a separate copy with unfinished parameter JSON. Try leaves an unchanged draft’s timestamp alone. An incoming remix yields to newer edits. Validation and publishing results belong to the submitted draft. A manual preview takes precedence over a delayed initial photo. |
 
+### Effect controls and revisions
+
+The editor, music connections and layer summaries share the names in `controlPresentation`. A range can display degrees while recipes and audio peaks retain their original units. The host owns `opacity` (Overall Strength). Authors can check for conflicting names in the creator or the publishing script. Existing records with ambiguous labels get distinct names at display time.
+
+The featured collection controls the picker. When the curator's record matches a reviewed CID in `revisionKeys`, new layers use a separate key such as `gaussianBlurV2`. The original key continues to resolve its original record, including the settings and sound targets on old layers. Search, recents, thumbnails and the gallery use this same family identity. A failed shader compilation leaves the original available.
+
+The Vite and Jest configurations read the same allowlisted revision sources from `effects/`. Revised definitions ship with this client so they can replay even after the featured list changes. Keep released keys, sources and defaults stable. Create a new version for future changes to rendering or parameters. The versioned slugs in `effect.json` also keep the CLI from overwriting the original public records. Older clients need an update to read recipes that use the new keys.
+
+Run `tests/browser/effect-controls.html` through Vite to check the WebGL output and motion gates.
+
 ## Projects and recovery
 
 | Finding | Owner | What the user can rely on |

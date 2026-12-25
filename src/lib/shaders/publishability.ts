@@ -1,3 +1,4 @@
+import { controlInputs } from './controlPresentation'
 import { Image } from '@/domain/models/Image'
 import { ShaderEffect, ShaderInputVars } from '@/types/shader'
 
@@ -36,7 +37,7 @@ export function browserOnlySlug(key: string): string {
  * user to wonder why the effect looks wrong.
  */
 export function missingImageSlots(effect: ShaderEffect, params: ShaderInputVars): string[] {
-  return Object.entries(effect.inputs)
+  return [...controlInputs(effect)]
     .filter(
       ([name, input]) =>
         input.type === 'image' && name !== 'imageTexture' && !(params[name] instanceof Image)

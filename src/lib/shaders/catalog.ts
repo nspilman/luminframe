@@ -1,3 +1,4 @@
+import { originalKey } from './revisionKeys'
 import { ShaderType } from '@/types/shader'
 
 /**
@@ -183,7 +184,8 @@ export function isEffectCategory(value: string): value is EffectCategory {
  * yields null rather than a phantom family, so a UI can decline to link it.
  */
 export function familyOf(key: string): EffectCategory | null {
-  return categoryByType[key as ShaderType] ?? null
+  const base = originalKey(key)
+  return Object.hasOwn(categoryByType, base) ? categoryByType[base as ShaderType] : null
 }
 
 /**
@@ -199,7 +201,7 @@ export function familyOf(key: string): EffectCategory | null {
 export function familiesOf(effectKeys: readonly string[]): Set<EffectCategory> {
   const families = new Set<EffectCategory>()
   for (const key of effectKeys) {
-    const family = categoryByType[key as ShaderType]
+    const family = familyOf(key)
     if (family) families.add(family)
   }
   return families

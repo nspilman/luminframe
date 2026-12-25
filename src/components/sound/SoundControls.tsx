@@ -1,3 +1,4 @@
+import { degreeReadout } from '@/lib/shaders/controlPresentation'
 import { GestureControls } from './GestureControls'
 import { defaultSoundBinding, resolveSoundBinding } from '@/domain/audio/resolveSoundBinding'
 import { ShaderEffect, ShaderInputVars } from '@/types/shader'
@@ -347,6 +348,8 @@ function SingleSoundConnection({
 }) {
   const b = binding ?? { ...defaultSoundBinding(effect), target: parameter }
   const { target, label, min, max, base, binding: resolved, reason } = resolveSoundBinding(effect, values, b)
+  const angle = degreeReadout(effect, target)
+  const format = angle ?? ((v: number) => v.toFixed(3))
   const live = effectiveParameter(base, resolved, signals, min, max, reducedMotion)
   const percent = (value: number) => Math.max(0, Math.min(100, (100 * (value - min)) / (max - min || 1)))
   useEffect(() => {
@@ -420,9 +423,10 @@ function SingleSoundConnection({
               : `${label} rises ${trigger}, then returns to your resting value.`}
           </p>
           <label className="lf-sound-depth">
-            Peak {label} <output>{peak.toFixed(3)}</output>
+            Peak {label} <output>{format(peak)}</output>
             <input
               aria-label={`Peak ${label}`}
+              aria-valuetext={angle?.(peak)}
               type="range"
               min={min}
               max={max}
@@ -433,13 +437,13 @@ function SingleSoundConnection({
           </label>
           <div
             className="lf-sound-strength"
-            aria-label={`Resting ${label} ${base.toFixed(3)}; live ${live.toFixed(3)}`}
+            aria-label={`Resting ${label} ${format(base)}; live ${format(live)}`}
           >
             <i style={{ left: `${percent(base)}%` }} />
             <b style={{ left: `${percent(live)}%` }} />
           </div>
           <p>
-            Resting {base.toFixed(3)} <span>Live {live.toFixed(3)}</span>
+            Resting {format(base)} <span>Live {format(live)}</span>
           </p>
           {reason && (
             <p role="status" className="lf-sound-error">

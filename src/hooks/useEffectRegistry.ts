@@ -1,3 +1,4 @@
+import { revisedEntries } from '@/lib/shaders/revisions'
 import { useEffect, useMemo, useSyncExternalStore } from 'react'
 import { ApplicationContext } from '@/application/ApplicationContext'
 import { EffectRegistry } from '@/types/shader'
@@ -80,7 +81,7 @@ export function useEffectRegistry(did: string | null): EffectRegistryState {
   const catalog = useMemo(
     () =>
       Object.fromEntries(
-        [...official.entries, ...followedEntries, ...foreign, ...network.entries, ...custom].map((e) => [e.key, e.effect])
+        [...official.entries, ...followedEntries, ...foreign, ...network.entries, ...custom, ...revisedEntries()].map((e) => [e.key, e.effect])
       ),
     [custom, foreign, network.entries, official.entries, followedEntries]
   )

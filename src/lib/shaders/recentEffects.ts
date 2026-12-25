@@ -1,3 +1,4 @@
+import { originalKey } from './revisionKeys'
 import { EffectKey, registeredShaders } from '@/types/shader'
 
 /**
@@ -19,7 +20,7 @@ export const RECENTS_MAX = 6
  * Re-using an effect promotes it back to most-recent rather than duplicating it.
  */
 export function pushRecent(recents: EffectKey[], type: EffectKey, max = RECENTS_MAX): EffectKey[] {
-  return [type, ...recents.filter((t) => t !== type)].slice(0, max)
+  return [type, ...recents.filter((t) => originalKey(t) !== originalKey(type))].slice(0, max)
 }
 
 /**
@@ -32,7 +33,7 @@ export function pushRecent(recents: EffectKey[], type: EffectKey, max = RECENTS_
  */
 const isPlausibleEffectKey = (value: unknown): value is EffectKey =>
   typeof value === 'string' &&
-  ((registeredShaders as readonly string[]).includes(value) ||
+  ((registeredShaders as readonly string[]).includes(originalKey(value)) ||
     value.startsWith('at://') ||
     value.startsWith('local://') ||
     value.startsWith('draft://'))

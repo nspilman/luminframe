@@ -31,6 +31,7 @@ import {
   parseEffectRecord,
 } from '../src/effects-contract'
 import { loginFromEnv } from './atp'
+import { controlLabelErrors } from '../src/effects-contract/controlLabels'
 
 const dirArg = process.argv[2]
 if (!dirArg) {
@@ -60,12 +61,16 @@ const record = buildEffectRecord(
   new Date().toISOString()
 )
 
-const parsed = parseEffectRecord(record)
-if (!parsed.ok) {
+function invalidEffect(errors: string[]): never {
   console.error(`\n${dirArg} is not a valid effect:`)
-  for (const error of parsed.errors) console.error(`  ✗ ${error}`)
+  for (const error of errors) console.error(`  ✗ ${error}`)
   process.exit(1)
 }
+
+const parsed = parseEffectRecord(record)
+if (!parsed.ok) invalidEffect(parsed.errors)
+const labelErrors = controlLabelErrors(parsed.def.params)
+if (labelErrors.length) invalidEffect(labelErrors)
 console.log(`Validated effect "${parsed.def.name}" (${parsed.def.params.length} params, env ${parsed.def.env}).`)
 
 const agent = await loginFromEnv()

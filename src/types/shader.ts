@@ -72,6 +72,9 @@ export type ShaderInputDefinition =
   | TextInputDefinition
 
 export interface ShaderEffect {
+  /** Catalog and presentation metadata. Neither is part of a saved shader contract. */
+  officialKey?: ShaderType
+  preferredKey?: string
   /** Stable numeric parameter key preferred for new sound connections. */
   soundTarget?: string;
   name: string;

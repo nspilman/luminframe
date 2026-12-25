@@ -1,0 +1,6 @@
+{
+  "slug": "blend-v2",
+  "name": "Blend",
+  "description": "Mix in a second image",
+  "params": [{ "type": "image", "name": "imageTextureTwo", "label": "Second Image" }]
+}

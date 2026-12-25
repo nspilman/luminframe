@@ -1,3 +1,4 @@
+import { controlLabel } from '@/lib/shaders/controlPresentation'
 import { DEFAULT_GESTURE } from './SoundGesture'
 import { ShaderEffect, ShaderInputVars } from '@/types/shader'
 import { SoundBinding } from './SoundBinding'
@@ -10,7 +11,7 @@ export function resolveSoundBinding(effect: ShaderEffect, values: ShaderInputVar
     reason: `The ${target} control is unavailable. Choose another sound target.` }
   const value = Number(values[target] ?? effect.defaultValues[target] ?? input.min)
   const base = Math.max(input.min, Math.min(input.max, Number.isFinite(value) ? value : input.min))
-  return { target, label: target === 'opacity' ? 'Strength' : input.label,
+  return { target, label: controlLabel(effect, target),
     min: input.min, max: input.max, base, binding, reason: undefined }
 }
 

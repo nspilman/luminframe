@@ -1,7 +1,9 @@
+import { revisionSources } from './scripts/revisionSources'
 import type { Config } from 'jest';
 
 const config: Config = {
   preset: 'ts-jest',
+  globals: { __EFFECT_REVISIONS__: revisionSources() },
   testEnvironment: 'jsdom',
   moduleNameMapper: {
     '^@/(.*)$': '<rootDir>/src/$1',

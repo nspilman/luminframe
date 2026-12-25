@@ -1,6 +1,7 @@
 'use client'
 
 import { refreshOfficialEffects, useOfficialEffects } from '@/hooks/useOfficialEffects'
+import { originalKey, pickerKey } from '@/lib/shaders/revisionKeys'
 import { sameEffectDefinition } from '@/lib/shaders/effectKeys'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { EffectKey, EffectRegistry, registeredShaders, ShaderType } from '@/types/shader'
@@ -337,12 +338,12 @@ function rowFor(
   personalKeys: ReadonlySet<EffectKey>,
   handles: Record<string, string>
 ): EffectRow | null {
-  if ((registeredShaders as readonly string[]).includes(key)) {
-    const type = key as ShaderType
+  if ((registeredShaders as readonly string[]).includes(originalKey(key))) {
+    const type = originalKey(key) as ShaderType
     // The effect itself comes from the registry — canon-loaded, with the
     // bundle as fallback. Missing means the library hasn't arrived yet on a
     // first visit; the tile appears when it lands.
-    const effect = registry[type]
+    const effect = registry[key]
     if (!effect) return null
     return { name: effect.name, blurb: blurbOf(type), icon: shaderIcons[type], motion: motionOf(effect) }
   }
@@ -400,7 +401,10 @@ export function EffectPicker({
   // browsing, shortcuts and search, so an unavailable effect is never a target.
   const { rows, groups } = useMemo(() => {
     const yours = new Set(personal.map(entry => entry.key))
-    const network = networkEffects.entries.filter(entry => !yours.has(entry.key))
+    const network = networkEffects.entries.filter(entry => {
+      const official = entry.effect.officialKey
+      return !yours.has(entry.key) && !(official && available[official])
+    })
     const entries = [...followed.collections.flatMap(c => c.entries), ...network, ...personal]
     const customByKey = new Map(entries.map(entry => [entry.key, entry]))
     const handles = { ...networkEffects.handles, ...followed.handles }
@@ -411,7 +415,7 @@ export function EffectPicker({
     }
     const groups: PickerSection[] = []
     const add = (id: string, label: string, keys: readonly EffectKey[]) => {
-      const effects = [...new Set(keys)].filter(key => rows.has(key))
+      const effects = [...new Set(keys.map(key => pickerKey(key, available)))].filter(key => rows.has(key))
       if (effects.length || id === NETWORK_SECTION || id === COLLECTIONS_SECTION) {
         groups.push({ id, label, effects })
       }

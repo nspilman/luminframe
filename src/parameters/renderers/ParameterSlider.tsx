@@ -2,6 +2,7 @@ import { Slider } from '@/components/ui/slider'
 import type { RangeInputDefinition } from '@/types/shader'
 
 type Props = Pick<RangeInputDefinition, 'label' | 'min' | 'max' | 'step'> & {
+  formatValue?: (value: number) => string
   axis?: string
   value: number
   onChange: (value: number) => void
@@ -14,9 +15,9 @@ function decimals(value: number) {
   return Math.max(0, (mantissa.split('.')[1]?.length ?? 0) - Number(exponent))
 }
 
-export function ParameterSlider({ label, axis, min, max, step, value, onChange }: Props) {
+export function ParameterSlider({ label, axis, min, max, step, value, formatValue, onChange }: Props) {
   const places = Math.max(decimals(min), decimals(max), decimals(step))
-  const format = (n: number) => places <= 10 ? n.toFixed(places) : String(n)
+  const format = formatValue ?? ((n: number) => places <= 10 ? n.toFixed(places) : String(n))
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-between gap-2">
@@ -25,6 +26,7 @@ export function ParameterSlider({ label, axis, min, max, step, value, onChange }
       </div>
       <Slider
         aria-label={axis ? `${label} ${axis}` : label}
+        aria-valuetext={formatValue?.(value)}
         min={min}
         max={max}
         step={step}

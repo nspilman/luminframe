@@ -27,3 +27,8 @@ describe('rekeyOfficialEntries', () => {
     expect(rekeyOfficialEntries([entry(uri)])[0].key).toBe(uri)
   })
 })
+
+it('keeps namesakes in a different collection untouched', () => {
+  const record = entry('at://did:plc:5mo4amsmatgfmzpeqqsuetot/com.example.effect/split-tone')
+  expect(rekeyOfficialEntries([record])[0]).toBe(record)
+})

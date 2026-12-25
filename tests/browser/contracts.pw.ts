@@ -55,3 +55,10 @@ test('source and secondary photo formats survive a versioned backup', async ({ p
   await page.getByRole('button', { name: 'Run photo checks' }).click()
   await expect(page.locator('#results')).toContainText('PASS BMP source', { timeout: 30000 })
 })
+
+test('revised shader endpoints, flat colors and still exports', async ({ page }) => {
+  await page.goto('/tests/browser/effect-controls.html')
+  await page.getByRole('button', { name: 'Run effect checks' }).click()
+  await expect(page.locator('#results')).toContainText(/Complete|FAIL/, { timeout: 30000 })
+  expect(await page.locator('#results').innerText()).toContain('Complete')
+})
