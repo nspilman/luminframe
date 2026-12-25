@@ -1,6 +1,6 @@
 import { trackIdFromUrl } from '@/domain/audio/TrackId'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
 import type { AppliedEffect } from '@/domain/models/EditPipeline'
 import type { StrongRef } from '@/types/atproto'
 import { initialSoundSelection, type SoundSelection } from '@/application/ports/SoundSessionPort'
@@ -9,6 +9,7 @@ import { COMPOSITION_TYPE, Composition, ProjectConflict, readComposition } from 
 import {
   listCompositions,
   loadComposition,
+  matchesSavedVersion,
   saveComposition,
   CompositionSummary,
   discardRecovery,
@@ -19,6 +20,8 @@ import type { EffectRegistry, ShaderInputVars } from '@/types/shader'
 const RETURN_KEY = 'luminframe:return-project'
 const UNTITLED = 'Untitled project'
 type Editor = {
+  currentRevision?(): number
+  isLoadingImage?: boolean
   source: { id: string } | null
   remixParent: StrongRef | null
   appliedEffects: readonly AppliedEffect[]
@@ -46,6 +49,7 @@ export function useProjects(
   musicMode: boolean
 ) {
   const navigate = useNavigate()
+  const location = useLocation()
   const [project, setProject] = useState(blank)
   const [returnAction, setReturnAction] = useState<'image' | 'share'>()
   const [saved, setSaved] = useState<CompositionSummary[]>([])
@@ -106,10 +110,14 @@ export function useProjects(
   // New and Open can replace one unsaved document with another that has the same ID and name.
   const workspace = useRef(0)
   const generation = workspace.current
-  const latest = useRef({ revision, id: project.id })
-  latest.current = { revision, id: project.id }
+  const latest = useRef({ revision, id: project.id, entry: location.key })
+  latest.current = { revision, id: project.id, entry: location.key }
   const sameProject = () => workspace.current === generation && latest.current.id === project.id
   const stillCurrent = () => sameProject() && latest.current.revision === revision
+  // A pending photo selection changes intent before it changes the source pixels.
+  const command = editor.currentRevision?.()
+  const canRestore = () => stillCurrent() && latest.current.entry === location.key
+  const sameIntent = () => canRestore() && command === editor.currentRevision?.()
   const [baseline, markSaved] = useState<{
     name: string
     updatedAt: string
@@ -118,7 +126,9 @@ export function useProjects(
     conflict?: boolean
   }>()
   const changedPhoto = !!project.id && editor.source?.id !== baseline?.sourceId
-  const dirty = !!editor.source && baseline?.revision !== revision
+  // A gallery look or a song may already be in place before the first photo.
+  const dirty = editor.source ? baseline?.revision !== revision :
+    !!(editor.selectedShader || editor.appliedEffects.length || trackUrl)
   const redirectRevision = useRef<string>()
   useEffect(() => {
     if (!message) return
@@ -133,7 +143,7 @@ export function useProjects(
   }, [revision, generation])
   // Decoding assigns new in-memory image IDs. Associate the saved revision with
   // the decoded photo only once both the project and editor have been restored.
-  const afterOpen = useRef<NonNullable<Composition['resume']>['saved']>()
+  const afterOpen = useRef<NonNullable<Composition['resume']>['saved'] & { conflict?: boolean }>()
   useLayoutEffect(() => {
     const restored = afterOpen.current
     if (!restored) return
@@ -141,6 +151,7 @@ export function useProjects(
     markSaved({
       name: restored.name,
       updatedAt: restored.updatedAt,
+      conflict: restored.conflict,
       sourceId: restored.changedPhoto ? undefined : editor.source?.id,
       revision: restored.dirty ? undefined : revision,
     })
@@ -236,7 +247,9 @@ export function useProjects(
     setMessage('Saved on this device.')
     return true
   }
-  const canReplace = () => !dirty || window.confirm('Replace unsaved changes? Cancel to save a copy first.')
+  const canReplace = () => !dirty || window.confirm(editor.source
+    ? 'Replace unsaved changes? Cancel to save a copy first.'
+    : 'Replace the current look or song? Cancel to choose a photo and save a project first.')
   const forgetPointer = (id: string) => {
     setReturnId((current) => current === id ? null : current)
     try {
@@ -252,6 +265,7 @@ export function useProjects(
   }
   const open = async (c: Composition, origin: 'saved' | 'return' | 'import' = 'saved') => {
     readComposition(c)
+    if (!sameIntent()) throw Error('The project changed while opening. Try again.')
     const recovery = origin === 'return'
     if (recovery && !c.resume) throw Error('Sign-in backup missing. Open Projects to choose your work.')
     // A manually reopened recovery is always a copy. Never overwrite the old project by accident.
@@ -268,13 +282,16 @@ export function useProjects(
       return
     const keys = sessionEffectKeys(c.editor)
     await resolveForeignEffects(keys, registry)
-    if (!stillCurrent()) throw Error('The project changed while opening. Try again.')
-    await editor.restoreComposition(c.editor, registryWithForeign(registry), stillCurrent)
-    if (!stillCurrent()) throw Error('The project changed while opening. Try again.')
+    const original = c.resume?.project
+    const savedVersion = recovery && c.resume?.saved
+    // A clean checkpoint can have become the only remaining copy during sign-in.
+    const conflict = !!savedVersion && !!original && !(await matchesSavedVersion(original.id, savedVersion.updatedAt))
+    if (!sameIntent()) throw Error('The project changed while opening. Try again.')
+    await editor.restoreComposition(c.editor, registryWithForeign(registry), canRestore)
+    if (!canRestore()) throw Error('The project changed while opening. Try again.')
     workspace.current++
     listening.audio.restoreSelection(c.music)
     const identity = { id: c.id, createdAt: c.createdAt, name: c.name }
-    const original = c.resume?.project
     // Older checkpoints did not record the version of the saved project.
     // Restore the work without granting it permission to overwrite that project.
     const name = original?.name || c.name
@@ -282,11 +299,14 @@ export function useProjects(
       markSaved(undefined)
       setProject({ ...blank(), name })
     } else {
-      afterOpen.current = c.resume?.saved ?? { name, updatedAt: c.updatedAt, changedPhoto: false, dirty: false }
+      afterOpen.current = savedVersion
+        ? { ...savedVersion, conflict, dirty: conflict || savedVersion.dirty }
+        : { name, updatedAt: c.updatedAt, changedPhoto: false, dirty: false }
       setProject(original ?? identity)
     }
     setReturnAction(recovery ? c.resume?.action : undefined)
     if (recovery) {
+      if (conflict) setError(new ProjectConflict().message)
       setMessage(original?.id && !c.resume?.saved
         ? 'Restored an older sign-in backup as a copy.'
         : 'Work restored after sign-in.')
@@ -317,12 +337,13 @@ export function useProjects(
   const resume = async () => {
     if (returnId) await open(await loadComposition(returnId), 'return')
   }
-  const attempted = useRef(false)
+  const arrival = useRef(returnId ? sameIntent : null)
   useEffect(() => {
-    if (ready && returnId && !attempted.current) {
-      attempted.current = true
-      void run(resume)
-    }
+    if (!ready) return
+    // A manual Open, navigation or a photo still decoding takes precedence over automatic recovery.
+    const unchanged = arrival.current
+    arrival.current = null
+    if (returnId && unchanged?.()) void run(resume)
   }, [ready, returnId])
   const dismissRecovery = () => {
     if (returnId) forgetPointer(returnId)
@@ -345,22 +366,33 @@ export function useProjects(
   const checkpoint = async (action?: 'image' | 'share') => {
     if (checkpointing.current || pendingBackup.current) return false
     setError('')
-    if (!editor.source) return true
+    if (editor.isLoadingImage) {
+      setError('Wait for the photo to finish loading, then sign in.')
+      return false
+    }
+    if (!editor.source) {
+      if (dirty && !window.confirm('Signing in now will discard the current look or song. Continue? Cancel to choose a photo first.'))
+        return false
+      redirectRevision.current = revision
+      return true
+    }
+    const canRedirect = () => {
+      if (sameIntent()) return true
+      if (sameProject() && latest.current.entry === location.key)
+        setError('Your work changed while saving. Sign in again to include the latest edit.')
+      return false
+    }
     checkpointing.current = true
     try {
       const c = await snapshot('copy')
-      if (!stillCurrent()) {
-        if (sameProject()) setError('Your work changed while saving. Sign in again to include the latest edit.')
-        return false
-      }
+      if (!canRedirect()) return false
       c.mode = musicMode ? 'music' : 'image'
       c.resume = { project, route: location.pathname, action }
       if (baseline) c.resume.saved = { name: baseline.name, updatedAt: baseline.updatedAt, dirty, changedPhoto }
       c.name = 'Recovery · ' + c.name.slice(0, 86)
       await saveComposition(c)
       pendingBackup.current = c.id
-      if (!stillCurrent()) {
-        if (sameProject()) setError('Your work changed while saving. Sign in again to include the latest edit.')
+      if (!canRedirect()) {
         await cancelCheckpoint()
         return false
       }

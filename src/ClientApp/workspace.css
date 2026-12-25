@@ -34,6 +34,7 @@
 .lf-sidebar {
   display: flex;
   flex-direction: column;
+  min-width: 0;
   min-height: 0;
   flex: none;
   width: clamp(304px, 26vw, 386px);
@@ -229,6 +230,9 @@
   transform: translateX(-50%);
   width: max-content;
   max-width: 96%;
+  overflow-wrap: anywhere;
+  max-height: 80%;
+  overflow-y: auto;
   z-index: 35;
   display: flex;
   align-items: center;
@@ -296,6 +300,7 @@
 .lf-editor .lf-sound {
   background: #121219;
   z-index: 24;
+  container-type: inline-size;
 }
 .lf-editor .lf-sound-transport {
   padding: 6px 16px;
@@ -327,9 +332,31 @@
   gap: 6px;
   padding-bottom: 7px;
 }
+/* The summary can wrap onto a line of its own. Anchor its panel to the
+   full transport so the sliders remain reachable on either side of the canvas. */
+.lf-sound .lf-sound-foot {
+  position: relative;
+}
+.lf-sound .lf-sound-advanced {
+  position: static;
+}
+.lf-sound .lf-sound-diagnostics {
+  right: 6px;
+  max-width: calc(100% - 12px);
+}
 .lf-editor .lf-sound-diagnostics {
+  top: 100%;
   max-height: 45dvh;
   overflow: auto;
+}
+@container (max-width: 365px) {
+  .lf-editor .lf-sound-volume span {
+    display: none;
+  }
+  .lf-editor .lf-sound-transport {
+    gap: 6px;
+    padding-inline: 8px;
+  }
 }
 .lf-editor .lf-sound-diagnostics,
 .lf-editor .lf-sound-results strong {
@@ -485,9 +512,6 @@
   }
 }
 @media (max-width: 365px) {
-  .lf-editor .lf-sound-volume span {
-    display: none;
-  }
   .lf-editor > header nav > div > a,
   .lf-editor > header nav button {
     font-size: 11px;
@@ -528,7 +552,7 @@
 }
 .lf-viewer .lf-sound-diagnostics {
   top: auto;
-  bottom: 24px;
+  bottom: 100%;
 }
 
 .lf-stage:fullscreen .project-row {

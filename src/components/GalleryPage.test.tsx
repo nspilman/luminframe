@@ -20,6 +20,7 @@ jest.mock('@/infrastructure/atproto/luminframeFeed', () => ({
 const did = 'did:plc:example'
 const view = (title: string) => feed.recordToView({
   uri: 'at://' + did + '/com.luminframe.image/' + title,
+  cid: 'version-' + title,
   value: { title, image: { ref: { $link: 'blob' } } },
 }, did, 'https://pds.example', null)
 const a = view('First')
@@ -80,12 +81,14 @@ it('keeps a new preview open if an earlier delete finishes late', async () => {
   let resolve!: () => void
   const pending = new Promise<void>(done => { resolve = done })
   jest.mocked(feed.fetchNetworkImages).mockResolvedValue({ images: [a, b], incomplete: false })
+  const remove = jest.fn(() => pending)
   render(<MemoryRouter initialEntries={['/gallery']}>
-    <GalleryPage did={did} onDeleteImage={() => pending} />
+    <GalleryPage did={did} onDeleteImage={remove} />
   </MemoryRouter>)
   fireEvent.click(await screen.findByLabelText('Open First'))
   fireEvent.click(screen.getByText('Delete'))
   fireEvent.click(screen.getByText('Delete'))
+  expect(remove).toHaveBeenCalledWith(a.uri, a.cid)
   fireEvent.click(screen.getByLabelText('Close'))
   fireEvent.click(screen.getByLabelText('Open Second'))
   await act(async () => resolve())
@@ -104,4 +107,17 @@ it('offers only usable source photos and preserves the music workspace', async (
   expect(screen.queryByLabelText('Second')).toBeNull()
   fireEvent.click(pick)
   expect(screen.getByText('/music?remix=' + encodeURIComponent(a.uri))).toBeVisible()
+})
+
+it('the standalone image page sends the reviewed version and keeps a conflict visible', async () => {
+  jest.mocked(feed.fetchImageByUri).mockResolvedValue(a)
+  const remove = jest.fn().mockRejectedValue(Error('This record changed. Reload and review it before deleting.'))
+  render(<MemoryRouter initialEntries={['/image/' + did + '/First']}>
+    <ImagePage viewerDid={did} onDeleteImage={remove} />
+  </MemoryRouter>)
+  fireEvent.click(await screen.findByText('Delete'))
+  fireEvent.click(screen.getByText('Delete'))
+  expect(remove).toHaveBeenCalledWith(a.uri, a.cid)
+  expect(await screen.findByRole('alert')).toHaveTextContent('Reload and review')
+  expect(screen.getByText('First')).toBeVisible()
 })

@@ -7,6 +7,7 @@ import { Textarea } from './ui/textarea'
 import { Switch } from './ui/switch'
 import { Spinner } from './ui/spinner'
 import { ModalPortal } from './ui/modal-portal'
+import { publishTextError } from '@/lib/photoPublication'
 import { PublishPhase, PublishOutcome, PublishTarget, ShareTarget } from '@/hooks/usePublish'
 
 interface PublishDialogProps {
@@ -134,6 +135,7 @@ function PublishForm({
 
   // Leaving the editor hides its portal but keeps the unfinished caption.
   if (!open) return null
+  const textError = isSignedIn && !inFlight ? publishTextError(alt, caption, shares.bluesky) : null
   const submit = () => {
     const shareTo = (Object.keys(shares) as ShareTarget[]).filter((t) => shares[t])
     onPublish({ alt: alt.trim(), caption: caption.trim(), shareTo })
@@ -177,7 +179,7 @@ function PublishForm({
           ) : (
             session && <BlueskyAuth session={session} />
           )}
-          {error && <p role="alert" className="my-2 text-sm text-red-400">{error}</p>}
+          {error && !textError && <p role="alert" className="my-2 text-sm text-red-400">{error}</p>}
           {!isSignedIn ? (
             <div className="space-y-4">
               <p className="text-sm text-zinc-400">Sign in to publish your image publicly.</p>
@@ -255,13 +257,14 @@ function PublishForm({
                 ))}
               </div>
 
+              {textError && <p role="alert" className="text-sm text-red-400">{textError}</p>}
               <div className="flex gap-2">
                 <Button variant="secondary" className="flex-1" onClick={onClose} disabled={publishing}>
                   Cancel
                 </Button>
                 <Button
                   className="flex-1 bg-violet-600 text-white hover:bg-violet-500"
-                  disabled={publishing || !alt.trim()}
+                  disabled={publishing || !alt.trim() || !!textError}
                   onClick={submit}
                 >
                   {publishing ? (

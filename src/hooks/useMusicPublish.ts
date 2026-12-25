@@ -30,9 +30,13 @@ export function useMusicPublish(
   }, [context])
 
   async function deliver() {
-    if (latest.current !== context) throw Error('The piece or account changed. Review it before sharing.')
     const { agent, did } = session
     if (!agent || !did || agent.assertDid !== did) throw Error('Sign in to share a visualizer.')
+    const beforeWrite = () => {
+      if (latest.current !== context || agent.assertDid !== did)
+        throw Error('The piece or account changed. Review it before sharing.')
+    }
+    beforeWrite()
     const c = await work.captureVisualizer()
     if (!c.music.trackId) throw Error('Choose a song first.')
     const sourceImage = c.editor.images.find((i) => i.id === c.editor.sourceId)
@@ -42,18 +46,17 @@ export function useMusicPublish(
     const { attempt, input } = await journal.reserve(did, {
       name: c.name, editor: toMusicSession(c.editor), music: c.music, sourceImage,
     })
-    if (latest.current !== context) throw Error('The piece or account changed. Review it before sharing.')
+    beforeWrite()
 
     let durable = journal.remember(attempt)
     try {
       if (!attempt.visualizerCid) {
-        const result = await new LuminframeVisualizerPublishAdapter(agent).publishMusic(input, attempt)
+        const result = await new LuminframeVisualizerPublishAdapter(agent).publishMusic(input, attempt, beforeWrite)
         attempt.visualizerCid = result.cid
         durable = journal.remember(attempt)
       }
       setReceipt({ revision })
-      if (latest.current !== context)
-        throw Error('The piece changed before the page was published.')
+      beforeWrite()
       const visualizer = {
         uri: `at://${did}/${LUMINFRAME_VISUALIZER_COLLECTION}/${attempt.rkey}`,
         cid: attempt.visualizerCid,

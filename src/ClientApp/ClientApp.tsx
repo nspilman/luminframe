@@ -8,6 +8,7 @@ import { useShaderEditor } from './useShaderEditor'
 import { useAtprotoSession } from '@/hooks/useAtprotoSession'
 import { usePublish } from '@/hooks/usePublish'
 import { useGalleryLinks } from '@/hooks/useGalleryLinks'
+import { LUMINFRAME_COLLECTION } from '@/infrastructure/atproto/luminframeFeed'
 import { useLuminframeDelete } from '@/hooks/useLuminframeDelete'
 import { serializeRecipe } from '@/lib/shaders/serializeRecipe'
 import { useEffectRegistry } from '@/hooks/useEffectRegistry'
@@ -148,7 +149,7 @@ export function ClientApp(): JSX.Element {
   const publish = usePublish(session, exportAtSourceSize, publishEdit, encodeAnimatedEdit, onEditor)
 
   const cancelLink = useGalleryLinks(editor, registry, { active: onEditor, ready })
-  const deleteImage = useLuminframeDelete(session.agent)
+  const deleteImage = useLuminframeDelete(session.agent, LUMINFRAME_COLLECTION)
 
   // Persist the in-progress edit before sign-in navigates away to Bluesky, so it
   // restores when the user lands back here. Other session methods pass through.

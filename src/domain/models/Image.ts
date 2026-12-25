@@ -91,7 +91,8 @@ export class Image {
       };
 
       img.onerror = () => {
-        reject(new Error(`Failed to load image from ${url}`));
+        // A saved image URL can contain the entire private photo.
+        reject(new Error('Could not read this image. Check the file or try a different copy.'));
       };
 
       img.crossOrigin = 'anonymous';

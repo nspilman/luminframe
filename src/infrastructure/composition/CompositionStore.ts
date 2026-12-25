@@ -23,6 +23,10 @@ function summary(value: unknown): CompositionSummary {
   }
 }
 
+function matchesVersion(item: CompositionSummary | undefined, updatedAt: string) {
+  return !!item && !item.recovery && !item.unreadable && item.updatedAt === updatedAt
+}
+
 export function createCompositionStore(name = 'luminframe-compositions') {
   function database(): Promise<IDBDatabase> {
     return new Promise((resolve, reject) => {
@@ -90,6 +94,10 @@ export function createCompositionStore(name = 'luminframe-compositions') {
   async function loadComposition(id: string): Promise<Composition> {
     return readComposition(await rawComposition(id))
   }
+  async function matchesSavedVersion(id: string, updatedAt: string) {
+    const item = await transaction('readonly', (_, meta) => meta.get(id))
+    return matchesVersion(item, updatedAt)
+  }
   async function saveComposition(c: Composition, expectedUpdatedAt?: string) {
     compositionJson(c)
     if (c.resume || expectedUpdatedAt === undefined) {
@@ -105,8 +113,7 @@ export function createCompositionStore(name = 'luminframe-compositions') {
     await transaction('readwrite', (docs, meta) => {
       const request = meta.get(c.id)
       request.onsuccess = () => {
-        const previous = request.result as CompositionSummary | undefined
-        if (!previous || previous.recovery || previous.unreadable || previous.updatedAt !== expectedUpdatedAt) return
+        if (!matchesVersion(request.result, expectedUpdatedAt)) return
         matched = true
         docs.put(c)
         meta.put(summary(c))
@@ -134,8 +141,8 @@ export function createCompositionStore(name = 'luminframe-compositions') {
     })
   }
 
-  return { listCompositions, loadComposition, rawComposition, saveComposition, deleteComposition, discardRecovery }
+  return { listCompositions, loadComposition, rawComposition, matchesSavedVersion, saveComposition, deleteComposition, discardRecovery }
 }
 
-export const { listCompositions, loadComposition, rawComposition, saveComposition, deleteComposition, discardRecovery } =
+export const { listCompositions, loadComposition, rawComposition, matchesSavedVersion, saveComposition, deleteComposition, discardRecovery } =
   createCompositionStore()

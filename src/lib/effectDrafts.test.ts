@@ -140,3 +140,13 @@ it('keeps legacy keys until the executable changes, without duplicating the draf
   expect(draftEffectKey(loadDrafts()[0])).not.toBe(revised)
   expect(loadDrafts()).toHaveLength(1)
 })
+
+it.each(['{bad', '{"version":999,"drafts":[]}', '{"version":1,"drafts":[null]}'])(
+  'leaves unreadable storage untouched when the editor starts fresh (%s)', raw => {
+    localStorage.setItem(STORAGE_KEY, raw)
+    expect(loadDrafts()).toEqual([])
+    expect(saveDraft(draft())).toBe(false)
+    expect(deleteDraft('invert')).toBe(false)
+    expect(localStorage.getItem(STORAGE_KEY)).toBe(raw)
+  }
+)

@@ -35,14 +35,14 @@ depend on the same rule. They are also a guide to where a change belongs.
 | S4 · Incomplete results | repoRecords, luminframeFeed and useLineage | A truncated or failed listing can be distinguished from a complete result. Gallery reads belong to one account, image and retry. A delayed response cannot fill a different preview. |
 | R6 · Reused recipes | readRecipe | An unavailable or incompatible step is identified. Using the compatible subset requires a decision. A look selected before a photo already occupies the normal layer stack. |
 | S6 · Value interpretation | parameterValues and restoreEdit | Range, boolean, text, image, vector and color values are checked against the effect inputs. Restoring a project also checks sound targets. Numeric controls share step precision. Colors and vector axes each have their own accessible label. |
-| S8 · Effect authoring | useWorkingDraft, useUrlParamAction, useDraftValidation and useRecordPublish | A conflicting slug preserves the unsaved draft separately. An incoming remix yields to newer code or unfinished parameter JSON, even under the same slug. Validation and publishing results belong to the submitted draft. A manual preview takes precedence over a delayed initial photo. |
+| S8 · Effect authoring | useWorkingDraft, effectDrafts, useDraftValidation and useRecordPublish | Changed or missing drafts can be saved as a separate copy with unfinished parameter JSON. Try leaves an unchanged draft’s timestamp alone. An incoming remix yields to newer edits. Validation and publishing results belong to the submitted draft. A manual preview takes precedence over a delayed initial photo. |
 
 ## Projects and recovery
 
 | Finding | Owner | What the user can rely on |
 | --- | --- | --- |
 | R8 · Identity | CompositionControls, useProjects and CompositionStore | Save updates the named project even after a rename. A newer local edit stays unsaved. If another tab updated or removed the project, the version check prevents a stale write and offers Save a copy. The previous save cannot rename or claim a replacement workspace. |
-| R2 · Sign-in | CompositionStore and useProjects | A sign-in backup remembers the saved version, name, unsaved changes and whether the photo changed. Older backups without a saved version return as unsaved copies. A stranded backup can be opened, exported or discarded. |
+| R2 · Sign-in | CompositionStore and useProjects | Checkpoint and recovery yield to a new photo, edit or navigation. A backup remembers the saved version, name, unsaved changes and whether the photo changed. Recovery checks the saved version again and offers a copy on conflict. Older backups without a saved version return as unsaved copies. |
 | R7 · References | Composition | Duplicate photo IDs, broken references and invalid value tags fail before decoding. |
 | R13 · Late restores | useProjects and useShaderEditor | If a newer change arrives during decoding, including a song change, the pending open cannot replace that work. |
 | S10 · Data contracts | SerializedSession, useProjects and captureVisualizer | Project storage and public playback receive explicit snapshots. Only a full project needs hidden layers, working state and embedded secondary photos. |
@@ -51,10 +51,15 @@ depend on the same rule. They are also a guide to where a change belongs.
 
 | Finding | Owner | What the user can rely on |
 | --- | --- | --- |
-| R3 · Track selection | useSoundMode | A failed or superseded selection cannot become the saved song. |
+| R3 · Track selection | useSoundMode and SoundPlayer | A failed or superseded selection cannot become the saved song. A late song start cannot close a newer search. Search and settings take turns in the space below the player. Escape restores focus to the opener. |
 | R5 · Listening preferences | useEditorSound and BrowserSoundSession | Volume and reduced motion stay with the listener. Viewer overrides are local and project restore respects the device. |
 | S9 · Public viewing | captureVisualizer, VisualizerViewer and restoreEdit | New visualizers fingerprint visible effects so the viewer can flag changed definitions. Playback uses the editor’s decoding and rendering rules without starting history, shortcuts or saving. |
-| S7 · Partial delivery | usePublish, useMusicPublish, createOnce and visualizerDelivery | Changing accounts, changing the edit or leaving the editor stops queued shares. Retrying an uncertain write uses its reserved address. A matching record confirms delivery. Failed shares can retry separately. A still-only result is disclosed. |
+| S7 · Partial delivery | photoPublication, usePublish, useMusicPublish, createOnce and visualizerDelivery | Check caption, attribution, alt text and recipe before capture. Check the active account and edit before each upload and record write. A retry uses its reserved address and a matching record confirms delivery. Failed shares can retry separately. A still-only result is disclosed. |
+
+### Which record can change
+
+- `useLuminframeDelete` checks the current account and collection. Both Gallery views and the Shader Editor supply the displayed record’s content identifier (CID). The server checks that version on deletion. A changed record requires a fresh review.
+- `putEffectRecord` creates new effects without replacing an unseen record. Updates require the displayed CID. After an uncertain response, a matching public definition confirms success.
 
 ## Startup
 
@@ -66,6 +71,8 @@ export.
 
 ## Limits and checks
 
+- Browser draft storage compares the displayed draft with the saved one before each write. It preserves unreadable stores. Local storage cannot make that comparison and write atomic across simultaneous tabs. Named projects use an IndexedDB transaction.
+- A look or song chosen before the first photo requires confirmation before replacement or sign-in. Choose a photo to save a complete project first.
 - Retaining an effect in an open edit does not archive its code. New saves in secure browser contexts can detect a changed definition. Legacy files without fingerprints rely on parameter validation. See [compositions.md](compositions.md).
 - Undo keeps up to 100 past edits and estimates a 128 MiB budget for historical photos beyond the live edit. Count each additional image once at the larger of its encoded size and four bytes per pixel. A commit always retains its immediate predecessor, even if that one step exceeds the budget. Actual browser and GPU memory can exceed this estimate.
 - Requests already sent can still succeed. Within the open dialog, photo retries reuse the capture and mentions and skip confirmed writes. Switching accounts resets the form and destinations. Grain resumes at the first unconfirmed photo, gallery or item write.

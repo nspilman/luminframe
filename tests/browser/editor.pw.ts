@@ -1,5 +1,21 @@
 import { test, expect } from '@playwright/test'
 
+test('music settings stay inside the workspace when a compact phone rotates', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 })
+  await page.goto('/music')
+  await page.getByRole('button', { name: 'Try a sample' }).click()
+  await expect(page.getByRole('textbox', { name: 'Search effects' })).toBeVisible()
+  const settings = page.getByText('Listening settings', { exact: true })
+  await settings.click()
+  const sensitivity = page.getByRole('slider', { name: 'Transient sensitivity' })
+  await expect(sensitivity).toBeInViewport({ ratio: 1 })
+  await page.setViewportSize({ width: 568, height: 320 })
+  await expect(sensitivity).toBeInViewport({ ratio: 1 })
+  await sensitivity.press('Escape')
+  await expect(settings).toBeFocused()
+  await expect(sensitivity).toBeHidden()
+})
+
 for (const viewport of [{ width: 390, height: 844 }, { width: 1280, height: 720 }]) {
   test(`the stage stays in place while editing layers at ${viewport.width}px`, async ({ page }) => {
     await page.setViewportSize(viewport)

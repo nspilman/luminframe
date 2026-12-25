@@ -106,3 +106,75 @@ test('opening JSON leaves the stored definition untouched and discarding never l
   expect(first.result.current.invalidJson).toBe(false)
   expect(first.result.current.current?.slug).toBe('one')
 })
+
+test('a stale Try or Publish cannot replace a newer draft, even after revisiting the editor', () => {
+  const tab = open()
+  act(() => tab.result.current.updateDraft({ body: 'This tab' }))
+  saveDraft({ ...draft('two'), body: 'Other tab' })
+  act(() => { expect(tab.result.current.saveCurrent()).toBeUndefined() })
+  tab.unmount()
+  const restored = open()
+  expect(restored.result.current.current?.body).toBe('This tab')
+  act(() => restored.result.current.selectDraft('one'))
+  expect(restored.result.current.saveError).toContain('changed')
+  expect(loadDrafts().find(d => d.id === 'two')?.body).toBe('Other tab')
+  act(() => restored.result.current.saveCopy())
+  expect(restored.result.current.current?.id).not.toBe('two')
+  expect(loadDrafts().map(d => d.body)).toEqual(['This tab', 'Other tab', 'Original'])
+})
+
+test('deleting a stale row cannot delete a different shader now using that slug', () => {
+  const { result } = open()
+  saveDraft({ ...draft('one'), slug: 'moved' })
+  saveDraft({ ...draft('one'), id: 'replacement' })
+  act(() => { expect(result.current.removeDraft('one')).toBe(false) })
+  expect(loadDrafts().find(d => d.id === 'replacement')).toBeDefined()
+  expect(result.current.saveError).toBe('')
+})
+
+test('successive edits across an autosave keep the last successful version for comparison', () => {
+  const { result } = open()
+  for (const body of ['first', 'second']) {
+    act(() => result.current.updateDraft({ body }))
+    act(() => { expect(result.current.saveCurrent()).toMatch(/^draft:/) })
+    expect(loadDrafts()[0].body).toBe(body)
+  }
+})
+
+test('trying an unchanged effect in a second tab does not invalidate the author’s pending edits', () => {
+  const editor = open()
+  const second = open()
+  act(() => editor.result.current.updateDraft({ body: 'In progress' }))
+  const original = loadDrafts()[0]
+  act(() => { expect(second.result.current.saveCurrent()).toBe('draft://two') })
+  expect(loadDrafts()[0]).toEqual(original)
+  act(() => { expect(editor.result.current.saveCurrent()).toMatch(/^draft:/) })
+  expect(loadDrafts()[0].body).toBe('In progress')
+})
+
+test('a conflicting copy keeps incomplete parameters under its new identity', () => {
+  const editor = open()
+  act(() => editor.result.current.editParameterJson('[{'))
+  act(() => editor.result.current.updateDraft({ body: 'New shader' }))
+  saveDraft({ ...draft('two'), name: 'Renamed elsewhere' })
+  act(() => editor.result.current.newDraft())
+  expect(editor.result.current.conflict).toBe(true)
+  act(() => editor.result.current.saveCopy())
+  editor.unmount()
+  const restored = open()
+  expect(restored.result.current.parameterJson?.text).toBe('[{')
+  expect(restored.result.current.current?.body).toBe('New shader')
+  expect(loadDrafts().find(d => d.id === 'two')?.name).toBe('Renamed elsewhere')
+})
+
+test('an old Publish action cannot start a write after changing accounts or leaving', async () => {
+  const put = jest.fn(async () => ({ uri: 'at://test' }))
+  const tab = renderHook((agent: Agent) => useRecordPublish(agent, put), { initialProps: {} as Agent })
+  const oldPublish = tab.result.current.publish
+  tab.rerender({} as Agent)
+  await act(async () => oldPublish('one', {}))
+  const publish = tab.result.current.publish
+  tab.unmount()
+  await act(async () => publish('one', {}))
+  expect(put).not.toHaveBeenCalled()
+})

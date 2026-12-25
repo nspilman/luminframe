@@ -255,3 +255,41 @@ test('only temporary sign-in backups have an explicit confirmed discard action',
   expect(store.discardRecovery).toHaveBeenCalledWith('backup')
   expect(screen.getByRole('button', { name: 'My edit' })).toBeEnabled()
 })
+
+test('song search and listening settings take turns and Escape returns focus to settings', () => {
+  const audio: any = { snapshot: snap, session: {} }
+  render(<SoundPlayer audio={audio} enabled onEnabled={jest.fn()} reducedMotion={false} onReducedMotion={jest.fn()} />)
+  const settings = screen.getByText('Listening settings')
+  const search = screen.getByText('Choose a song')
+  fireEvent.click(settings)
+  expect(screen.getByLabelText('Transient sensitivity')).toBeVisible()
+  fireEvent.click(search)
+  expect(screen.getByLabelText('Transient sensitivity')).not.toBeVisible()
+  expect(screen.getByPlaceholderText('Song or artist…')).toHaveFocus()
+  fireEvent.click(settings)
+  expect(screen.queryByPlaceholderText('Song or artist…')).toBeNull()
+  const range = screen.getByLabelText('Sound sensitivity')
+  range.focus()
+  fireEvent.keyDown(range, { key: 'Escape' })
+  expect(settings).toHaveFocus()
+  expect(range).not.toBeVisible()
+})
+
+test('a late song start cannot close a reopened search or steal its focus', async () => {
+  let finish!: () => void
+  const playback = new Promise<void>(resolve => { finish = resolve })
+  const audio: any = {
+    snapshot: { ...snap, results: [{ id: '1', title: 'Ocean', artist: 'Artist' }] },
+    session: { playTrack: () => playback, snapshot: () => ({ playing: true }) },
+  }
+  render(<SoundPlayer audio={audio} enabled onEnabled={jest.fn()} reducedMotion={false} onReducedMotion={jest.fn()} />)
+  fireEvent.click(screen.getByText('Choose a song'))
+  fireEvent.click(screen.getByText('Ocean'))
+  fireEvent.click(screen.getByLabelText('Close song search'))
+  fireEvent.click(screen.getByText('Choose a song'))
+  const search = screen.getByPlaceholderText('Song or artist…')
+  fireEvent.change(search, { target: { value: 'Another' } })
+  await act(async () => { finish(); await playback })
+  expect(search).toHaveFocus()
+  expect(search).toHaveValue('Another')
+})

@@ -292,3 +292,31 @@ test('a hidden editor cannot begin a public write, even on a quick round trip', 
   await expect(pending).rejects.toThrow(/changed/)
   expect(visualizer).not.toHaveBeenCalled()
 })
+
+test('leaving while the public photo uploads pauses the visualizer record and page', async () => {
+  const image = { naturalWidth: 10, naturalHeight: 10, decode: async () => {} }
+  jest.spyOn(window, 'Image').mockImplementation(() => image as unknown as HTMLImageElement)
+  jest.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage: jest.fn() } as unknown as CanvasRenderingContext2D)
+  jest.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(callback => {
+    callback({ type: 'image/webp', size: 1, arrayBuffer: async () => new ArrayBuffer(1) } as Blob)
+  })
+  let finish!: () => void
+  const uploadBlob = jest.fn(() => new Promise(resolve => {
+    finish = () => resolve({ data: { blob: 'uploaded' } })
+  }))
+  const createRecord = jest.fn(async ({ repo, collection, rkey }) => ({
+    data: { uri: `at://${repo}/${collection}/${rkey}`, cid: 'confirmed' },
+  }))
+  const account = { did, agent: { assertDid: did, uploadBlob, com: { atproto: { repo: { createRecord } } } } } as unknown as AtprotoSession
+  const { result, rerender } = renderHook((active: boolean) => useMusicPublish(account, fixture(), active), { initialProps: true })
+  const pending = result.current.publish()
+  await waitFor(() => expect(uploadBlob).toHaveBeenCalledTimes(1))
+  rerender(false)
+  rerender(true)
+  await act(async () => {
+    finish()
+    await expect(pending).rejects.toThrow(/paused/)
+  })
+  expect(createRecord).not.toHaveBeenCalled()
+  expect(result.current.url).toBeUndefined()
+})

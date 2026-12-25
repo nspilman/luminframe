@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useSyncExternalStore } from 'react'
 import { ApplicationContext } from '@/application/ApplicationContext'
 import { EffectRegistry } from '@/types/shader'
-import { useCustomEffects, CustomEffectEntry } from './useCustomEffects'
+import { useCustomEffects, CustomEffectEntry, type CustomEffectsState } from './useCustomEffects'
 import { useDraftEffects } from './useDraftEffects'
 import { useLocalEffects } from './useLocalEffects'
 import { useFollowedCollections } from './useFollowedCollections'
@@ -50,7 +50,7 @@ export interface EffectRegistryState {
   officialStatus: 'idle' | 'snapshot' | 'loaded' | 'failed'
   ready: boolean
   /** Published records that failed the pipeline — the creator's fix list. */
-  publishedSkipped: Array<{ uri: string; reasons: string[] }>
+  publishedSkipped: CustomEffectsState['skipped']
   /** Re-fetch the published effects (after a publish or delete). */
   refreshPublished: () => void
 }

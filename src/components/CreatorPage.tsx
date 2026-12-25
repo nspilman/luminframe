@@ -16,14 +16,14 @@ import { useDraftValidation } from '@/hooks/useDraftValidation'
 import { useEffectPreview } from '@/hooks/useEffectPreview'
 import { useRecordPublish } from '@/hooks/useRecordPublish'
 import { putEffectRecord } from '@/infrastructure/atproto/effectPublish'
-import { CustomEffectEntry, buildCustomEffectEntries } from '@/hooks/useCustomEffects'
+import { CustomEffectEntry, buildCustomEffectEntries, type CustomEffectsState } from '@/hooks/useCustomEffects'
 import { useUrlParamAction } from '@/hooks/useUrlParamAction'
 import { fetchRecordByUri } from '@/infrastructure/atproto/repoRecords'
 import { EffectDefinition } from '@/effects-contract'
 import { AtprotoSession } from '@/hooks/useAtprotoSession'
 import { useLuminframeDelete } from '@/hooks/useLuminframeDelete'
 import { parseAtUri } from '@/infrastructure/atproto/luminframeFeed'
-import { EFFECT_SLUG_PATTERN } from '@/effects-contract'
+import { EFFECT_COLLECTION, EFFECT_SLUG_PATTERN } from '@/effects-contract'
 import { REMIX_EFFECT_PARAM } from '@/lib/galleryRoute'
 import { defFromDraft, remixSlug } from '@/lib/effectDrafts'
 import { bodyLinesFromCompileLog } from '@/lib/effectDraftValidation'
@@ -108,7 +108,7 @@ type CreatorPageProps = {
   /** The user's published effects (at:// entries from the registry). */
   published: readonly CustomEffectEntry[]
   /** Published records that failed the pipeline, with their named reasons. */
-  publishedSkipped: readonly { uri: string; reasons: string[] }[]
+  publishedSkipped: Readonly<CustomEffectsState['skipped']>
   /** Re-fetch published effects after a publish or delete. */
   refreshPublished: () => void
 }
@@ -124,15 +124,21 @@ export function CreatorPage({
   // Publishing: slug is the rkey, so a slug the user has already published
   // means this publish updates that record in place.
   const publishedSlugs = useMemo(
-    () => published.map((e) => parseAtUri(e.key)?.rkey).filter((r): r is string => !!r),
-    [published]
+    () => [...published.map(e => e.key), ...publishedSkipped.map(e => e.uri)]
+      .map(uri => parseAtUri(uri)?.rkey).filter((r): r is string => !!r),
+    [published, publishedSkipped]
   )
   const agent = session.status === 'signed-in' ? session.agent : null
   const {
     state: publishState,
     publish,
     reset: resetPublish,
-  } = useRecordPublish(agent, putEffectRecord, refreshPublished)
+  } = useRecordPublish<EffectDefinition>(agent, (writer, slug, definition) => {
+    const uri = `at://${writer.assertDid}/${EFFECT_COLLECTION}/${slug}`
+    const entry = published.find(e => e.key === uri)
+    const skipped = publishedSkipped.find(e => e.uri === uri)
+    return putEffectRecord(writer, slug, definition, entry?.cid ?? skipped?.cid ?? null)
+  }, refreshPublished)
 
   const [trial, setTuning] = useState<ShaderInputVars>({})
   const resetTrial = useCallback(() => {
@@ -141,7 +147,7 @@ export function CreatorPage({
   }, [resetPublish])
   const {
     drafts, current, selectedSlug, updateDraft, newDraft, selectDraft, removeDraft, seedDraft,
-    saveCurrent, saveError, discardChanges, invalidJson, parameterJson, editParameterJson,
+    saveCurrent, saveError, conflict, saveCopy, discardChanges, invalidJson, parameterJson, editParameterJson,
   } = useWorkingDraft(resetPublish, resetTrial)
   const [remixError, setRemixError] = useState('')
 
@@ -225,7 +231,7 @@ export function CreatorPage({
 
   // Managing what's already published: edit seeds a draft under the record's
   // rkey (so publishing the edit updates in place), delete retracts it.
-  const deleteRecord = useLuminframeDelete(agent)
+  const deleteRecord = useLuminframeDelete(agent, EFFECT_COLLECTION)
   const editPublished = useCallback(
     (key: string) => {
       const entry = published.find((e) => e.key === key)
@@ -264,9 +270,12 @@ export function CreatorPage({
   )
 
   const deletePublished = useCallback(
-    async (uri: string) => {
-      await deleteRecord(uri)
-      refreshPublished()
+    async (uri: string, cid: string) => {
+      try {
+        await deleteRecord(uri, cid)
+      } finally {
+        refreshPublished()
+      }
     },
     [deleteRecord, refreshPublished]
   )
@@ -311,6 +320,7 @@ export function CreatorPage({
         {saveError && (
           <p role="alert" className="text-sm text-red-300">
             {saveError}{' '}
+            {conflict && <button type="button" className="mr-2 underline" onClick={saveCopy}>Save a separate draft</button>}
             <button type="button" className="underline" onClick={discardChanges}>Discard unsaved changes</button>
           </p>
         )}
@@ -333,7 +343,7 @@ export function CreatorPage({
           onDelete={removeDraft}
         />
         <PublishedListPanel
-          published={published.map((e) => ({ key: e.key, name: e.effect.name }))}
+          published={published.map((e) => ({ key: e.key, cid: e.cid, name: e.effect.name }))}
           skipped={publishedSkipped}
           onEdit={editPublished}
           onDelete={deletePublished}
@@ -480,7 +490,10 @@ export function CreatorPage({
                   <p className="break-all text-xs text-emerald-400/80">Published: {publishState.uri}</p>
                 )}
                 {publishState.phase === 'error' && (
-                  <p className="break-all text-xs text-red-400">{publishState.message}</p>
+                  <p role="alert" className="break-all text-xs text-red-400">
+                    {publishState.message}{' '}
+                    <button type="button" className="underline" onClick={refreshPublished}>Refresh published effects</button>
+                  </p>
                 )}
               </>
             )}

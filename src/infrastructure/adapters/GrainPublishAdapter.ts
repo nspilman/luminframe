@@ -46,13 +46,15 @@ export class GrainPublishAdapter implements PublishPort {
 
   constructor(private readonly agent: Agent) {}
 
-  async publishImage(input: PublishImageInput): Promise<PublishResult> {
+  async publishImage(input: PublishImageInput, beforeWrite?: () => void): Promise<PublishResult> {
     const { createdAt, id } = input.delivery
     const receipts = this.receipts.get(input) ?? {}
     this.receipts.set(input, receipts)
 
     if (!receipts.photo) {
+      beforeWrite?.()
       const upload = await this.agent.uploadBlob(input.bytes, { encoding: input.mimeType })
+      beforeWrite?.()
       receipts.photo = await createOnce(this.agent, 'social.grain.photo', id, buildGrainPhotoRecord({
         blob: upload.data.blob,
         aspectRatio: input.aspectRatio,
@@ -61,6 +63,7 @@ export class GrainPublishAdapter implements PublishPort {
       }))
     }
     if (!receipts.gallery) {
+      beforeWrite?.()
       const caption = (input.caption ?? '').trim()
       const { text, facet } = appendAttribution(caption)
       receipts.gallery = await createOnce(this.agent, 'social.grain.gallery', id, buildGrainGalleryRecord({
@@ -70,6 +73,7 @@ export class GrainPublishAdapter implements PublishPort {
         createdAt,
       }))
     }
+    beforeWrite?.()
     await createOnce(this.agent, 'social.grain.gallery.item', id, buildGrainItemRecord({
       gallery: receipts.gallery.uri,
       item: receipts.photo.uri,

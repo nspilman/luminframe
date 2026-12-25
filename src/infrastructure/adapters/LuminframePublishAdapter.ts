@@ -37,9 +37,10 @@ export class LuminframePublishAdapter implements PublishPort {
 
   constructor(private readonly agent: Agent) {}
 
-  private async prepare(input: PublishImageInput): Promise<LuminframeImageRecord> {
+  private async prepare(input: PublishImageInput, beforeWrite?: () => void): Promise<LuminframeImageRecord> {
 
     // 1. Upload the encoded image to the user's PDS, yielding a blob ref.
+    beforeWrite?.()
     const upload = await this.agent.uploadBlob(input.bytes, {
       encoding: input.mimeType,
     })
@@ -51,6 +52,7 @@ export class LuminframePublishAdapter implements PublishPort {
     // still-only record instead of failing the save.
     let videoBlob: BlobRef | undefined
     if (input.video) {
+      beforeWrite?.()
       try {
         const videoUpload = await this.agent.uploadBlob(input.video.bytes, {
           encoding: input.video.mimeType,
@@ -74,10 +76,11 @@ export class LuminframePublishAdapter implements PublishPort {
     })
   }
 
-  async publishImage(input: PublishImageInput): Promise<PublishResult> {
-    const record = this.prepared.get(input) ?? await this.prepare(input)
+  async publishImage(input: PublishImageInput, beforeWrite?: () => void): Promise<PublishResult> {
+    const record = this.prepared.get(input) ?? await this.prepare(input, beforeWrite)
     const write = async (value: LuminframeImageRecord) => {
       this.prepared.set(input, value)
+      beforeWrite?.()
       const result = await createOnce(this.agent, LUMINFRAME_IMAGE_COLLECTION, input.delivery.id, value)
       return { ...result, videoSaved: !!value.video }
     }

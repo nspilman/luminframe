@@ -102,8 +102,7 @@ export function ImageDetail({ editorMode, image, canDelete, onDelete, permalinkT
     } catch (err) {
       setDeleting(false)
       setConfirming(false)
-      setDeleteError('Couldn’t delete. Please try again.')
-      console.error('Delete failed:', err)
+      setDeleteError(err instanceof Error ? err.message : 'Could not confirm deletion. Reload to check the image.')
     }
   }
 
@@ -317,7 +316,7 @@ export function ImageDetail({ editorMode, image, canDelete, onDelete, permalinkT
                   Delete
                 </button>
               )}
-              {deleteError && <p className="mt-2 text-xs text-red-400">{deleteError}</p>}
+              {deleteError && <p role="alert" className="mt-2 text-xs text-red-400">{deleteError}</p>}
             </div>
           )}
         </div>

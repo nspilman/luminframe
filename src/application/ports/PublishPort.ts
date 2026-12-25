@@ -49,10 +49,8 @@ export interface PublishResult {
   cid: string
 }
 
-/**
- * A destination an image can be published to. Today this is Bluesky; Grain (and
- * anything else) slots in as another adapter behind the same method.
- */
+/** Check authorization before every upload or record. Keep receipts for writes
+ * already sent, even when the next check throws. */
 export interface PublishPort {
-  publishImage(input: PublishImageInput): Promise<PublishResult>
+  publishImage(input: PublishImageInput, beforeWrite?: () => void): Promise<PublishResult>
 }

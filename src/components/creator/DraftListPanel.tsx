@@ -8,7 +8,7 @@ type DraftListPanelProps = {
   selectedSlug: string | null
   onSelect: (slug: string) => void
   onNew: () => void
-  onDelete: (slug: string) => void
+  onDelete: (slug: string) => boolean
 }
 
 /**
@@ -17,6 +17,7 @@ type DraftListPanelProps = {
  * click arms it, the second commits, anything else disarms.
  */
 export function DraftListPanel({ drafts, selectedSlug, onSelect, onNew, onDelete }: DraftListPanelProps) {
+  const [failed, setFailed] = useState(false)
   const [confirming, setConfirming] = useState<string | null>(null)
 
   return (
@@ -28,6 +29,12 @@ export function DraftListPanel({ drafts, selectedSlug, onSelect, onNew, onDelete
           New
         </Button>
       </div>
+      {failed && (
+        <p role="alert" className="text-xs text-red-400">
+          Could not delete this draft. Check the latest list and try again.{' '}
+          <button className="underline" onClick={() => setFailed(false)}>Dismiss</button>
+        </p>
+      )}
       {drafts.length === 0 ? (
         <p className="px-1 text-xs text-zinc-500">Nothing yet — start one.</p>
       ) : (
@@ -51,7 +58,7 @@ export function DraftListPanel({ drafts, selectedSlug, onSelect, onNew, onDelete
                   type="button"
                   onClick={() => {
                     setConfirming(null)
-                    onDelete(draft.slug)
+                    setFailed(!onDelete(draft.slug))
                   }}
                   onBlur={() => setConfirming(null)}
                   className="shrink-0 rounded px-2 py-1 text-xs text-red-400 hover:bg-red-500/10"

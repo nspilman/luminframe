@@ -15,6 +15,7 @@ import { EffectKey, ShaderEffect } from '@/types/shader'
 export interface CustomEffectEntry {
   /** The record's AT-URI — the key this effect lives under everywhere. */
   key: EffectKey
+  cid?: string
   effect: ShaderEffect
   /** The record's blurb, shown on the library card. */
   description?: string
@@ -26,7 +27,7 @@ export interface CustomEffectsState {
   status: 'idle' | 'loading' | 'loaded' | 'failed'
   entries: CustomEffectEntry[]
   /** Records that failed the pipeline, with their named reasons — the author's fix list. */
-  skipped: Array<{ uri: string; reasons: string[] }>
+  skipped: Array<{ uri: string; cid?: string; reasons: string[] }>
 }
 
 /**
@@ -40,23 +41,24 @@ export interface CustomEffectsState {
 export function buildCustomEffectEntries(
   records: RawEffectRecord[],
   compile: (effect: ShaderEffect) => CompileCheck = checkEffectCompiles
-): { entries: CustomEffectEntry[]; skipped: Array<{ uri: string; reasons: string[] }> } {
+): Pick<CustomEffectsState, 'entries' | 'skipped'> {
   const entries: CustomEffectEntry[] = []
-  const skipped: Array<{ uri: string; reasons: string[] }> = []
+  const skipped: CustomEffectsState['skipped'] = []
   for (const record of records) {
     const parsed = parseEffectRecord(record.value)
     if (!parsed.ok) {
-      skipped.push({ uri: record.uri, reasons: parsed.errors })
+      skipped.push({ uri: record.uri, cid: record.cid, reasons: parsed.errors })
       continue
     }
     const effect = hydrateEffectDefinition(parsed.def)
     const check = compile(effect)
     if (check.status === 'failed') {
-      skipped.push({ uri: record.uri, reasons: [`GLSL failed to compile: ${check.log}`] })
+      skipped.push({ uri: record.uri, cid: record.cid, reasons: [`GLSL failed to compile: ${check.log}`] })
       continue
     }
     entries.push({
       key: record.uri,
+      cid: record.cid,
       effect,
       ...(parsed.def.description ? { description: parsed.def.description } : {}),
       def: parsed.def,

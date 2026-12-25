@@ -9,7 +9,7 @@ jest.mock('@/infrastructure/adapters/BlueskyPublishAdapter', () => ({
   BlueskyPublishAdapter: class { publishImage() {} },
 }))
 jest.mock('@/infrastructure/atproto/repoRecords', () => ({ readRecordByUri: jest.fn() }))
-const session = { agent: { assertDid: 'did:plc:test' }, handle: 'artist.test' } as unknown as AtprotoSession
+const session = { did: 'did:plc:test', agent: { assertDid: 'did:plc:test' }, handle: 'artist.test' } as unknown as AtprotoSession
 const receipt = { uri: 'at://did:plc:test/com.luminframe.image/test', cid: 'saved' }
 const still = { bytes: new Uint8Array([1]), mimeType: 'image/jpeg', aspectRatio: { width: 100, height: 100 } }
 const capture = jest.fn()
@@ -82,7 +82,7 @@ test('an edit changing during capture cannot publish mixed pixels and metadata',
 })
 
 test('account switches stop further writes without erasing a confirmed save', async () => {
-  const other = { agent: { assertDid: 'did:plc:other' } } as unknown as AtprotoSession
+  const other = { did: 'did:plc:other', agent: { assertDid: 'did:plc:other' } } as unknown as AtprotoSession
   const post = jest.spyOn(BlueskyPublishAdapter.prototype, 'publishImage')
   const grain = jest.spyOn(GrainPublishAdapter.prototype, 'publishImage')
   const { result, rerender } = renderHook((account) => usePublish(account, capture), { initialProps: session })
@@ -195,4 +195,95 @@ test('leaving and returning before a save finishes requires an explicit retry fo
   expect(save).toHaveBeenCalledTimes(1)
   expect(grain).toHaveBeenCalledTimes(1)
   expect(post).toHaveBeenCalledTimes(1)
+})
+
+test('leaving during an image upload stops the clip and record until a fresh submission', async () => {
+  const createRecord = jest.fn(async ({ repo, collection, rkey }) => ({
+    data: { uri: `at://${repo}/${collection}/${rkey}`, cid: 'post' },
+  }))
+  let finish!: () => void
+  const uploadBlob = jest.fn().mockImplementationOnce(() => new Promise(resolve => {
+    finish = () => resolve({ data: { blob: 'image' } })
+  })).mockResolvedValue({ data: { blob: 'image' } })
+  const account = {
+    did: 'did:plc:test', agent: { assertDid: 'did:plc:test', uploadBlob, com: { atproto: { repo: { createRecord } } } },
+  } as unknown as AtprotoSession
+  const encode = async () => ({ bytes: still.bytes, mimeType: 'video/mp4' as const, extension: 'mp4' as const })
+  capture.mockResolvedValue(still)
+  const { result, rerender } = renderHook(
+    (active: boolean) => usePublish(account, capture, undefined, encode, active), { initialProps: true })
+  const input = { ...publish, shareTo: [] }
+  let writing!: Promise<void>
+  await act(async () => { writing = result.current.publish(input) })
+  expect(uploadBlob).toHaveBeenCalledTimes(1)
+  rerender(false)
+  rerender(true)
+  await act(async () => { finish(); await writing })
+  expect(uploadBlob).toHaveBeenCalledTimes(1)
+  expect(createRecord).not.toHaveBeenCalled()
+  expect(result.current.error).toMatch(/paused/i)
+  await act(async () => { await result.current.publish(input) })
+  expect(createRecord).toHaveBeenCalledTimes(1)
+  expect(result.current.phase).toBe('success')
+})
+
+test('leaving mid-Grain delivery preserves the confirmed photo and pauses the gallery until retry', async () => {
+  capture.mockResolvedValue(still)
+  const save = jest.spyOn(LuminframePublishAdapter.prototype, 'publishImage').mockResolvedValue(receipt)
+  let finish!: () => void
+  const createRecord = jest.fn(async ({ repo, collection, rkey }) => {
+    if (collection === 'social.grain.photo') await new Promise<void>(resolve => { finish = resolve })
+    return { data: { uri: `at://${repo}/${collection}/${rkey}`, cid: 'confirmed' } }
+  })
+  const uploadBlob = jest.fn().mockResolvedValue({ data: { blob: 'photo' } })
+  const account = {
+    did: 'did:plc:test', agent: { assertDid: 'did:plc:test', uploadBlob, com: { atproto: { repo: { createRecord } } } },
+  } as unknown as AtprotoSession
+  const { result, rerender } = renderHook(
+    (active: boolean) => usePublish(account, capture, undefined, undefined, active), { initialProps: true })
+  let writing!: Promise<void>
+  await act(async () => { writing = result.current.publish({ ...publish, shareTo: ['grain'] }) })
+  expect(createRecord).toHaveBeenCalledTimes(1)
+  rerender(false)
+  rerender(true)
+  await act(async () => { finish(); await writing })
+  expect(createRecord).toHaveBeenCalledTimes(1)
+  await act(async () => { await result.current.retryFailed!() })
+  expect(save).toHaveBeenCalledTimes(1)
+  expect(uploadBlob).toHaveBeenCalledTimes(1)
+  expect(createRecord.mock.calls.map(([request]) => request.collection))
+    .toEqual(['social.grain.photo', 'social.grain.gallery', 'social.grain.gallery.item'])
+})
+
+test('a caption too long after adding the Bluesky credit stops before capture or any write', async () => {
+  const save = jest.spyOn(LuminframePublishAdapter.prototype, 'publishImage').mockResolvedValue(receipt)
+  const result = setup()
+  await act(async () => { await result.current.publish({ ...publish, caption: 'a'.repeat(300) }) })
+  expect(capture).not.toHaveBeenCalled()
+  expect(save).not.toHaveBeenCalled()
+  expect(result.current.error).toMatch(/Bluesky/)
+})
+
+test.each<[PublishEdit, RegExp]>([
+  [{ effects: Array(65).fill('wave') }, /64 visible effects/],
+  [{ effects: ['x'.repeat(129)] }, /effect key/i],
+  [{ effects: ['wave'], recipe: [{ type: 'wave', params: { text: 'é'.repeat(5000) } }] }, /settings for visible layer 1/i],
+])('a recipe outside the photo record limits stops before capture %#', async (edit, expected) => {
+  const save = jest.spyOn(LuminframePublishAdapter.prototype, 'publishImage').mockResolvedValue(receipt)
+  const result = setup(edit)
+  await act(async () => { await result.current.publish({ ...publish, shareTo: [] }) })
+  expect(result.current.error).toMatch(expected)
+  expect(capture).not.toHaveBeenCalled()
+  expect(save).not.toHaveBeenCalled()
+})
+
+test('an oversized clip stays local and the result discloses the still-only save', async () => {
+  const save = jest.spyOn(LuminframePublishAdapter.prototype, 'publishImage').mockResolvedValue(receipt)
+  const edit = { effects: ['wave'] }
+  const encode = async () => ({ bytes: new Uint8Array(5_000_001), mimeType: 'video/mp4', extension: 'mp4' })
+  capture.mockResolvedValue(still)
+  const { result } = renderHook(() => usePublish(session, capture, edit, encode))
+  await act(async () => { await result.current.publish({ ...publish, shareTo: [] }) })
+  expect(save.mock.calls[0][0].video === undefined).toBe(true)
+  expect(result.current.outcomes[0].stillOnly).toBe(true)
 })

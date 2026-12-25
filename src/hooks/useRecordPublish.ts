@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState, useEffect } from 'react'
+import { useCallback, useRef, useState, useLayoutEffect } from 'react'
 import { Agent } from '@atproto/api'
 
 /**
@@ -28,11 +28,12 @@ export function useRecordPublish<TDef>(
     revision.current++
     setState({ phase: busy.current ? 'publishing' : 'idle' })
   }, [])
-  useEffect(reset, [agent, reset])
+  useLayoutEffect(reset, [agent, reset])
+  const active = useRef<((slug: string, def: TDef) => Promise<void>) | null>(null)
 
   const publish = useCallback(
-    async (slug: string, def: TDef) => {
-      if (!agent || busy.current) return
+    async function send(slug: string, def: TDef) {
+      if (!agent || busy.current || active.current !== send) return
       busy.current = true
       const started = revision.current
       setState({ phase: 'publishing' })
@@ -50,7 +51,10 @@ export function useRecordPublish<TDef>(
     },
     [agent, put, onPublished]
   )
-
+  useLayoutEffect(() => {
+    active.current = publish
+    return () => { active.current = null }
+  }, [publish])
 
   return { state, publish, reset }
 }

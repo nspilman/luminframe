@@ -54,6 +54,8 @@ async function checkUpgrade(version: 1 | 2) {
     try { await store.saveComposition(old, project.updatedAt) } catch (error) {
       conflict = error instanceof ProjectConflict
     }
+    if (!await store.matchesSavedVersion(project.id, newer.updatedAt) || await store.matchesSavedVersion(project.id, project.updatedAt))
+      throw Error('Sign-in and Save disagree about the current version')
     const summary = (await store.listCompositions()).find(item => item.id === project.id)
     if (!conflict || summary?.name !== newer.name || (await store.loadComposition(project.id)).name !== newer.name)
       throw Error('Stale save replaced the newer document or its summary')

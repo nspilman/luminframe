@@ -18,7 +18,7 @@ interface GalleryPageProps {
   /** The signed-in user's DID, or null when signed out (gates the "mine" tab). */
   did: string | null
   /** Deletes one of the viewer's own records by AT-URI. */
-  onDeleteImage: (uri: string) => Promise<void>
+  onDeleteImage: (uri: string, cid: string) => Promise<void>
 }
 
 const TABS: { value: FeedTab; label: string }[] = [
@@ -141,13 +141,13 @@ export function GalleryPage({ editorMode, did, onDeleteImage }: GalleryPageProps
 
   // Records deleted this session, hidden optimistically so the grid updates the
   // instant a delete succeeds without a refetch.
-  const [removed, setRemoved] = useState<ReadonlySet<string>>(() => new Set())
+  const [removed, setRemoved] = useState<ReadonlyMap<string, string>>(() => new Map())
   const images = useMemo(
-    () => feed.images.filter((i) => !removed.has(i.uri)),
+    () => feed.images.filter((i) => removed.get(i.uri) !== i.cid),
     [feed.images, removed]
   )
   const requested = searchParams.get(IMAGE_PARAM)
-  const deleted = !!requested && removed.has(requested)
+  const deleted = !!requested && removed.has(requested) && !images.some(i => i.uri === requested)
   const { image: openImage, loading, retry } = useOpenImage(deleted ? null : requested, images)
 
   // An open image is a shareable address, so it carries that image's share card
@@ -217,9 +217,9 @@ export function GalleryPage({ editorMode, did, onDeleteImage }: GalleryPageProps
 
   // Delete propagates errors to the lightbox (which shows them); only on success
   // do we hide the record and close the viewer.
-  const handleDelete = async (uri: string) => {
-    await onDeleteImage(uri)
-    setRemoved((prev) => new Set(prev).add(uri))
+  const handleDelete = async ({ uri, cid }: LuminframeImageView) => {
+    await onDeleteImage(uri, cid)
+    setRemoved((prev) => new Map(prev).set(uri, cid))
   }
 
   // A slow delete may settle after the viewer moved to another image.
@@ -324,12 +324,12 @@ export function GalleryPage({ editorMode, did, onDeleteImage }: GalleryPageProps
 
       {openImage && (
         <ImageLightbox
-          key={openImage.uri + openImage.cid}
+          key={JSON.stringify([openImage.uri, openImage.cid, did])}
           editorMode={editorMode}
           image={openImage}
           onClose={closeLightbox}
           canDelete={!!did && openImage.did === did}
-          onDelete={() => handleDelete(openImage.uri)}
+          onDelete={() => handleDelete(openImage)}
         />
       )}
     </div>

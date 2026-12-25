@@ -48,15 +48,23 @@ export function SoundPlayer({
   reducedMotion: boolean
   onReducedMotion: (v: boolean) => void
 }) {
-  const [searchOpen, setSearchOpen] = useState(false)
+  const [panel, setPanel] = useState<'search' | 'settings' | null>(null)
+  const searchOpen = panel === 'search'
+  const selection = useRef(0)
+  const show = (next: typeof panel) => {
+    selection.current++
+    setPanel(next)
+  }
   const searchToggle = useRef<HTMLButtonElement>(null)
+  const settingsToggle = useRef<HTMLElement>(null)
   const closeSearch = () => {
-    setSearchOpen(false)
+    show(null)
     searchToggle.current?.focus()
   }
   useEffect(() => {
-    if (!enabled) setSearchOpen(false)
-  }, [enabled])
+    if (!enabled || viewOnly) setPanel(null)
+    return () => { selection.current++ }
+  }, [enabled, viewOnly])
   const [query, setQuery] = useState('')
   const { snapshot: s, session } = audio
   return (
@@ -84,7 +92,7 @@ export function SoundPlayer({
               aria-expanded={searchOpen}
               ref={searchToggle}
               className="lf-sound-now"
-              onClick={() => setSearchOpen(!searchOpen)}
+              onClick={() => show(searchOpen ? null : 'search')}
             >
               <strong>{s.title || 'Choose a song'}</strong>
               <span>
@@ -134,6 +142,7 @@ export function SoundPlayer({
           <form
             onSubmit={(e) => {
               e.preventDefault()
+              selection.current++
               session.search(query)
             }}
           >
@@ -145,7 +154,10 @@ export function SoundPlayer({
                 value={query}
                 maxLength={100}
                 placeholder="Song or artist…"
-                onChange={(e) => setQuery(e.target.value)}
+                onChange={(e) => {
+                  selection.current++
+                  setQuery(e.target.value)
+                }}
               />
               <button disabled={s.searching} type="submit">
                 {s.searching ? 'Searching…' : 'Search'}
@@ -159,8 +171,9 @@ export function SoundPlayer({
                 <button
                   key={track.id}
                   onClick={async () => {
+                    const request = ++selection.current
                     await session.playTrack(track.id)
-                    if (session.snapshot().playing) closeSearch()
+                    if (request === selection.current && session.snapshot().playing) closeSearch()
                   }}
                 >
                   <Play size={12} />
@@ -220,8 +233,16 @@ export function SoundPlayer({
                   error: 'Playback unavailable',
                 }[s.status]}
           </span>
-          <details className="lf-sound-advanced">
-            <summary>Listening settings</summary>
+          <details className="lf-sound-advanced" open={panel === 'settings'} onKeyDown={event => {
+            if (event.key !== 'Escape' || panel !== 'settings') return
+            event.preventDefault()
+            show(null)
+            settingsToggle.current?.focus()
+          }}>
+            <summary ref={settingsToggle} onClick={event => {
+              event.preventDefault()
+              show(panel === 'settings' ? null : 'settings')
+            }}>Listening settings</summary>
             <div className="lf-sound-diagnostics">
               {!viewOnly && (
                 <>

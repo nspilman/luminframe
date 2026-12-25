@@ -35,3 +35,24 @@ test('a lost post can be confirmed on retry even when the mentioned handle chang
   expect(uploadBlob).toHaveBeenCalledTimes(1)
   expect(createRecord.mock.calls[1]).toEqual(createRecord.mock.calls[0])
 })
+
+test('leaving while a mention resolves prevents the post from starting', async () => {
+  const input = {
+    delivery: { id: 'post', createdAt: '2026-01-01T00:00:00Z' },
+    bytes: new Uint8Array([1]), mimeType: 'image/jpeg', alt: 'A photo', caption: '@artist.test',
+    aspectRatio: { width: 32, height: 32 },
+  }
+  const uploadBlob = jest.fn().mockResolvedValue({ data: { blob: 'image' } })
+  const createRecord = jest.fn()
+  const adapter = new BlueskyPublishAdapter({
+    assertDid: 'did:plc:test', uploadBlob, com: { atproto: { repo: { createRecord } } },
+  } as unknown as Agent)
+  let active = true
+  mockResolve.mockReset().mockImplementationOnce(() => {
+    active = false
+    return 'did:plc:artist'
+  })
+  await expect(adapter.publishImage(input, () => { if (!active) throw Error('paused') })).rejects.toThrow('paused')
+  expect(uploadBlob).toHaveBeenCalledTimes(1)
+  expect(createRecord).not.toHaveBeenCalled()
+})

@@ -3,24 +3,28 @@ import type { StoredDraft } from './effectDrafts'
 // One unfinished authoring form per tab. This is deliberately separate from the
 // list of usable drafts so a duplicate slug cannot overwrite another shader.
 const key = 'luminframe:unfinished-effect'
-let pending: StoredDraft | null = null
+type Recovery = { draft: StoredDraft; baseline: StoredDraft | null }
+let pending: Recovery | null = null
 
-export function rememberUnfinished(draft: StoredDraft | null) {
-  pending = draft
+export function rememberUnfinished(draft: StoredDraft | null, baseline: StoredDraft | null = null) {
+  pending = draft ? { draft, baseline } : null
   try {
-    if (draft) sessionStorage.setItem(key, JSON.stringify(draft))
+    if (draft) sessionStorage.setItem(key, JSON.stringify(pending))
     else sessionStorage.removeItem(key)
   } catch {
     // Keep it available across client-side navigation if storage is full.
   }
 }
 
-export function unfinishedDraft(): StoredDraft | null {
+export function unfinishedDraft(): Recovery | null {
   if (pending) return pending
   try {
     const value = JSON.parse(sessionStorage.getItem(key) ?? 'null')
-    if (value && typeof value.slug === 'string' && typeof value.body === 'string' &&
-        typeof value.name === 'string' && Array.isArray(value.params)) return value
+    // Legacy buffers cannot prove which saved draft they branched from.
+    const draft = value?.draft ?? value
+    if (draft && typeof draft.slug === 'string' && typeof draft.body === 'string' &&
+        typeof draft.name === 'string' && Array.isArray(draft.params))
+      return { draft, baseline: value.baseline ?? null }
   } catch { /* A damaged temporary copy cannot replace a saved draft. */ }
   return null
 }

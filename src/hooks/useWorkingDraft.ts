@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { parseParamsJson, type EffectDefinition } from '@/effects-contract'
 import { unfinishedDraft, rememberUnfinished, rememberParameters, unfinishedParameters } from '@/lib/draftRecovery'
-import { deleteDraft, draftEffectKey, loadDrafts, saveDraft, type StoredDraft } from '@/lib/effectDrafts'
+import { deleteDraft, DraftConflict, draftEffectKey, loadDrafts, remixSlug, saveDraft, type StoredDraft } from '@/lib/effectDrafts'
 
 const SAVE_DEBOUNCE_MS = 500
 
@@ -34,7 +34,7 @@ export function useWorkingDraft(onEdit: () => void, onSwitch: () => void) {
   const [recovery] = useState(unfinishedDraft)
   const [buffer] = useState(unfinishedParameters)
   const [current, setCurrent] = useState<StoredDraft | null>(() =>
-    recovery ?? drafts.find((d) => (d.id ?? d.slug) === buffer?.id) ?? drafts[0] ?? null)
+    recovery?.draft ?? drafts.find((d) => (d.id ?? d.slug) === buffer?.id) ?? drafts[0] ?? null)
   const [parameterJson, setParameterJson] = useState<{ text: string; errors: string[] } | null>(() => {
     if (!buffer || !current || (current.id ?? current.slug) !== buffer.id) return null
     return { text: buffer.text, errors: parseParamsJson(buffer.text).errors }
@@ -46,23 +46,32 @@ export function useWorkingDraft(onEdit: () => void, onSwitch: () => void) {
   }, [])
 
   const [saveError, setSaveError] = useState('')
+  const [conflict, setConflict] = useState(false)
+  const baseline = useRef(recovery ? recovery.baseline : current)
   const selectedSlug = drafts.find((draft) =>
     (draft.id ?? draft.slug) === (current?.id ?? current?.slug))?.slug ?? null
   const persist = useCallback((draft: StoredDraft) => {
-    if (!saveDraft({ ...draft, updatedAt: new Date().toISOString() })) {
-      rememberUnfinished(draft)
-      setSaveError('Draft not saved. Use a unique non-empty slug and check browser storage.')
+    try {
+      if (!saveDraft({ ...draft, updatedAt: new Date().toISOString() }, baseline.current))
+        throw Error('Draft not saved. Use a unique non-empty slug and check browser storage.')
+      const saved = loadDrafts()
+      const latest = saved.find(d => (d.id ?? d.slug) === (draft.id ?? draft.slug))
+      if (!latest) throw Error('Could not verify the saved draft. Check browser storage.')
+      baseline.current = latest
+      setDrafts(saved)
+      rememberUnfinished(null)
+      setSaveError('')
+      setConflict(false)
+      return draftEffectKey(latest)
+    } catch (error) {
+      rememberUnfinished(draft, baseline.current)
+      setConflict(error instanceof DraftConflict)
+      setSaveError(error instanceof Error ? error.message : 'Draft not saved.')
       return false
     }
-    rememberUnfinished(null)
-    setSaveError('')
-    const saved = loadDrafts()
-    setDrafts(saved)
-    const latest = saved.find((d) => (d.id ?? d.slug) === (draft.id ?? draft.slug))
-    return latest && draftEffectKey(latest)
   }, [])
 
-  const pendingSaveRef = useRef<StoredDraft | null>(recovery)
+  const pendingSaveRef = useRef<StoredDraft | null>(recovery?.draft ?? null)
   useEffect(() => {
     if (!pendingSaveRef.current) return
     const draft = pendingSaveRef.current
@@ -131,6 +140,7 @@ export function useWorkingDraft(onEdit: () => void, onSwitch: () => void) {
       if (!canSwitch()) return
       const draft = loadDrafts().find((d) => d.slug === slug)
       if (!draft) return
+      baseline.current = draft
       setCurrent(draft)
       closeParameters()
       onSwitch()
@@ -141,6 +151,7 @@ export function useWorkingDraft(onEdit: () => void, onSwitch: () => void) {
   const newDraft = useCallback(() => {
     if (!canSwitch()) return
     const draft = freshDraft(loadDrafts())
+    baseline.current = null
     setCurrent(draft)
     closeParameters()
     onSwitch()
@@ -148,9 +159,10 @@ export function useWorkingDraft(onEdit: () => void, onSwitch: () => void) {
   }, [persist, onSwitch, canSwitch, closeParameters])
 
   const removeDraft = useCallback((slug: string) => {
-    if (!deleteDraft(slug)) {
-      setSaveError('Could not delete this draft.')
-      return
+    const expected = drafts.find(d => d.slug === slug)
+    if (!expected || !deleteDraft(slug, expected)) {
+      setDrafts(loadDrafts())
+      return false
     }
     setDrafts(loadDrafts())
     if (selectedSlug === slug) {
@@ -159,9 +171,12 @@ export function useWorkingDraft(onEdit: () => void, onSwitch: () => void) {
       setSaveError('')
       closeParameters()
       onSwitch()
+      baseline.current = null
+      setConflict(false)
       setCurrent(null)
     }
-  }, [onSwitch, closeParameters, selectedSlug])
+    return true
+  }, [drafts, onSwitch, closeParameters, selectedSlug])
 
   // Open a published definition as the working draft. The slug is the caller's
   // decision and it is the whole difference between the two ways in: editing
@@ -173,6 +188,7 @@ export function useWorkingDraft(onEdit: () => void, onSwitch: () => void) {
       if (!canSwitch()) return
       const existing = loadDrafts().find((d) => d.slug === slug)
       if (existing && !window.confirm('Replace the existing local draft with the published version?')) return
+      baseline.current = existing ?? null
       const draft: StoredDraft = {
         id: existing?.id ?? existing?.slug ?? crypto.randomUUID(),
         slug,
@@ -194,13 +210,29 @@ export function useWorkingDraft(onEdit: () => void, onSwitch: () => void) {
   const saveCurrent = () => {
     if (!current || invalidJson) return
     const key = persist(current)
-    if (key) pendingSaveRef.current = null
+    pendingSaveRef.current = key ? null : current
     return key || undefined
+  }
+
+  const saveCopy = () => {
+    if (!current) return
+    const id = crypto.randomUUID()
+    const slug = remixSlug(current.slug, [...loadDrafts().map(d => d.slug), current.slug])
+    const copy = { ...current, id, slug, revision: undefined }
+    baseline.current = null
+    if (invalidJson && parameterJson) rememberParameters({ id, text: parameterJson.text })
+    setCurrent(copy)
+    pendingSaveRef.current = persist(copy) ? null : copy
+    onEdit()
   }
 
   const discardChanges = () => {
     if (!window.confirm('Discard these unsaved changes? The last saved draft will be kept.')) return
-    const previous = loadDrafts().find(d => d.slug === selectedSlug)
+    const saved = loadDrafts()
+    const previous = saved.find(d => (d.id ?? d.slug) === (current?.id ?? current?.slug))
+    setDrafts(saved)
+    baseline.current = previous ?? null
+    setConflict(false)
     pendingSaveRef.current = null
     rememberUnfinished(null)
     setSaveError('')
@@ -211,6 +243,6 @@ export function useWorkingDraft(onEdit: () => void, onSwitch: () => void) {
 
   return {
     drafts, current, selectedSlug, updateDraft, newDraft, selectDraft, removeDraft, seedDraft,
-    saveCurrent, saveError, discardChanges, invalidJson, parameterJson, editParameterJson,
+    saveCurrent, saveError, conflict, saveCopy, discardChanges, invalidJson, parameterJson, editParameterJson,
   }
 }

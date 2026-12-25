@@ -24,15 +24,17 @@ export class BlueskyPublishAdapter implements PublishPort {
 
   constructor(private readonly agent: Agent) {}
 
-  async publishImage(input: PublishImageInput): Promise<PublishResult> {
-    const record = this.prepared.get(input) ?? await this.prepare(input)
+  async publishImage(input: PublishImageInput, beforeWrite?: () => void): Promise<PublishResult> {
+    const record = this.prepared.get(input) ?? await this.prepare(input, beforeWrite)
     this.prepared.set(input, record)
+    beforeWrite?.()
     return createOnce(this.agent, 'app.bsky.feed.post', input.delivery.id, record)
   }
 
-  private async prepare(input: PublishImageInput) {
+  private async prepare(input: PublishImageInput, beforeWrite?: () => void) {
     const { AppBskyFeedPost, RichText } = await import('@atproto/api')
     // 1. Upload the encoded image to the user's PDS, yielding a blob ref.
+    beforeWrite?.()
     const upload = await this.agent.uploadBlob(input.bytes, {
       encoding: input.mimeType,
     })
@@ -43,6 +45,7 @@ export class BlueskyPublishAdapter implements PublishPort {
     //    just keep whatever was detected rather than block the publish.
     const caption = (input.caption ?? '').trim()
     const richText = new RichText({ text: caption })
+    beforeWrite?.()
     try {
       await richText.detectFacets(this.agent)
     } catch {

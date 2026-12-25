@@ -12,6 +12,7 @@ import { browserOnlyEffectKey, browserOnlySlug } from '@/lib/shaders/publishabil
 import { StrongRef } from '@/types/atproto'
 import { RecipeStep } from '@/types/recipe'
 import { AnimationEncoding } from '@/lib/encodeAnimation'
+import { maxClipBytes, publishTextError, recipeError } from '@/lib/photoPublication'
 
 export type { PublishTarget, ShareTarget } from '@/lib/publishUrls'
 
@@ -71,6 +72,7 @@ export interface Publisher extends PublishState {
 
 const EMPTY_EDIT: PublishEdit = { effects: [] }
 const IDLE: PublishState = { phase: 'idle', outcomes: [], error: null }
+class PublishingPaused extends Error {}
 
 interface Attempt {
   owner: string
@@ -101,36 +103,39 @@ export function usePublish(
   const busy = useRef(false)
   // Only the committed editor can start another write. A delayed save can
   // still yield a receipt, but it cannot authorize new posts after a switch.
-  const context = useMemo(() => ({ agent: session.agent, edit, active }), [session.agent, edit, active])
+  const context = useMemo(() => ({ agent: session.agent, did: session.did, edit, active }), [session.agent, session.did, edit, active])
   const latest = useRef<{ context: typeof context; outcomes: PublishOutcome[] } | null>(null)
   useLayoutEffect(() => {
     latest.current = context.active ? { context, outcomes: state.outcomes } : null
     return () => { latest.current = null }
   }, [context, state.outcomes])
+  const beforeWrite = useCallback(() => {
+    if (latest.current?.context !== context || !context.agent || context.agent.assertDid !== context.did)
+      throw new PublishingPaused()
+  }, [context])
   const patch = useCallback((target: PublishTarget, next: Partial<PublishOutcome>) =>
     setState(prev => ({
       ...prev,
       outcomes: prev.outcomes.map(row => row.target === target ? { ...row, ...next } : row),
     })), [])
   const share = useCallback(async (job: Attempt, targets: ShareTarget[]) => {
-    const agent = session.agent
     await Promise.all(targets.map(async target => {
       patch(target, { status: 'active' })
       try {
-        if (!agent || !adapters || latest.current?.context !== context || job.owner !== agent.assertDid)
-          throw Error('The photo or account changed.')
-        const res = job.confirmed[target] ??= await adapters[target].publishImage(job.input)
+        beforeWrite()
+        if (!adapters || job.owner !== context.did) throw new PublishingPaused()
+        const res = job.confirmed[target] ??= await adapters[target].publishImage(job.input, beforeWrite)
         patch(target, { status: 'ok', url: publicUrlFor(target, res.uri, session.handle) })
       } catch {
         patch(target, { status: 'failed', url: null })
       }
     }))
     setState(prev => ({ ...prev, phase: 'success' }))
-  }, [session.agent, session.handle, adapters, patch, context])
+  }, [session.handle, adapters, patch, context, beforeWrite])
 
   // Bind the selected destinations and the payload to the same delivery.
   const delivery = attempt.current
-  const previous = delivery && (delivery.edit !== edit || delivery.owner !== session.agent?.assertDid)
+  const previous = delivery && (delivery.edit !== edit || delivery.owner !== session.did)
   const retryFailed = async () => {
     if (!delivery || previous || busy.current || attempt.current !== delivery) return
     if (latest.current?.context !== context || latest.current.outcomes !== state.outcomes) return
@@ -145,11 +150,13 @@ export function usePublish(
   const publish = useCallback(
     async ({ alt, caption, shareTo }: PublishInput) => {
       if (busy.current || latest.current?.context !== context) return
-      if (edit.publicationError) {
-        setState({ phase: 'error', outcomes: [], error: edit.publicationError })
+      const problem = edit.publicationError || recipeError(edit.effects, edit.recipe) ||
+        publishTextError(alt, caption, shareTo.includes('bluesky'))
+      if (problem) {
+        setState({ phase: 'error', outcomes: [], error: problem })
         return
       }
-      if (!session.agent || !adapters) {
+      if (!session.agent || !adapters || session.agent.assertDid !== session.did) {
         setState({ phase: 'error', outcomes: [], error: 'Sign in first.' })
         return
       }
@@ -202,7 +209,7 @@ export function usePublish(
               ...still,
               delivery: { id: TID.nextStr(), createdAt: new Date().toISOString() },
               alt, caption,
-              video: animation?.mimeType === 'video/mp4'
+              video: animation?.mimeType === 'video/mp4' && animation.bytes.byteLength <= maxClipBytes
                 ? { bytes: animation.bytes, mimeType: 'video/mp4' } : undefined,
               effects: edit.effects,
               recipe: edit.recipe,
@@ -212,12 +219,16 @@ export function usePublish(
           attempt.current = job
         }
         saving = true
-        const save = job.confirmed.luminframe ??= await adapters.luminframe.publishImage(job.input)
+        const save = job.confirmed.luminframe ??= await adapters.luminframe.publishImage(job.input, beforeWrite)
         patch('luminframe', {
           status: 'ok', url: toLuminframeUrl(save.uri), stillOnly: job.animated && !save.videoSaved,
         })
         await share(job, targets)
       } catch (err) {
+        if (err instanceof PublishingPaused) {
+          setState({ phase: 'error', outcomes: [], error: 'Publishing paused. Review your photo and account before trying again.' })
+          return
+        }
         if (!saving) {
           setState({
             phase: 'error', outcomes: [],
@@ -249,7 +260,7 @@ export function usePublish(
         busy.current = false
       }
     },
-    [session.agent, session.clearSession, exportAtSourceSize, encodeAnimatedEdit, edit, adapters, share, patch, context]
+    [session.agent, session.did, session.clearSession, exportAtSourceSize, encodeAnimatedEdit, edit, adapters, share, patch, context, beforeWrite]
   )
 
   const reset = useCallback(() => {

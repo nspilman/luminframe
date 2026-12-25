@@ -43,17 +43,21 @@ export class LuminframeVisualizerPublishAdapter {
 
   async publishMusic(
     input: PublishVisualizerInput,
-    attempt: { rkey: string; createdAt: string }
+    attempt: { rkey: string; createdAt: string },
+    beforeWrite?: () => void
   ): Promise<PublishVisualizerResult> {
     let source: BlobRef | undefined
     if (input.sourceImage?.url) {
       const blob = await publicPhoto(input.sourceImage.url)
-      const upload = await this.agent.uploadBlob(new Uint8Array(await blob.arrayBuffer()), {
+      const bytes = new Uint8Array(await blob.arrayBuffer())
+      beforeWrite?.()
+      const upload = await this.agent.uploadBlob(bytes, {
         encoding: blob.type,
       })
       source = upload.data.blob
     }
     const record = buildLuminframeVisualizerRecord({ ...input, source, createdAt: attempt.createdAt })
+    beforeWrite?.()
     return createOnce(this.agent, LUMINFRAME_VISUALIZER_COLLECTION, attempt.rkey, record)
   }
 }

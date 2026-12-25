@@ -16,7 +16,7 @@ interface ImagePageProps {
   /** The signed-in user's DID, or null — gates whether delete is offered. */
   viewerDid: string | null
   /** Deletes one of the viewer's own records by AT-URI. */
-  onDeleteImage: (uri: string) => Promise<void>
+  onDeleteImage: (uri: string, cid: string) => Promise<void>
 }
 
 /**
@@ -32,7 +32,7 @@ export function ImagePage({ editorMode, viewerDid, onDeleteImage }: ImagePagePro
 
   const { image, loading, retry } = useOpenImage(uri)
   const lineage = useLineage(image)
-  const [deleted, setDeleted] = useState<string | null>(null)
+  const [deleted, setDeleted] = useState<{ uri: string; cid: string }>()
 
   // Share metadata: the record's own image and title once it resolves; a neutral
   // fallback while loading or if it's gone. (Non-JS crawlers get the same from the
@@ -57,7 +57,7 @@ export function ImagePage({ editorMode, viewerDid, onDeleteImage }: ImagePagePro
   )
 
   // Deleting a previous record must not navigate away from the next one.
-  if (uri && deleted === uri) return <Navigate replace to={pathForTab('mine')} />
+  if (image && deleted?.uri === image.uri && deleted.cid === image.cid) return <Navigate replace to={pathForTab('mine')} />
 
   return (
     <div className="flex-1 overflow-y-auto p-4 md:p-8">
@@ -89,13 +89,13 @@ export function ImagePage({ editorMode, viewerDid, onDeleteImage }: ImagePagePro
         {image && (
           <>
             <ImageDetail
-              key={image.uri + image.cid}
+              key={JSON.stringify([image.uri, image.cid, viewerDid])}
               editorMode={editorMode}
               image={image}
               canDelete={!!viewerDid && image.did === viewerDid}
               onDelete={async () => {
-                await onDeleteImage(image.uri)
-                setDeleted(image.uri)
+                await onDeleteImage(image.uri, image.cid)
+                setDeleted({ uri: image.uri, cid: image.cid })
               }}
             />
             <LineagePanel lineage={lineage} />
