@@ -95,10 +95,16 @@ function OutcomeRow({ outcome }: { outcome: PublishOutcome }) {
  * success (the save always, plus each selected share — any of which may have
  * failed on its own), or an inline error if the save itself failed.
  */
-export function PublishDialog({
+export function PublishDialog(props: PublishDialogProps) {
+  // The photo is keyed by CanvasWorkspace. A new account must also make
+  // its own sharing choices, while retries in this dialog keep their text.
+  return <PublishForm key={props.session?.did ?? String(props.isSignedIn)} {...props} />
+}
+
+function PublishForm({
+  open,
   session,
   imageSlots,
-  open,
   onClose,
   isSignedIn,
   phase,
@@ -126,8 +132,8 @@ export function PublishDialog({
     if (!publishing) onClose()
   }, [publishing, onClose])
 
+  // Leaving the editor hides its portal but keeps the unfinished caption.
   if (!open) return null
-
   const submit = () => {
     const shareTo = (Object.keys(shares) as ShareTarget[]).filter((t) => shares[t])
     onPublish({ alt: alt.trim(), caption: caption.trim(), shareTo })
@@ -171,6 +177,7 @@ export function PublishDialog({
           ) : (
             session && <BlueskyAuth session={session} />
           )}
+          {error && <p role="alert" className="my-2 text-sm text-red-400">{error}</p>}
           {!isSignedIn ? (
             <div className="space-y-4">
               <p className="text-sm text-zinc-400">Sign in to publish your image publicly.</p>
@@ -247,8 +254,6 @@ export function PublishDialog({
                   </label>
                 ))}
               </div>
-
-              {error && <p className="text-xs text-red-400">{error}</p>}
 
               <div className="flex gap-2">
                 <Button variant="secondary" className="flex-1" onClick={onClose} disabled={publishing}>

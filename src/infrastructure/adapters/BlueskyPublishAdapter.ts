@@ -18,9 +18,19 @@ import { appendAttribution } from './blueskyAttribution'
  * user's PDS, then create a record that references the returned blob CID.
  */
 export class BlueskyPublishAdapter implements PublishPort {
+  // A mention can resolve to a different account on retry. Reconcile an
+  // uncertain write using the exact post originally sent to this record key.
+  private readonly prepared = new WeakMap<PublishImageInput, ReturnType<typeof buildImagePostRecord>>()
+
   constructor(private readonly agent: Agent) {}
 
   async publishImage(input: PublishImageInput): Promise<PublishResult> {
+    const record = this.prepared.get(input) ?? await this.prepare(input)
+    this.prepared.set(input, record)
+    return createOnce(this.agent, 'app.bsky.feed.post', input.delivery.id, record)
+  }
+
+  private async prepare(input: PublishImageInput) {
     const { AppBskyFeedPost, RichText } = await import('@atproto/api')
     // 1. Upload the encoded image to the user's PDS, yielding a blob ref.
     const upload = await this.agent.uploadBlob(input.bytes, {
@@ -62,6 +72,6 @@ export class BlueskyPublishAdapter implements PublishPort {
       )
     }
 
-    return createOnce(this.agent, 'app.bsky.feed.post', input.delivery.id, record)
+    return record
   }
 }

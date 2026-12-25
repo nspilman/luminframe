@@ -270,21 +270,24 @@ export function useShaderEditor(
     }
   }, [downloadImage, selectedShader, visibleEffects, registry, recordRecent, requireRender])
 
-  // Every source, including a gallery remix, keeps the chosen layer stack.
-  const { run: loadPhoto, reset: cancelPhoto, error: imageError, isPending: isLoadingImage } = useAsyncStatus<[File, StrongRef?], Image>(
-    (file: File, _parent?: StrongRef) => loadFromFile(file),
-    {
-      discard: image => image.dispose(),
-      accept: (image, _file, parent) => {
-        setNotice('')
-        setHistory(h => {
-          const next = h.present.withSource(image, parent)
-          return h.present.source ? commitEdit(h, next) : initHistory(next)
-        })
-      },
-    }
-  )
+  const acceptPhoto = useCallback((image: Image, parent?: StrongRef, steps?: HydratedStep[]) => {
+    setNotice('')
+    if (steps) cancelEdit()
+    setHistory(h => {
+      const next = h.present.withSource(image, parent)
+      const edit = steps ? next.withEffects(steps) : next
+      return h.present.source ? commitEdit(h, edit) : initHistory(edit)
+    })
+  }, [cancelEdit])
+  const { run: loadPhoto, reset: cancelPhoto, error: imageError, isPending: isLoadingImage } = useAsyncStatus(loadFromFile, {
+    discard: image => image.dispose(),
+    accept: image => acceptPhoto(image),
+  })
   const openPhoto = useEditCommand(documentRevision, loadPhoto)
+  const applyRemix = useCallback((image: Image, parent?: StrongRef, steps?: HydratedStep[]) => {
+    cancelPhoto()
+    acceptPhoto(image, parent, steps)
+  }, [cancelPhoto, acceptPhoto])
 
   // A recipe is a normal stack even while waiting for its first photo.
   const applyRecipe = useCallback(
@@ -304,13 +307,15 @@ export function useShaderEditor(
     async (projection: 'project' | 'visualizer' = 'project') => {
       if (!source) throw new Error('Choose a photo before saving a project.')
       if (projection === 'visualizer' && publicationError) throw Error(publicationError)
-      if (projection === 'visualizer')
-        return serializeSession({
+      if (projection === 'visualizer') {
+        const visible = await serializeSession({
           source,
           selectedShader: null,
           draftVars: {},
           effects: visibleEffects,
         })
+        return withEffectVersions(visible, registry)
+      }
       const snapshot = await serializeSession({
         source,
         selectedShader,
@@ -381,7 +386,7 @@ export function useShaderEditor(
     encodeAnimatedEdit,
     exportAtSourceSize,
     handleImageDrop: openPhoto,
-    handleRemixLoad: openPhoto,
+    applyRemix: useEditCommand(documentRevision, applyRemix),
     applyRecipe: useEditCommand(documentRevision, applyRecipe),
     remixParent,
     handleCanvasResize,

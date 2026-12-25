@@ -198,12 +198,10 @@ test('swap and undo keep the photo, applied stack and provenance together', asyn
   const first = new Image('one', new Dimensions(4, 3), { url: 'blob:one' })
   const second = new Image('two', new Dimensions(2, 3), { url: 'blob:two' })
   const parent = { uri: 'at://did:plc:test/com.luminframe.image/one', cid: 'a' }
-  mockLoad.mockResolvedValueOnce(first).mockResolvedValueOnce(second)
+  mockLoad.mockResolvedValueOnce(second)
   const { result } = renderHook(() => useShaderEditor(registry))
   const file = new File([], 'pic.png')
-  await act(async () => {
-    await result.current.handleRemixLoad(file, parent)
-  })
+  act(() => result.current.applyRemix(first, parent))
   act(() => result.current.selectShader('wave'))
   act(() => result.current.handleApply())
   await act(async () => {
@@ -277,8 +275,7 @@ test('a look chosen before the photo uses the same stack and acquires its source
   const look = [{ type: 'wave', params: { strength: 0.7 } }]
   act(() => result.current.applyRecipe(look))
   expect(result.current.appliedEffects).toEqual(look)
-  mockLoad.mockResolvedValueOnce(photo)
-  await act(async () => { await result.current.handleRemixLoad(new File([], 'one.png'), parent) })
+  act(() => result.current.applyRemix(photo, parent))
   expect(result.current.visibleEffects).toEqual(look)
   expect(result.current.canUndo).toBe(false)
   act(() => result.current.applyRecipe([{ type: 'wave', params: { strength: 0.1 } }]))

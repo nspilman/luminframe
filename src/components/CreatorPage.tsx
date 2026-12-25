@@ -242,7 +242,9 @@ export function CreatorPage({
   // bypass the grammar here than it can in the picker. An unresolvable or
   // invalid record resolves to null and the instruction is simply spent: the
   // author keeps whatever draft they had open rather than losing it to a bad link.
-  useUrlParamAction(
+  // A remote remix must yield to typing, switching drafts or tuning a preview.
+  const draftRevision = useMemo(() => ({ current, parameterJson, trial }), [current, parameterJson, trial])
+  const cancelRemix = useUrlParamAction(
     REMIX_EFFECT_PARAM,
     async (uri: string) => {
       const record = await fetchRecordByUri(uri)
@@ -258,7 +260,7 @@ export function CreatorPage({
       setRemixError('')
       seedDraft(def, remixSlug(def.name, [...drafts.map((d) => d.slug), ...publishedSlugs]))
     },
-    { notify: setRemixError }
+    { notify: setRemixError, currentRevision: () => draftRevision }
   )
 
   const deletePublished = useCallback(
@@ -295,7 +297,17 @@ export function CreatorPage({
           panelsCollapsed.code && panelsCollapsed.preview ? 'md:flex-1' : 'md:w-[280px]'
         }`}
       >
-        {remixError && <p role="alert" className="text-sm text-red-300">{remixError}</p>}
+        {cancelRemix ? (
+          <p role="status" className="flex justify-between gap-2 text-sm text-zinc-300">
+            Opening effect…
+            <button className="underline" onClick={cancelRemix}>Cancel</button>
+          </p>
+        ) : remixError && (
+          <p role="alert" className="text-sm text-red-300">
+            {remixError}{' '}
+            <button className="underline" onClick={() => setRemixError('')}>Dismiss</button>
+          </p>
+        )}
         {saveError && (
           <p role="alert" className="text-sm text-red-300">
             {saveError}{' '}

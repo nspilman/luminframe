@@ -1,7 +1,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { initialSoundSelection } from '@/application/ports/SoundSessionPort'
-import type { Composition } from '@/domain/composition/Composition'
+import { type Composition, ProjectConflict } from '@/domain/composition/Composition'
 import * as store from '@/infrastructure/composition/CompositionStore'
 import { useProjects } from './useProjects'
 import { useShaderEditor } from '@/ClientApp/useShaderEditor'
@@ -239,4 +239,95 @@ test('an in-flight sign-in backup cannot revive a discarded workspace with ident
   expect(store.discardRecovery).toHaveBeenCalledWith('id-1')
   expect(sessionStorage.getItem(returnKey)).toBeNull()
   expect(result.current.error).toBe('')
+})
+
+test.each([false, true])('sign-in keeps a named project and its exact save status (renamed: %s)', async (renamed) => {
+  const before = setup()
+  act(() => before.result.current.rename('Original'))
+  await act(async () => { await before.result.current.save() })
+  const saved = jest.mocked(store.saveComposition).mock.calls[0][0]
+  if (renamed) act(() => before.result.current.rename('Draft'))
+  await act(async () => { await before.result.current.checkpoint('share') })
+  const backup = jest.mocked(store.saveComposition).mock.calls[1][0]
+  before.unmount()
+  jest.mocked(store.loadComposition).mockResolvedValueOnce(backup)
+  const { result } = setup()
+  await waitFor(() => expect(result.current.returnId).toBeNull())
+  expect(result.current.project).toMatchObject({ id: saved.id, name: renamed ? 'Draft' : 'Original' })
+  expect(result.current.savedName).toBe('Original')
+  expect(result.current.changedPhoto).toBe(false)
+  expect(result.current.dirty).toBe(renamed)
+  expect(await result.current.captureVisualizer()).not.toHaveProperty('resume')
+  await act(async () => { await result.current.save() })
+  expect(window.confirm).toHaveBeenCalledTimes(1) // replace the initial workspace on restore
+  expect(store.saveComposition).toHaveBeenLastCalledWith(expect.objectContaining({ id: saved.id }), saved.updatedAt)
+  act(() => { result.current.startNew() })
+  expect(result.current.returnAction).toBeUndefined()
+})
+
+test('a stale save keeps the draft and can be saved under a new identity', async () => {
+  const { result } = setup()
+  const saved = await result.current.capture()
+  await act(async () => { await result.current.open(saved) })
+  act(() => result.current.rename('In this tab'))
+  jest.mocked(store.saveComposition).mockRejectedValueOnce(new ProjectConflict())
+  await act(async () => { await result.current.run(async () => { await result.current.save() }) })
+  expect(store.saveComposition).toHaveBeenCalledWith(expect.objectContaining({ id: saved.id }), saved.updatedAt)
+  expect(result.current.dirty).toBe(true)
+  expect(result.current.error).toMatch(/Save a copy/)
+  expect(result.current.conflict).toBe(true)
+  await expect(result.current.save()).rejects.toBeInstanceOf(ProjectConflict)
+  expect(store.saveComposition).toHaveBeenCalledTimes(1)
+  await act(async () => { await result.current.save('copy') })
+  expect(result.current.conflict).toBe(false)
+  expect(result.current.dirty).toBe(false)
+  expect(result.current.project.id).not.toBe(saved.id)
+  expect(jest.mocked(store.saveComposition).mock.calls[1]).toHaveLength(1)
+})
+
+test('opening and importing report their outcome even when the loaded revision differs', async () => {
+  const { result } = setup()
+  const saved = { ...await result.current.capture(), name: 'Another project' }
+  await act(async () => { await result.current.open(saved) })
+  expect(result.current.message).toBe('Opened Another project')
+  expect(result.current.dirty).toBe(false)
+  expect(result.current.changedPhoto).toBe(false)
+  await act(async () => { await result.current.open({ ...saved, name: 'From backup' }, 'import') })
+  expect(result.current.message).toMatch(/From backup/)
+  expect(result.current.dirty).toBe(true)
+  expect(result.current.project.id).toBe('')
+})
+
+test('a changed photo still needs replacement consent after signing in', async () => {
+  const prior = setup()
+  await act(async () => { await prior.result.current.save() })
+  await act(async () => { await prior.result.current.checkpoint() })
+  const backup = jest.mocked(store.saveComposition).mock.calls[1][0]
+  prior.unmount()
+  const saved = { ...backup.resume!.saved!, dirty: true, changedPhoto: true }
+  jest.mocked(store.loadComposition).mockResolvedValueOnce({ ...backup, resume: { ...backup.resume!, saved } })
+  const { result } = setup()
+  await waitFor(() => expect(result.current.returnId).toBeNull())
+  expect(result.current.changedPhoto).toBe(true)
+  expect(result.current.dirty).toBe(true)
+  jest.mocked(window.confirm).mockReturnValueOnce(false)
+  await act(async () => { expect(await result.current.save()).toBe(false) })
+  expect(window.confirm).toHaveBeenLastCalledWith(expect.stringMatching(/Replace the photo/))
+  expect(store.saveComposition).toHaveBeenCalledTimes(2)
+})
+
+test('a legacy sign-in backup opens as an unsaved copy with the original project name', async () => {
+  const prior = setup()
+  const document = await prior.result.current.capture()
+  prior.unmount()
+  const project = { name: 'Before sign-in', id: 'original', createdAt: document.createdAt }
+  sessionStorage.setItem(returnKey, document.id)
+  jest.mocked(store.loadComposition).mockResolvedValueOnce({ ...document, resume: { project, route: '/' } })
+  const { result } = setup()
+  await waitFor(() => expect(result.current.returnId).toBeNull())
+  expect(result.current.project).toMatchObject({ id: '', name: project.name })
+  expect(result.current.message).toMatch(/as a copy/)
+  expect(result.current.dirty).toBe(true)
+  await act(async () => { await result.current.save() })
+  expect(result.current.project.id).not.toBe(project.id)
 })

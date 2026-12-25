@@ -170,15 +170,25 @@ export function CompositionControls({
   const [panel, show] = useState<'projects' | 'save' | 'share' | null>(null)
   const { project, run, busy, dirty } = work
   const renaming = !!work.savedName && work.savedName !== project.name.trim()
-  const publishing = useMusicPublish(session, work)
+  const saveLabel = work.conflict ? 'Save a copy'
+    : work.changedPhoto ? 'Replace saved photo'
+    : renaming ? 'Rename and save'
+    : 'Save project'
+  const publishing = useMusicPublish(session, work, active && music)
   const original = useRef(project)
+  // A successful write may keep the dialog open when a newer edit arrived.
+  // Cancel can only roll back name edits made since that write.
+  useEffect(() => {
+    original.current = project
+  }, [project.id, work.savedName])
   const saveButton = useRef<HTMLButtonElement>(null)
   useEffect(() => {
-    if (work.returnAction === 'share' && session.agent && music && hasPhoto && hasSong) {
+    if (active && !music && panel === 'share') show(null)
+    if (active && work.returnAction === 'share' && session.agent && music && hasPhoto && hasSong) {
       show('share')
       work.setReturnAction(undefined)
     }
-  }, [work.returnAction, work.setReturnAction, session.agent, music, hasPhoto, hasSong])
+  }, [active, panel, work.returnAction, work.setReturnAction, session.agent, music, hasPhoto, hasSong])
   useEffect(() => {
     if (!active || !hasPhoto || panel) return
     const shortcut = (event: KeyboardEvent) => {
@@ -251,7 +261,7 @@ export function CompositionControls({
         {hasPhoto && (
           <button
             ref={saveButton}
-            onClick={() => project.id && !work.changedPhoto && !renaming ? save() : open('save')}
+            onClick={() => project.id && !work.conflict && !work.changedPhoto && !renaming ? save() : open('save')}
             aria-keyshortcuts="Control+s Meta+s"
             title="Save project (⌘S or Ctrl+S)"
             aria-label="Save project"
@@ -277,6 +287,9 @@ export function CompositionControls({
       {!panel && (status || work.returnId) && (
         <div className="lf-notice">
           {status}
+          {work.conflict && work.error && hasPhoto && (
+            <button disabled={busy || !project.name.trim()} onClick={() => save('copy')}>Save a copy</button>
+          )}
           {work.returnId && (
             <button disabled={busy} onClick={() => run(work.resume)}>
               Restore sign-in backup
@@ -296,7 +309,7 @@ export function CompositionControls({
           )}
         </div>
       )}
-      {panel && (
+      {active && panel && (panel !== 'share' || music) && (
         <ModalPortal onDismiss={close}>
           <div className="lf-shade" onClick={close}>
             <section
@@ -323,7 +336,7 @@ export function CompositionControls({
                       className="flex flex-col gap-3"
                       onSubmit={(event) => {
                         event.preventDefault()
-                        save()
+                        save(work.conflict ? 'copy' : 'project')
                       }}
                     >
                       <label>
@@ -338,16 +351,18 @@ export function CompositionControls({
                           onChange={(event) => work.rename(event.target.value)}
                         />
                       </label>
-                      {renaming ? (
+                      {work.conflict ? (
+                        <p>A copy keeps your edits separate from the version on this device.</p>
+                      ) : renaming ? (
                         <p>Saving renames “{work.savedName}” on this device. Choose Save a copy to keep both.</p>
                       ) : (
                         <p>Your photos, effects, draft and song stay in this browser.</p>
                       )}
                       <div className="flex flex-wrap gap-2">
                         <button type="submit" className="primary" disabled={busy || !project.name.trim()}>
-                          {work.changedPhoto ? 'Replace saved photo' : renaming ? 'Rename and save' : 'Save project'}
+                          {saveLabel}
                         </button>
-                        {project.id && (
+                        {project.id && !work.conflict && (
                           <button type="button" disabled={busy || !project.name.trim()} onClick={() => save('copy')}>
                             Save a copy
                           </button>

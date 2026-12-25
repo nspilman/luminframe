@@ -2,6 +2,7 @@ import { StrictMode } from 'react'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { initialSoundSelection } from '@/application/ports/SoundSessionPort'
+import { ProjectConflict } from '@/domain/composition/Composition'
 import { useProjects } from '@/hooks/useProjects'
 import type { AtprotoSession } from '@/hooks/useAtprotoSession'
 import * as store from '@/infrastructure/composition/CompositionStore'
@@ -16,7 +17,7 @@ jest.mock('@/infrastructure/composition/CompositionStore', () => ({
   saveComposition: jest.fn(),
 }))
 
-function Editor({ active = true, hasPhoto = true }: { active?: boolean; hasPhoto?: boolean }) {
+function Editor({ active = true, hasPhoto = true, title = '' }: { active?: boolean; hasPhoto?: boolean; title?: string }) {
   const project = useProjects({
     source: hasPhoto ? { id: 'photo' } : null,
     remixParent: null, appliedEffects: [], selectedShader: null, editingIndex: null, varValues: {},
@@ -25,7 +26,7 @@ function Editor({ active = true, hasPhoto = true }: { active?: boolean; hasPhoto
       images: [{ id: 'photo', url: 'data:image/png;base64,AAAA' }],
     }),
     resetWorkspace: jest.fn(), restoreComposition: jest.fn(),
-  }, { audio: { snapshot: initialSoundSelection(), restoreSelection: jest.fn() } }, {}, true, true)
+  }, { audio: { snapshot: { ...initialSoundSelection(), title }, restoreSelection: jest.fn() } }, {}, true, true)
   return (
     <CompositionControls active={active} work={project} hasPhoto={hasPhoto} hasSong music
       sourceUrl={null} session={{ agent: {} } as AtprotoSession} />
@@ -55,6 +56,30 @@ test('keyboard Save goes straight to a selected name, submits once and skips the
   fireEvent.keyDown(document.body, { key: 's', ctrlKey: true })
   await waitFor(() => expect(store.saveComposition).toHaveBeenCalledTimes(2))
   expect(screen.queryByRole('dialog')).toBeNull()
+})
+
+test('a conflicting save offers a copy immediately and never resubmits the stale version', async () => {
+  const { rerender } = render(<Editor />, { wrapper: MemoryRouter })
+  const shortcut = () => fireEvent.keyDown(document.body, { key: 's', ctrlKey: true })
+  shortcut()
+  fireEvent.submit(screen.getByLabelText<HTMLInputElement>('Project name').form!)
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  const original = jest.mocked(store.saveComposition).mock.calls[0][0]
+  rerender(<Editor title="New song" />)
+  jest.mocked(store.saveComposition).mockRejectedValueOnce(new ProjectConflict())
+  shortcut()
+  expect(await screen.findByRole('alert')).toHaveTextContent('changed')
+  expect(screen.getByRole('button', { name: 'Save a copy' })).toBeEnabled()
+  shortcut()
+  const dialog = screen.getByRole('dialog')
+  expect(within(dialog).queryByRole('button', { name: 'Save project' })).toBeNull()
+  expect(store.saveComposition).toHaveBeenCalledTimes(2)
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Save a copy' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(store.saveComposition).toHaveBeenLastCalledWith(expect.objectContaining({
+    id: expect.not.stringMatching(original.id), music: expect.objectContaining({ title: 'New song' }),
+  }))
+  expect(screen.queryByRole('alert')).toBeNull()
 })
 
 test('StrictMode preserves name focus and selection, then Escape restores the prior name and focus', () => {
@@ -96,6 +121,28 @@ test('a malformed import leaves the library open with an actionable message', as
   expect(await screen.findByRole('alert')).toHaveTextContent('Choose a Luminframe backup or look')
   expect(screen.getByRole('dialog')).toBeInTheDocument()
   expect(store.saveComposition).not.toHaveBeenCalled()
+})
+
+test('closing after a committed rename keeps the saved name and the newer unsaved edit', async () => {
+  const { rerender } = render(<Editor />, { wrapper: MemoryRouter })
+  const edit = () => {
+    fireEvent.click(screen.getByTitle('Edit project name'))
+    return screen.getByLabelText<HTMLInputElement>('Project name')
+  }
+  fireEvent.submit(edit().form!)
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  let finish!: () => void
+  jest.mocked(store.saveComposition).mockReturnValueOnce(new Promise<void>(resolve => { finish = resolve }))
+  const field = edit()
+  fireEvent.change(field, { target: { value: 'Now saved' } })
+  fireEvent.submit(field.form!)
+  await waitFor(() => expect(store.saveComposition).toHaveBeenCalledTimes(2))
+  rerender(<Editor title="New song" />)
+  finish()
+  expect(await screen.findByRole('alert')).toHaveTextContent(/newer changes/)
+  fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+  expect(screen.getByTitle('Edit project name')).toHaveTextContent('Now saved')
+  expect(screen.getByLabelText('Unsaved changes')).toBeInTheDocument()
 })
 
 test('a published visualizer still offers a selectable URL without clipboard permission', async () => {

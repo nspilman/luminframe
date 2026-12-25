@@ -145,9 +145,9 @@ export function ClientApp(): JSX.Element {
       remixOf: remixParent ?? undefined,
     }
   }, [visibleEffects, remixParent, publicationError])
-  const publish = usePublish(session, exportAtSourceSize, publishEdit, encodeAnimatedEdit)
+  const publish = usePublish(session, exportAtSourceSize, publishEdit, encodeAnimatedEdit, onEditor)
 
-  useGalleryLinks(editor, registry, { active: onEditor, ready })
+  const cancelLink = useGalleryLinks(editor, registry, { active: onEditor, ready })
   const deleteImage = useLuminframeDelete(session.agent)
 
   // Persist the in-progress edit before sign-in navigates away to Bluesky, so it
@@ -234,7 +234,12 @@ export function ClientApp(): JSX.Element {
             hasSong={!!sound.snapshot.trackUrl}
             sourceUrl={sourceUrl}
           />
-          {editor.notice && (
+          {cancelLink ? (
+            <div className="lf-notice" role="status">
+              Opening from Gallery…
+              <button onClick={cancelLink}>Cancel</button>
+            </div>
+          ) : editor.notice && (
             <div className="lf-notice" role="status">
               {editor.notice}
               <button onClick={() => editor.setNotice('')}>Dismiss</button>
@@ -251,6 +256,7 @@ export function ClientApp(): JSX.Element {
           )}
           <div className="min-h-0 flex-1">
             <CanvasWorkspace
+              active={onEditor}
               mode={onMusic ? 'music' : 'image'}
               session={{ ...headerSession, signIn: (handle) => signIn(handle, 'image') }}
               resumePublish={work.returnAction === 'image' && session.status === 'signed-in'}

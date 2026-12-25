@@ -99,3 +99,100 @@ test('account switches stop further writes without erasing a confirmed save', as
   expect(result.current.outcomes.map(row => row.status)).toEqual(['ok', 'failed', 'failed'])
   expect(result.current.retryFailed).toBeUndefined()
 })
+
+test('changing photos while the save is pending stops queued shares and labels the previous result', async () => {
+  capture.mockResolvedValue(still)
+  const post = jest.spyOn(BlueskyPublishAdapter.prototype, 'publishImage').mockResolvedValue(receipt)
+  let finish!: (value: typeof receipt) => void
+  jest.spyOn(LuminframePublishAdapter.prototype, 'publishImage').mockReturnValueOnce(
+    new Promise(resolve => { finish = resolve })
+  )
+  const { result, rerender } = renderHook((edit: PublishEdit) => usePublish(session, capture, edit), {
+    initialProps: { effects: ['wave'] },
+  })
+  let writing!: Promise<void>
+  await act(async () => { writing = result.current.publish({ ...publish, shareTo: ['bluesky'] }) })
+  rerender({ effects: ['echo'] })
+  await act(async () => { finish(receipt); await writing })
+  expect(post).not.toHaveBeenCalled()
+  expect(result.current.outcomes.map(row => row.status)).toEqual(['ok', 'failed'])
+  expect(result.current.outcomes[0].url).toBeNull()
+  expect(result.current.error).toMatch(/previous photo or account/)
+  expect(result.current.retryFailed).toBeUndefined()
+})
+
+test('a previous retry cannot send an old photo or add a destination to a later delivery', async () => {
+  capture.mockResolvedValue(still)
+  jest.spyOn(LuminframePublishAdapter.prototype, 'publishImage').mockResolvedValue(receipt)
+  const post = jest.spyOn(BlueskyPublishAdapter.prototype, 'publishImage').mockRejectedValue(Error('offline'))
+  const { result, rerender } = renderHook((edit: PublishEdit) => usePublish(session, capture, edit), {
+    initialProps: { effects: ['wave'] },
+  })
+  await act(async () => { await result.current.publish({ ...publish, shareTo: ['bluesky'] }) })
+  const oldRetry = result.current.retryFailed!
+  rerender({ effects: ['echo'] })
+  await act(async () => { await oldRetry() })
+  act(() => result.current.reset())
+  await act(async () => { await result.current.publish({ ...publish, shareTo: [] }) })
+  await act(async () => { await oldRetry() })
+  expect(post).toHaveBeenCalledTimes(1)
+  expect(result.current.outcomes.map(row => row.target)).toEqual(['luminframe'])
+})
+
+test('a failed capture reports that no save was attempted and can be retried', async () => {
+  const save = jest.spyOn(LuminframePublishAdapter.prototype, 'publishImage').mockResolvedValue(receipt)
+  const result = setup()
+  capture.mockRejectedValueOnce(Error('canvas not ready'))
+  await act(async () => { await result.current.publish({ ...publish, shareTo: [] }) })
+  expect(result.current.error).toMatch(/nothing was published/i)
+  expect(save).not.toHaveBeenCalled()
+  await act(async () => { await result.current.publish({ ...publish, shareTo: [] }) })
+  expect(save).toHaveBeenCalledTimes(1)
+  expect(result.current.phase).toBe('success')
+})
+
+test('a new submission of the same photo replaces the previous choice of destinations', async () => {
+  jest.spyOn(LuminframePublishAdapter.prototype, 'publishImage').mockResolvedValue(receipt)
+  const post = jest.spyOn(BlueskyPublishAdapter.prototype, 'publishImage').mockRejectedValue(Error('offline'))
+  const result = setup()
+  await act(async () => { await result.current.publish({ ...publish, shareTo: ['bluesky'] }) })
+  const oldRetry = result.current.retryFailed!
+  await act(async () => { await result.current.publish({ ...publish, shareTo: [] }) })
+  await act(async () => { await oldRetry() })
+  expect(post).toHaveBeenCalledTimes(1)
+})
+
+test('a failed recapture with revised text does not discard an uncertain original delivery', async () => {
+  const save = jest.spyOn(LuminframePublishAdapter.prototype, 'publishImage')
+    .mockRejectedValueOnce(Error('offline')).mockResolvedValueOnce(receipt)
+  const result = setup()
+  const original = { ...publish, shareTo: [] }
+  await act(async () => { await result.current.publish(original) })
+  capture.mockRejectedValueOnce(Error('canvas not ready'))
+  await act(async () => { await result.current.publish({ ...original, caption: 'Revised' }) })
+  await act(async () => { await result.current.publish(original) })
+  expect(save).toHaveBeenCalledTimes(2)
+  expect(save.mock.calls[1][0]).toBe(save.mock.calls[0][0])
+})
+
+test('leaving and returning before a save finishes requires an explicit retry for cross-posts', async () => {
+  const post = jest.spyOn(BlueskyPublishAdapter.prototype, 'publishImage').mockResolvedValue(receipt)
+  const grain = jest.spyOn(GrainPublishAdapter.prototype, 'publishImage').mockResolvedValue(receipt)
+  const { result, rerender } = renderHook(
+    (active: boolean) => usePublish(session, capture, undefined, undefined, active), { initialProps: true })
+  capture.mockResolvedValue(still)
+  let finish!: (value: typeof receipt) => void
+  const save = jest.spyOn(LuminframePublishAdapter.prototype, 'publishImage')
+    .mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+  let writing!: Promise<void>
+  await act(async () => { writing = result.current.publish(publish) })
+  rerender(false)
+  rerender(true)
+  await act(async () => { finish(receipt); await writing })
+  expect(post).not.toHaveBeenCalled()
+  expect(grain).not.toHaveBeenCalled()
+  await act(async () => { await result.current.retryFailed!() })
+  expect(save).toHaveBeenCalledTimes(1)
+  expect(grain).toHaveBeenCalledTimes(1)
+  expect(post).toHaveBeenCalledTimes(1)
+})

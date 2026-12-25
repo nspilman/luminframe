@@ -29,10 +29,15 @@ Imports start as unsaved copies. Project files can be up to 32 MiB.
 
 Rename and save updates the same project. Save a copy starts a new one.
 IndexedDB version 3 stores lightweight summaries beside documents in one
-transaction. Upgrades identify existing sign-in backups by their recovery data.
+transaction. An update checks the last saved timestamp in that same transaction.
+If another tab changed or removed the project, Save a copy gives this draft a
+new identity. Upgrades identify existing sign-in backups by their recovery data.
 Unreadable documents can still be exported raw.
 
 During sign-in the tab remembers a separate backup ID and the return workspace.
+The backup records which saved version the draft came from and whether it has
+unsaved changes or a replacement photo. Older backups without that version
+reopen as unsaved copies.
 Canceled sign-ins and successful returns remove only that temporary backup.
 If the page closes, or an effect is missing, the backup stays in Projects. Retry
 the return or open the backup as an unsaved copy, export it or explicitly discard
@@ -43,14 +48,15 @@ Every photo ID must be unique, and every reference must resolve before decoding.
 Changing the edit or song during an open cancels the pending restore.
 
 Effects are references. A backup with a local shader needs that shader in the
-receiving browser. New projects, portable looks and recovery backups record a
+receiving browser. New projects, portable looks, visualizers and recovery backups record a
 fingerprint for every used effect when Web Crypto is available. A change to
 the shader, input definitions, defaults or motion rules stops the open before
 photo decoding and identifies the affected effects. The fingerprint detects
 changes but cannot reconstruct a previous version. Older documents still open
 after validation of the available definitions and saved parameters.
-Gallery recipes can be partially applied only with explicit consent. Playback
-waits for Play.
+Gallery recipes can be partially applied only with explicit consent. When a
+link includes both a photo and a look, they open together. One Undo restores
+the previous photo, attribution and applied layers. Playback waits for Play.
 
 ## Public records
 

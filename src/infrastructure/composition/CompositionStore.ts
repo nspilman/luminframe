@@ -1,4 +1,4 @@
-import { Composition, compositionJson, readComposition } from '@/domain/composition/Composition'
+import { Composition, compositionJson, ProjectConflict, readComposition } from '@/domain/composition/Composition'
 
 export interface CompositionSummary {
   id: string
@@ -90,13 +90,30 @@ export function createCompositionStore(name = 'luminframe-compositions') {
   async function loadComposition(id: string): Promise<Composition> {
     return readComposition(await rawComposition(id))
   }
-  async function saveComposition(c: Composition) {
+  async function saveComposition(c: Composition, expectedUpdatedAt?: string) {
     compositionJson(c)
+    if (c.resume || expectedUpdatedAt === undefined) {
+      // New projects, copies and temporary backups never replace an existing record.
+      await transaction('readwrite', (docs, meta) => {
+        meta.add(summary(c))
+        return docs.add(c)
+      })
+      return
+    }
+    // Compare and replace within one transaction so another tab cannot write in between.
+    let matched = false
     await transaction('readwrite', (docs, meta) => {
-      meta.put(summary(c))
-      // Temporary return backups must never replace an existing user save.
-      return c.resume ? docs.add(c) : docs.put(c)
+      const request = meta.get(c.id)
+      request.onsuccess = () => {
+        const previous = request.result as CompositionSummary | undefined
+        if (!previous || previous.recovery || previous.unreadable || previous.updatedAt !== expectedUpdatedAt) return
+        matched = true
+        docs.put(c)
+        meta.put(summary(c))
+      }
+      return request
     })
+    if (!matched) throw new ProjectConflict()
   }
   async function deleteComposition(id: string) {
     await transaction('readwrite', (docs, meta) => {

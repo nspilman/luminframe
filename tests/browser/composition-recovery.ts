@@ -1,5 +1,5 @@
 import { createCompositionStore } from '../../src/infrastructure/composition/CompositionStore'
-import { importedComposition, COMPOSITION_TYPE, type Composition } from '../../src/domain/composition/Composition'
+import { importedComposition, COMPOSITION_TYPE, ProjectConflict, type Composition } from '../../src/domain/composition/Composition'
 
 const out = document.querySelector('#results')!
 const project: Composition = {
@@ -47,6 +47,16 @@ async function checkUpgrade(version: 1 | 2) {
     await store.saveComposition(importedComposition(old, 'copy', new Date().toISOString()))
     if ((await store.loadComposition('original')).name !== 'Newer work' || (await store.loadComposition('copy')).name !== 'Old backup')
       throw Error('Recovery cleanup or import overwrote original')
+    const otherTab = createCompositionStore(name)
+    const newer = { ...project, name: 'Updated elsewhere', updatedAt: new Date(Date.parse(project.updatedAt) + 1).toISOString() }
+    await otherTab.saveComposition(newer, project.updatedAt)
+    let conflict = false
+    try { await store.saveComposition(old, project.updatedAt) } catch (error) {
+      conflict = error instanceof ProjectConflict
+    }
+    const summary = (await store.listCompositions()).find(item => item.id === project.id)
+    if (!conflict || summary?.name !== newer.name || (await store.loadComposition(project.id)).name !== newer.name)
+      throw Error('Stale save replaced the newer document or its summary')
   } finally {
     indexedDB.deleteDatabase(name)
   }
@@ -56,7 +66,7 @@ document.querySelector<HTMLButtonElement>('#run')!.onclick = async () => {
   try {
     await checkUpgrade(1)
     await checkUpgrade(2)
-    out.textContent = 'PASS v1 migration, v2 migration, metadata only, named project preservation, recovery cleanup and import'
+    out.textContent = 'PASS v1 migration, v2 migration, metadata only, named project preservation, recovery cleanup, import and stale save rejection'
   } catch (error) {
     out.textContent = 'FAIL ' + String(error)
   }

@@ -1,6 +1,8 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom'
 import { StrictMode, type ReactNode } from 'react'
+import { Dimensions } from '@/domain/value-objects/Dimensions'
+import { Image } from '@/domain/models/Image'
 import { useShaderEditor } from '@/ClientApp/useShaderEditor'
 import { fetchNetworkImages, fetchImageByUri } from '@/infrastructure/atproto/luminframeFeed'
 import { urlToFile } from '@/lib/urlToFile'
@@ -10,7 +12,8 @@ import { useExamplePhoto } from './useExamplePhoto'
 import { useUrlParamAction } from './useUrlParamAction'
 
 jest.mock('./useRenderingEngine', () => ({ useRenderingEngine: () => ({ isInitialized: false }) }))
-jest.mock('./useImageLoader', () => ({ useImageLoader: () => ({ loadFromFile: jest.fn() }) }))
+const mockDecode = jest.fn()
+jest.mock('./useImageLoader', () => ({ useImageLoader: () => ({ loadFromFile: mockDecode }) }))
 jest.mock('@/infrastructure/atproto/luminframeFeed', () => ({ fetchNetworkImages: jest.fn(), fetchImageByUri: jest.fn() }))
 jest.mock('@/lib/shaders/foreignEffects', () => ({
   registryWithForeign: (registry: unknown) => registry,
@@ -95,7 +98,7 @@ test('a look waiting for the library respects edits made before the library is r
   let revision = 0
   const editor = {
     currentRevision: () => revision, setNotice: jest.fn(), selectedShader: null,
-    handleRemixLoad: jest.fn(), applyRecipe: jest.fn(),
+    applyRemix: jest.fn(), applyRecipe: jest.fn(),
   }
   jest.mocked(fetchImageByUri).mockResolvedValue(photo)
   const { result, rerender } = renderHook((ready: boolean) => {
@@ -127,4 +130,124 @@ test('the initial recipe link survives a StrictMode remount while the library st
   await waitFor(() => expect(result.current.location.search).toBe(''))
   expect(result.current.editor.notice).toContain('Look ready')
   expect(result.current.editor.appliedEffects[0].params.amount).toBe(0.3)
+})
+
+const combined = '/music?remix=pic&recipe=look&keep=yes#canvas'
+function galleryWorkspace() {
+  const registry = { still: stillEffect }
+  jest.mocked(fetchImageByUri).mockResolvedValue(photo)
+  jest.mocked(urlToFile).mockResolvedValue(new File([], 'remix.jpg'))
+  return renderHook(() => {
+    const editor = useShaderEditor(registry)
+    const location = useLocation()
+    const pending = useGalleryLinks(editor, registry, { active: location.pathname === '/music', ready: true })
+    return { editor, location, pending, navigate: useNavigate() }
+  }, { wrapper: ({ children }) => <MemoryRouter initialEntries={['/music']}>{children}</MemoryRouter> })
+}
+const decoded = (id: string) => new Image(id, new Dimensions(3, 2), { url: 'blob:' + id })
+
+test('a combined link opens one undoable edit with the right photo, provenance and recipe', async () => {
+  const { result } = galleryWorkspace()
+  const before = decoded('local')
+  const after = decoded('gallery')
+  mockDecode.mockResolvedValueOnce(before).mockResolvedValueOnce(after)
+  await act(async () => { await result.current.editor.handleImageDrop(new File([], 'local.png')) })
+  act(() => result.current.navigate(combined))
+  await waitFor(() => expect(result.current.location.search).toBe('?keep=yes'))
+  expect(result.current.location.hash).toBe('#canvas')
+  expect(result.current.editor.source).toBe(after)
+  expect(result.current.editor.remixParent).toEqual({ uri: photo.uri, cid: photo.cid })
+  expect(result.current.editor.appliedEffects[0].params.amount).toBe(0.3)
+  act(() => result.current.editor.handleUndo())
+  expect(result.current.editor.source).toBe(before)
+  expect(result.current.editor.appliedEffects).toHaveLength(0)
+  expect(result.current.editor.remixParent).toBeFalsy()
+})
+
+test('a failed gallery photo cannot apply its paired look to the previous picture', async () => {
+  const { result } = galleryWorkspace()
+  const before = decoded('local')
+  mockDecode.mockResolvedValueOnce(before).mockRejectedValueOnce(Error('bad photo'))
+  await act(async () => { await result.current.editor.handleImageDrop(new File([], 'local.png')) })
+  act(() => result.current.navigate(combined))
+  await waitFor(() => expect(result.current.location.search).toBe('?keep=yes'))
+  expect(result.current.editor.source).toBe(before)
+  expect(result.current.editor.appliedEffects).toHaveLength(0)
+  expect(result.current.editor.canUndo).toBe(false)
+})
+
+test.each(['leave', 'edit'])('late gallery decode releases the image after a newer action (%s)', async action => {
+  const { result } = galleryWorkspace()
+  const late = decoded('late')
+  const release = jest.spyOn(late, 'dispose')
+  let finish!: (image: Image) => void
+  mockDecode.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+  act(() => result.current.navigate(combined))
+  await waitFor(() => expect(mockDecode).toHaveBeenCalled())
+  act(() => {
+    if (action === 'leave') result.current.navigate('/gallery')
+    else result.current.editor.selectShader('still')
+  })
+  await act(async () => { finish(late) })
+  expect(result.current.editor.source).toBeNull()
+  expect(result.current.editor.appliedEffects).toHaveLength(0)
+  expect(release).toHaveBeenCalledTimes(1)
+  if (action === 'leave') expect(result.current.location.pathname).toBe('/gallery')
+  else expect(result.current.editor.selectedShader).toBe('still')
+})
+
+test('Cancel consumes only the paired instructions and releases any late decode', async () => {
+  const { result } = galleryWorkspace()
+  let finish!: (image: Image) => void
+  mockDecode.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+  act(() => result.current.navigate(combined))
+  await waitFor(() => expect(mockDecode).toHaveBeenCalled())
+  act(() => result.current.pending!())
+  expect(result.current.pending).toBeNull()
+  expect(result.current.location).toMatchObject({ pathname: '/music', search: '?keep=yes', hash: '#canvas' })
+  const late = decoded('discarded')
+  const release = jest.spyOn(late, 'dispose')
+  await act(async () => { finish(late) })
+  expect(release).toHaveBeenCalledTimes(1)
+  expect(result.current.editor.source).toBeNull()
+  expect(result.current.editor.notice).toBe('')
+})
+
+test('declining an incoming recipe leaves the active preview and source untouched', async () => {
+  const { result } = galleryWorkspace()
+  const photo = decoded('declined')
+  const release = jest.spyOn(photo, 'dispose')
+  const confirm = jest.spyOn(window, 'confirm').mockReturnValue(false)
+  try {
+    act(() => result.current.editor.selectShader('still'))
+    mockDecode.mockResolvedValueOnce(photo)
+    act(() => result.current.navigate('/music?remix=one&recipe=one'))
+    await waitFor(() => expect(result.current.location.search).toBe(''))
+    expect(fetchImageByUri).toHaveBeenCalledTimes(1)
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(release).toHaveBeenCalledTimes(1)
+    expect(result.current.editor.selectedShader).toBe('still')
+    expect(result.current.editor.source).toBeNull()
+  } finally {
+    confirm.mockRestore()
+  }
+})
+
+test('a late effect remix yields to a newer draft even when the slug is unchanged', async () => {
+  let finish!: (body: string) => void
+  const resolve = () => new Promise<string>(done => { finish = done })
+  const seed = jest.fn()
+  const notify = jest.fn()
+  const { result, rerender } = renderHook((draft: { slug: string; body: string }) => {
+    useUrlParamAction('remixEffect', resolve, seed, { currentRevision: () => draft, notify })
+    return useLocation()
+  }, {
+    initialProps: { slug: 'one', body: 'first' },
+    wrapper: ({ children }) => <MemoryRouter initialEntries={['/create?remixEffect=two']}>{children}</MemoryRouter>,
+  })
+  rerender({ slug: 'one', body: 'edited' })
+  await act(async () => finish('other'))
+  expect(seed).not.toHaveBeenCalled()
+  expect(result.current.search).toBe('')
+  expect(notify).toHaveBeenCalledWith(expect.stringContaining('newer work'))
 })

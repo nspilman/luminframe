@@ -4,7 +4,7 @@ import type { PublishVisualizerInput } from '@/infrastructure/adapters/Luminfram
 
 // The two records use the same TID in different collections. Before the first
 // write reserve both addresses. Only unfinished deliveries need a local entry.
-export type VisualizerDelivery = {
+type VisualizerDelivery = {
   digest: string
   rkey: string
   createdAt: string
@@ -13,13 +13,6 @@ export type VisualizerDelivery = {
 
 const PENDING = 'luminframe:pending-visualizers:v1'
 const MAX_PENDING = 24
-
-/** IDs and timestamps of local projects can change on reopen. Hash only public inputs and the source bytes. */
-export async function visualizerDigest(did: string, input: PublishVisualizerInput) {
-  const { name, editor, music, sourceImage } = input
-  const source = await sha256Hex(sourceImage?.url ?? '')
-  return sha256Hex(orderedJson([did, name, editor, music, source]))
-}
 
 function pending(): VisualizerDelivery[] {
   try {
@@ -39,21 +32,47 @@ function pending(): VisualizerDelivery[] {
   }
 }
 
-export function reserveDelivery(digest: string): VisualizerDelivery {
-  return pending().find(item => item.digest === digest) ??
-    { digest, rkey: TID.nextStr(), createdAt: new Date().toISOString() }
+function updated(entries: VisualizerDelivery[], attempt: VisualizerDelivery, finished: boolean) {
+  const remaining = entries.filter(item => item.digest !== attempt.digest)
+  if (!finished) remaining.push(attempt)
+  return remaining.slice(-MAX_PENDING)
 }
 
-/** Never serialize a project, recipe, identity, photo or token into the retry journal. */
-export function rememberDelivery(attempt: VisualizerDelivery, finished = false) {
-  try {
-    const entries = pending().filter(item => item.digest !== attempt.digest)
-    if (!finished) entries.push(attempt)
-    if (entries.length) localStorage.setItem(PENDING, JSON.stringify(entries.slice(-MAX_PENDING)))
-    else localStorage.removeItem(PENDING)
-    return true
-  } catch {
-    // The caller retains this attempt for an in-tab retry if storage is disabled.
-    return false
+/** Only public input digests and addresses belong in either retry journal. */
+export function createVisualizerJournal() {
+  let inTab: VisualizerDelivery[] = []
+
+  async function reserve(did: string, input: PublishVisualizerInput) {
+    // The source bytes survive a reopen even when the project's asset IDs change.
+    const source = await sha256Hex(input.sourceImage?.url ?? '')
+    const digestFor = (editor: PublishVisualizerInput['editor']) =>
+      sha256Hex(orderedJson([did, input.name, editor, input.music, source]))
+    const digest = await digestFor(input.editor)
+    const entries = [...inTab, ...pending()]
+    const existing = entries.find(item => item.digest === digest)
+    if (existing) return { attempt: existing, input }
+
+    // A retry reserved before fingerprints shipped must use the identical wire payload.
+    if (entries.length && input.editor.effectVersions) {
+      const { effectVersions, ...editor } = input.editor
+      const legacyDigest = await digestFor(editor)
+      const legacy = entries.find(item => item.digest === legacyDigest)
+      if (legacy) return { attempt: legacy, input: { ...input, editor } }
+    }
+    const attempt: VisualizerDelivery = { digest, rkey: TID.nextStr(), createdAt: new Date().toISOString() }
+    return { attempt, input }
   }
+
+  function remember(attempt: VisualizerDelivery, finished = false) {
+    inTab = updated(inTab, attempt, finished)
+    try {
+      const entries = updated(pending(), attempt, finished)
+      if (entries.length) localStorage.setItem(PENDING, JSON.stringify(entries))
+      else localStorage.removeItem(PENDING)
+      return true
+    } catch {
+      return false
+    }
+  }
+  return { reserve, remember }
 }

@@ -1,10 +1,8 @@
-import { useState, useRef } from 'react'
+import { useLayoutEffect, useMemo, useState, useRef } from 'react'
 import { LuminframePagePublishAdapter } from '@/infrastructure/adapters/LuminframePagePublishAdapter'
 import { LuminframeVisualizerPublishAdapter } from '@/infrastructure/adapters/LuminframeVisualizerPublishAdapter'
 import { LUMINFRAME_VISUALIZER_COLLECTION } from '@/infrastructure/adapters/luminframeVisualizerRecords'
-import {
-  rememberDelivery, reserveDelivery, visualizerDigest, type VisualizerDelivery,
-} from '@/infrastructure/atproto/visualizerDelivery'
+import { createVisualizerJournal } from '@/infrastructure/atproto/visualizerDelivery'
 import { toVisualizerPageUrl } from '@/lib/publishUrls'
 import type { AtprotoSession } from './useAtprotoSession'
 import type { Projects } from './useProjects'
@@ -13,16 +11,26 @@ import { toMusicSession } from '@/domain/composition/MusicArrangement'
 import { isMissingScopeError, isSessionExpiredError } from '@/infrastructure/atproto/authErrors'
 
 type Receipt = { revision: string; url?: string }
-export function useMusicPublish(session: AtprotoSession, work: Pick<Projects, 'revision' | 'captureVisualizer'>) {
+export function useMusicPublish(
+  session: AtprotoSession,
+  work: Pick<Projects, 'revision' | 'captureVisualizer'>,
+  active = true
+) {
   const [receipt, setReceipt] = useState<Receipt>()
-  const pending = useRef<VisualizerDelivery>()
+  const [journal] = useState(createVisualizerJournal)
   const running = useRef(false)
   const revision = JSON.stringify([session.did, work.revision])
   const current = receipt?.revision === revision ? receipt : undefined
-  const latest = useRef(revision)
-  latest.current = revision
+  // Changing sessions (even for the same DID), editing or leaving ends this authorization.
+  const context = useMemo(() => ({ revision, agent: session.agent, active }), [revision, session.agent, active])
+  const latest = useRef<typeof context | null>(null)
+  useLayoutEffect(() => {
+    latest.current = context.active ? context : null
+    return () => { latest.current = null }
+  }, [context])
 
   async function deliver() {
+    if (latest.current !== context) throw Error('The piece or account changed. Review it before sharing.')
     const { agent, did } = session
     if (!agent || !did || agent.assertDid !== did) throw Error('Sign in to share a visualizer.')
     const c = await work.captureVisualizer()
@@ -31,21 +39,20 @@ export function useMusicPublish(session: AtprotoSession, work: Pick<Projects, 'r
     if (!sourceImage) throw Error('Choose a photo first.')
     if (browserOnlyEffectKey(c.editor.effects.map((e) => e.type)))
       throw Error('Publish local shaders before sharing this visualizer.')
-    const input = { name: c.name, editor: toMusicSession(c.editor), music: c.music, sourceImage }
-    const digest = await visualizerDigest(did, input)
-    if (revision !== latest.current) throw Error('The piece changed. Review it before sharing.')
+    const { attempt, input } = await journal.reserve(did, {
+      name: c.name, editor: toMusicSession(c.editor), music: c.music, sourceImage,
+    })
+    if (latest.current !== context) throw Error('The piece or account changed. Review it before sharing.')
 
-    const attempt = pending.current?.digest === digest ? pending.current : reserveDelivery(digest)
-    pending.current = attempt
-    let durable = rememberDelivery(attempt)
+    let durable = journal.remember(attempt)
     try {
       if (!attempt.visualizerCid) {
         const result = await new LuminframeVisualizerPublishAdapter(agent).publishMusic(input, attempt)
         attempt.visualizerCid = result.cid
-        durable = rememberDelivery(attempt)
+        durable = journal.remember(attempt)
       }
       setReceipt({ revision })
-      if (revision !== latest.current)
+      if (latest.current !== context)
         throw Error('The piece changed before the page was published.')
       const visualizer = {
         uri: `at://${did}/${LUMINFRAME_VISUALIZER_COLLECTION}/${attempt.rkey}`,
@@ -54,11 +61,10 @@ export function useMusicPublish(session: AtprotoSession, work: Pick<Projects, 'r
       const page = await new LuminframePagePublishAdapter(agent).publishPage({ name: c.name, visualizer }, attempt)
       const url = toVisualizerPageUrl(page.uri)
       if (!url) throw Error('Invalid page address.')
-      rememberDelivery(attempt, true)
-      pending.current = undefined
+      journal.remember(attempt, true)
       setReceipt({ revision, url })
     } catch (e) {
-      if (revision !== latest.current)
+      if (latest.current !== context)
         throw Error('Sharing paused because the piece or account changed. Reopen the original to finish sharing it.')
       if (isSessionExpiredError(e)) {
         session.clearSession()

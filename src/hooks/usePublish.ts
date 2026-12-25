@@ -1,5 +1,5 @@
 import { TID } from '@atproto/common-web/dist/tid.js'
-import { useState, useCallback, useMemo, useRef } from 'react'
+import { useState, useCallback, useLayoutEffect, useMemo, useRef } from 'react'
 import { AtprotoSession } from './useAtprotoSession'
 import { PublishPort, PublishImageInput, PublishResult } from '@/application/ports/PublishPort'
 import { BlueskyPublishAdapter } from '@/infrastructure/adapters/BlueskyPublishAdapter'
@@ -41,7 +41,7 @@ export interface PublishState {
    * own without failing the save).
    */
   outcomes: PublishOutcome[]
-  /** Set when capture failed or the primary write could not be confirmed. */
+  /** A failure or a warning that these results belong to a previous context. */
   error: string | null
 }
 
@@ -85,7 +85,8 @@ export function usePublish(
   session: AtprotoSession,
   exportAtSourceSize: <T>(body: (canvas: HTMLCanvasElement) => Promise<T>) => Promise<T>,
   edit: PublishEdit = EMPTY_EDIT,
-  encodeAnimatedEdit?: () => Promise<AnimationEncoding | null>
+  encodeAnimatedEdit?: () => Promise<AnimationEncoding | null>,
+  active = true
 ): Publisher {
   const [state, setState] = useState<PublishState>(IDLE)
 
@@ -98,8 +99,14 @@ export function usePublish(
   }), [session.agent])
   const attempt = useRef<Attempt>()
   const busy = useRef(false)
-  const latest = useRef({ agent: session.agent, edit })
-  latest.current = { agent: session.agent, edit }
+  // Only the committed editor can start another write. A delayed save can
+  // still yield a receipt, but it cannot authorize new posts after a switch.
+  const context = useMemo(() => ({ agent: session.agent, edit, active }), [session.agent, edit, active])
+  const latest = useRef<{ context: typeof context; outcomes: PublishOutcome[] } | null>(null)
+  useLayoutEffect(() => {
+    latest.current = context.active ? { context, outcomes: state.outcomes } : null
+    return () => { latest.current = null }
+  }, [context, state.outcomes])
   const patch = useCallback((target: PublishTarget, next: Partial<PublishOutcome>) =>
     setState(prev => ({
       ...prev,
@@ -110,8 +117,8 @@ export function usePublish(
     await Promise.all(targets.map(async target => {
       patch(target, { status: 'active' })
       try {
-        if (!agent || !adapters || latest.current.agent !== agent || job.owner !== agent.assertDid)
-          throw Error('The publishing account changed.')
+        if (!agent || !adapters || latest.current?.context !== context || job.owner !== agent.assertDid)
+          throw Error('The photo or account changed.')
         const res = job.confirmed[target] ??= await adapters[target].publishImage(job.input)
         patch(target, { status: 'ok', url: publicUrlFor(target, res.uri, session.handle) })
       } catch {
@@ -119,22 +126,25 @@ export function usePublish(
       }
     }))
     setState(prev => ({ ...prev, phase: 'success' }))
-  }, [session.agent, session.handle, adapters, patch])
+  }, [session.agent, session.handle, adapters, patch, context])
 
+  // Bind the selected destinations and the payload to the same delivery.
+  const delivery = attempt.current
+  const previous = delivery && (delivery.edit !== edit || delivery.owner !== session.agent?.assertDid)
   const retryFailed = async () => {
-    const job = attempt.current
-    if (!job || busy.current || session.agent?.assertDid !== job.owner) return
+    if (!delivery || previous || busy.current || attempt.current !== delivery) return
+    if (latest.current?.context !== context || latest.current.outcomes !== state.outcomes) return
     const failed = state.outcomes.flatMap(row =>
       row.status === 'failed' && row.target !== 'luminframe' ? [row.target] : [])
     if (!failed.length) return
     busy.current = true
     setState(prev => ({ ...prev, phase: 'publishing' }))
-    try { await share(job, failed) } finally { busy.current = false }
+    try { await share(delivery, failed) } finally { busy.current = false }
   }
 
   const publish = useCallback(
     async ({ alt, caption, shareTo }: PublishInput) => {
-      if (busy.current) return
+      if (busy.current || latest.current?.context !== context) return
       if (edit.publicationError) {
         setState({ phase: 'error', outcomes: [], error: edit.publicationError })
         return
@@ -169,13 +179,17 @@ export function usePublish(
         error: null,
       })
 
+      let saving = false
       try {
         let job = attempt.current
         if (!job || job.owner !== agent.assertDid || job.edit !== edit ||
             job.input.alt !== alt || job.input.caption !== caption) {
+          // A failed recapture with revised text must leave the original
+          // reserved address available if the user reverts their text.
+          if (job && (job.owner !== agent.assertDid || job.edit !== edit)) attempt.current = undefined
           const still = await exportAtSourceSize(exportCanvasForUpload)
-          const animation = await encodeAnimatedEdit?.()
-          if (latest.current.agent !== agent || latest.current.edit !== edit) {
+          const animation = latest.current?.context === context ? await encodeAnimatedEdit?.() : null
+          if (latest.current?.context !== context) {
             setState({ phase: 'error', outcomes: [], error: 'The photo or account changed. Review it before publishing.' })
             return
           }
@@ -197,17 +211,25 @@ export function usePublish(
           }
           attempt.current = job
         }
+        saving = true
         const save = job.confirmed.luminframe ??= await adapters.luminframe.publishImage(job.input)
         patch('luminframe', {
           status: 'ok', url: toLuminframeUrl(save.uri), stillOnly: job.animated && !save.videoSaved,
         })
         await share(job, targets)
       } catch (err) {
+        if (!saving) {
+          setState({
+            phase: 'error', outcomes: [],
+            error: 'Could not capture this edit. Nothing was published on this attempt. Check the preview and try again.',
+          })
+          return
+        }
         console.error('Save failed:', err)
         // A dead session can only be discovered on a failed write (no
         // session-deleted event in this client). Drop it so the UI returns to
         // signed-out and the user can re-authenticate.
-        if (isSessionExpiredError(err) && latest.current.agent === agent) {
+        if (isSessionExpiredError(err) && latest.current?.context.agent === agent) {
           session.clearSession()
           setState({
             phase: 'error',
@@ -219,13 +241,15 @@ export function usePublish(
         setState({
           phase: 'error',
           outcomes: [],
-          error: 'Could not confirm the save. Retry here to check the same record.',
+          error: latest.current?.context === context
+            ? 'Could not confirm the save. Retry here with the same details to check the same record.'
+            : 'Could not confirm the save for the previous photo or account.',
         })
       } finally {
         busy.current = false
       }
     },
-    [session.agent, session.clearSession, exportAtSourceSize, encodeAnimatedEdit, edit, adapters, share, patch]
+    [session.agent, session.clearSession, exportAtSourceSize, encodeAnimatedEdit, edit, adapters, share, patch, context]
   )
 
   const reset = useCallback(() => {
@@ -234,8 +258,16 @@ export function usePublish(
     setState(IDLE)
   }, [])
 
+  if (previous && state.outcomes.length) {
+    return {
+      ...state, publish, reset,
+      outcomes: state.outcomes.map(row => ({ ...row, url: null })),
+      error: 'These results are for the previous photo or account. Close and reopen to publish the current photo.',
+    }
+  }
   return {
     ...state, publish, reset,
-    retryFailed: attempt.current && attempt.current.owner === session.agent?.assertDid ? retryFailed : undefined,
+    retryFailed: state.phase === 'success' && state.outcomes.some(row => row.status === 'failed')
+      ? retryFailed : undefined,
   }
 }

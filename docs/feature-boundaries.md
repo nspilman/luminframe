@@ -11,7 +11,7 @@ depend on the same rule. They are also a guide to where a change belongs.
 | Finding | Owner | What the user can rely on |
 | --- | --- | --- |
 | R1 · View changes | ClientApp and useProjects | Image and Music share one revision. Opening a project keeps the current workspace. Sign-in remembers where to return. |
-| S5 · Gallery return | Gallery routes and ImageDetail | Links preserve the originating workspace. A delayed recipe, sample or remix yields to newer edits. Client screens and edge metadata use the same route parser. |
+| S5 · Gallery return | Gallery routes, useGalleryLinks and useShaderEditor | Links preserve the originating workspace. A linked photo, look and attribution apply in one undo step. Failure, cancellation or a newer edit leaves the current work intact. Client screens and edge metadata use the same route parser. |
 | S2 · Preview and capture | EditPipeline.preview, useLayerDraft and ThreeJSRenderingAdapter | Controls follow the layer when it moves. Apply keeps the preview. Cancel restores the original layer including visibility. Export waits for all image inputs and cancels if the edit changes during capture. |
 | S3 · Image ownership | useOwnedImages and ThreeJSRenderingAdapter | Undo and redo keep photos alive. Thumbnails borrow them. GPU textures can be released independently and a hidden editor pauses its loop. |
 | S1 · Secondary photos | ImageUpload and useAsyncStatus | Replacing or removing a secondary photo cancels pending file picks. Reset clears the old loading state and errors. A full project preserves it. A single-photo visualizer refuses unsupported inputs. |
@@ -22,7 +22,7 @@ depend on the same rule. They are also a guide to where a change belongs.
 - `PhotoStart` owns the initial choices. `CanvasWorkspace` keeps the same canvas through uploads, previews and swaps. Replacing a photo or losing focus ends the original-image comparison.
 - `EffectPicker` uses one list of available effects for browsing, family jumps and search. Enter selects the first visible match. `EditorSidebar` keeps keyboard focus with the preview or layer being changed.
 - `CompositionControls` opens a short naming form on the first save. Projects owns opening, importing and backing up work. Escape discards an unfinished rename. The save shortcut leaves other views, dialogs and text fields alone.
-- `ModalPortal` keeps keyboard focus within the active dialog and restores the opener on close. A nested Bluesky handle search dismisses suggestions before closing the form or the surrounding dialog.
+- `ModalPortal` keeps keyboard focus within the active dialog and restores the opener on close. Leaving the editor hides its dialogs while retaining unfinished form entries. A nested Bluesky handle search dismisses suggestions before closing the form or the surrounding dialog.
 
 ## Definitions and discovery
 
@@ -35,14 +35,14 @@ depend on the same rule. They are also a guide to where a change belongs.
 | S4 · Incomplete results | repoRecords, luminframeFeed and useLineage | A truncated or failed listing can be distinguished from a complete result. Gallery reads belong to one account, image and retry. A delayed response cannot fill a different preview. |
 | R6 · Reused recipes | readRecipe | An unavailable or incompatible step is identified. Using the compatible subset requires a decision. A look selected before a photo already occupies the normal layer stack. |
 | S6 · Value interpretation | parameterValues and restoreEdit | Range, boolean, text, image, vector and color values are checked against the effect inputs. Restoring a project also checks sound targets. Numeric controls share step precision. Colors and vector axes each have their own accessible label. |
-| S8 · Effect authoring | useWorkingDraft, useDraftValidation and useRecordPublish | A conflicting slug preserves the unsaved draft separately. Incomplete parameter JSON stays with that draft in the tab. An old validation or publish response cannot bless a later edit. A manual preview selection takes precedence over a delayed initial photo. |
+| S8 · Effect authoring | useWorkingDraft, useUrlParamAction, useDraftValidation and useRecordPublish | A conflicting slug preserves the unsaved draft separately. An incoming remix yields to newer code or unfinished parameter JSON, even under the same slug. Validation and publishing results belong to the submitted draft. A manual preview takes precedence over a delayed initial photo. |
 
 ## Projects and recovery
 
 | Finding | Owner | What the user can rely on |
 | --- | --- | --- |
-| R8 · Identity | CompositionControls and useProjects | Save updates the named project even after a rename. Save a copy creates a new identity. If a newer edit arrives during storage, it stays unsaved and can be retried. The previous save cannot rename or claim a replacement workspace. |
-| R2 · Sign-in | CompositionStore and useProjects | Temporary backups are separate from named work. A stranded backup can be opened, exported or discarded. |
+| R8 · Identity | CompositionControls, useProjects and CompositionStore | Save updates the named project even after a rename. A newer local edit stays unsaved. If another tab updated or removed the project, the version check prevents a stale write and offers Save a copy. The previous save cannot rename or claim a replacement workspace. |
+| R2 · Sign-in | CompositionStore and useProjects | A sign-in backup remembers the saved version, name, unsaved changes and whether the photo changed. Older backups without a saved version return as unsaved copies. A stranded backup can be opened, exported or discarded. |
 | R7 · References | Composition | Duplicate photo IDs, broken references and invalid value tags fail before decoding. |
 | R13 · Late restores | useProjects and useShaderEditor | If a newer change arrives during decoding, including a song change, the pending open cannot replace that work. |
 | S10 · Data contracts | SerializedSession, useProjects and captureVisualizer | Project storage and public playback receive explicit snapshots. Only a full project needs hidden layers, working state and embedded secondary photos. |
@@ -53,8 +53,8 @@ depend on the same rule. They are also a guide to where a change belongs.
 | --- | --- | --- |
 | R3 · Track selection | useSoundMode | A failed or superseded selection cannot become the saved song. |
 | R5 · Listening preferences | useEditorSound and BrowserSoundSession | Volume and reduced motion stay with the listener. Viewer overrides are local and project restore respects the device. |
-| S9 · Public viewing | VisualizerViewer and restoreEdit | The viewer uses the same decoding and rendering rules without starting editor history, shortcuts or saving. |
-| S7 · Partial delivery | usePublish, createOnce and visualizerDelivery | Repeating an uncertain write uses its reserved address. A matching record confirms delivery. Failed shares can retry separately. A still-only result is disclosed. |
+| S9 · Public viewing | captureVisualizer, VisualizerViewer and restoreEdit | New visualizers fingerprint visible effects so the viewer can flag changed definitions. Playback uses the editor’s decoding and rendering rules without starting history, shortcuts or saving. |
+| S7 · Partial delivery | usePublish, useMusicPublish, createOnce and visualizerDelivery | Changing accounts, changing the edit or leaving the editor stops queued shares. Retrying an uncertain write uses its reserved address. A matching record confirms delivery. Failed shares can retry separately. A still-only result is disclosed. |
 
 ## Startup
 
@@ -68,7 +68,8 @@ export.
 
 - Retaining an effect in an open edit does not archive its code. New saves in secure browser contexts can detect a changed definition. Legacy files without fingerprints rely on parameter validation. See [compositions.md](compositions.md).
 - Undo keeps up to 100 past edits and estimates a 128 MiB budget for historical photos beyond the live edit. Count each additional image once at the larger of its encoded size and four bytes per pixel. A commit always retains its immediate predecessor, even if that one step exceeds the budget. Actual browser and GPU memory can exceed this estimate.
-- Photo retries share the same capture and skip confirmed writes within the open dialog. Grain resumes at the first unconfirmed photo, gallery or item write. A visualizer can resume an unfinished page write across reloads when storage is available. The browser keeps up to 24 pending entries with a content digest, record key, timestamp and optional public CID.
+- Requests already sent can still succeed. Within the open dialog, photo retries reuse the capture and mentions and skip confirmed writes. Switching accounts resets the form and destinations. Grain resumes at the first unconfirmed photo, gallery or item write.
+- A visualizer can resume an unfinished page write across reloads when storage is available. Otherwise retry in the same tab. The browser keeps up to 24 pending entries with a content digest, record key, timestamp and optional public CID. Older pending deliveries retain their original format.
 - The optional clip uses the OAuth permission `blob:video/mp4`. An existing session may need a fresh sign-in. Network tests use simulated responses. Live account publishing remains a release check.
 
 Run `node_modules/.bin/jest --runInBand` and `npm run build`. The fixtures under

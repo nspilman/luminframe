@@ -11,6 +11,7 @@ import { PhotoStart } from './PhotoStart'
 import { Publisher } from '@/hooks/usePublish'
 
 interface CanvasWorkspaceProps {
+  active?: boolean
   dimensions: [number, number]
   mode?: 'image' | 'music'
   expanded?: boolean
@@ -38,6 +39,7 @@ interface CanvasWorkspaceProps {
 export const CanvasWorkspace = forwardRef<HTMLCanvasElement, CanvasWorkspaceProps>(
   (
     {
+      active = true,
       session,
       imageSlots,
       dimensions,
@@ -63,11 +65,11 @@ export const CanvasWorkspace = forwardRef<HTMLCanvasElement, CanvasWorkspaceProp
     const [isComparing, setIsComparing] = useState(false)
     const [publishOpen, setPublishOpen] = useState(false)
     useEffect(() => {
-      if (resumePublish && hasImage) {
+      if (active && resumePublish && hasImage) {
         setPublishOpen(true)
         onResumed?.()
       }
-    }, [resumePublish, hasImage, onResumed])
+    }, [active, resumePublish, hasImage, onResumed])
     const [downloading, setDownloading] = useState(false)
     // A failed swap leaves the last good image usable. Keep the message
     // away from its tools and retire it on the next request.
@@ -178,7 +180,7 @@ export const CanvasWorkspace = forwardRef<HTMLCanvasElement, CanvasWorkspaceProp
           </div>
         )}
         {!hasImage ? (
-          <PhotoStart
+          active && <PhotoStart
             music={mode === 'music'}
             open={open}
             currentRevision={currentRevision}
@@ -258,7 +260,7 @@ export const CanvasWorkspace = forwardRef<HTMLCanvasElement, CanvasWorkspaceProp
             key={sourceUrl}
             session={session}
             imageSlots={imageSlots}
-            open={publishOpen}
+            open={active}
             onClose={() => setPublishOpen(false)}
             isSignedIn={isSignedIn}
             phase={publish.phase}

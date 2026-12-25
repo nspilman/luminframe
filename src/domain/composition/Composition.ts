@@ -4,6 +4,13 @@ import { sessionEffectKeys, type SerializedSession } from './SerializedSession'
 
 export const COMPOSITION_TYPE = 'com.luminframe.composition'
 export const MAX_COMPOSITION_BYTES = 32 * 1024 * 1024
+
+export class ProjectConflict extends Error {
+  constructor() {
+    super('The saved project changed or is missing. Save a copy to keep your edits.')
+  }
+}
+
 export interface Composition {
   $type: typeof COMPOSITION_TYPE
   version: 1 | 2
@@ -11,6 +18,8 @@ export interface Composition {
   mode?: 'image' | 'music'
   resume?: {
     project: { name: string; id: string; createdAt: string }
+    /** Local save this edit started from. Older sign-in backups did not record it. */
+    saved?: { name: string; updatedAt: string; dirty: boolean; changedPhoto: boolean }
     route: string
     action?: 'image' | 'share'
   }
@@ -104,6 +113,7 @@ export function readComposition(value: unknown): Composition {
   if (!musicOnly && !ids.has(e.sourceId)) fail()
   if (c.resume !== undefined) {
     const original = c.resume?.project
+    const saved = c.resume?.saved
     if (
       musicOnly ||
       !original ||
@@ -113,6 +123,13 @@ export function readComposition(value: unknown): Composition {
       original.id === c.id ||
       typeof original.createdAt !== 'string' ||
       (original.id && !Number.isFinite(Date.parse(original.createdAt))) ||
+      (saved !== undefined && (
+        !original.id || !saved ||
+        typeof saved.name !== 'string' || !saved.name.trim() || saved.name.length > 100 ||
+        typeof saved.updatedAt !== 'string' || !Number.isFinite(Date.parse(saved.updatedAt)) ||
+        typeof saved.dirty !== 'boolean' || typeof saved.changedPhoto !== 'boolean' ||
+        (!saved.dirty && (saved.changedPhoto || saved.name !== original.name))
+      )) ||
       typeof c.resume.route !== 'string' ||
       (c.resume.action !== undefined && !['share', 'image'].includes(c.resume.action))
     )
@@ -189,5 +206,7 @@ export function compositionJson(c: Composition): string {
 /** Import never reuses the identity of the backup's original local document. */
 export function importedComposition(value: unknown, id: string, now: string): Composition {
   const document = readComposition(value)
-  return { ...document, resume: undefined, id, createdAt: now, updatedAt: now }
+  // A raw sign-in backup has a shortened recovery label. Restore the full project title.
+  const name = document.resume?.project.name.trim() || document.name
+  return { ...document, name, resume: undefined, id, createdAt: now, updatedAt: now }
 }

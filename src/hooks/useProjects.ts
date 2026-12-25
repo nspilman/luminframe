@@ -1,11 +1,11 @@
 import { trackIdFromUrl } from '@/domain/audio/TrackId'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import type { AppliedEffect } from '@/domain/models/EditPipeline'
 import type { StrongRef } from '@/types/atproto'
 import { initialSoundSelection, type SoundSelection } from '@/application/ports/SoundSessionPort'
 import { sessionEffectKeys } from '@/domain/composition/SerializedSession'
-import { COMPOSITION_TYPE, Composition, readComposition } from '@/domain/composition/Composition'
+import { COMPOSITION_TYPE, Composition, ProjectConflict, readComposition } from '@/domain/composition/Composition'
 import {
   listCompositions,
   loadComposition,
@@ -110,28 +110,40 @@ export function useProjects(
   latest.current = { revision, id: project.id }
   const sameProject = () => workspace.current === generation && latest.current.id === project.id
   const stillCurrent = () => sameProject() && latest.current.revision === revision
-  const savedSource = useRef<string>()
-  const savedName = useRef<string>()
-  const changedPhoto = !!project.id && editor.source?.id !== savedSource.current
-  const [savedRevision, markSaved] = useState('')
-  const dirty = !!editor.source && savedRevision !== revision
+  const [baseline, markSaved] = useState<{
+    name: string
+    updatedAt: string
+    sourceId?: string
+    revision?: string
+    conflict?: boolean
+  }>()
+  const changedPhoto = !!project.id && editor.source?.id !== baseline?.sourceId
+  const dirty = !!editor.source && baseline?.revision !== revision
   const redirectRevision = useRef<string>()
   useEffect(() => {
     if (!message) return
     const timer = window.setTimeout(() => setMessage(''), 2600)
     return () => window.clearTimeout(timer)
   }, [message])
+  const previousWorkspace = useRef(generation)
   useEffect(() => {
-    if (dirty) setMessage('')
-  }, [revision])
-  const afterOpen = useRef(false)
-  useEffect(() => {
-    if (afterOpen.current) {
-      afterOpen.current = false
-      savedSource.current = editor.source?.id
-      savedName.current = project.name
-      markSaved(revision)
-    }
+    // Opening a document changes the revision too. Keep the message for that open.
+    if (dirty && previousWorkspace.current === generation) setMessage('')
+    previousWorkspace.current = generation
+  }, [revision, generation])
+  // Decoding assigns new in-memory image IDs. Associate the saved revision with
+  // the decoded photo only once both the project and editor have been restored.
+  const afterOpen = useRef<NonNullable<Composition['resume']>['saved']>()
+  useLayoutEffect(() => {
+    const restored = afterOpen.current
+    if (!restored) return
+    afterOpen.current = undefined
+    markSaved({
+      name: restored.name,
+      updatedAt: restored.updatedAt,
+      sourceId: restored.changedPhoto ? undefined : editor.source?.id,
+      revision: restored.dirty ? undefined : revision,
+    })
   }, [revision, project])
   useEffect(() => {
     if (!dirty) return
@@ -172,13 +184,17 @@ export function useProjects(
       music,
     })
   }
-  const refresh = async () => setSaved(await listCompositions())
+  const refresh = async () => {
+    setSaved([])
+    setSaved(await listCompositions())
+  }
   const save = async (kind: 'project' | 'copy' = 'project') => {
+    if (kind === 'project' && baseline?.conflict) throw new ProjectConflict()
     if (
       kind === 'project' &&
       changedPhoto &&
       !window.confirm(
-        'Replace the photo in “' + (savedName.current ?? project.name) + '”? Cancel to keep it and choose Save a copy.'
+        'Replace the photo in “' + (baseline?.name ?? project.name) + '”? Cancel to keep it and choose Save a copy.'
       )
     )
       return false
@@ -187,8 +203,19 @@ export function useProjects(
       if (sameProject()) setError('The project changed before saving. Save again to include your latest changes.')
       return false
     }
-    if (kind === 'copy' && (!savedName.current || c.name === savedName.current)) c.name = c.name.slice(0, 94) + ' copy'
-    await saveComposition(c)
+    if (kind === 'copy' && (!baseline || c.name === baseline.name)) c.name = c.name.slice(0, 94) + ' copy'
+    if (kind === 'project' && baseline) {
+      // The timestamp doubles as the version checked by IndexedDB, even on a coarse clock.
+      if (Date.parse(c.updatedAt) <= Date.parse(baseline.updatedAt))
+        c.updatedAt = new Date(Date.parse(baseline.updatedAt) + 1).toISOString()
+      try {
+        await saveComposition(c, baseline.updatedAt)
+      } catch (error) {
+        if (!sameProject()) return false
+        if (error instanceof ProjectConflict) markSaved({ ...baseline, conflict: true, revision: undefined })
+        throw error
+      }
+    } else await saveComposition(c)
     if (!sameProject()) return false
     const unchanged = stillCurrent()
     // The transaction succeeded. Retain its destination for a retry without replacing a newer rename.
@@ -197,10 +224,11 @@ export function useProjects(
       createdAt: c.createdAt,
       name: current.name === project.name ? c.name : current.name,
     }))
-    savedSource.current = editor.source?.id
-    savedName.current = c.name
-    markSaved(c.name + '\n' + content)
+    markSaved({ name: c.name, updatedAt: c.updatedAt, sourceId: editor.source?.id, revision: c.name + '\n' + content })
     if (!unchanged) {
+      // Projects stays open in this case. Show the committed name and date there too.
+      const item = { id: c.id, name: c.name, updatedAt: c.updatedAt }
+      setSaved(items => [item, ...items.filter(previous => previous.id !== item.id)])
       setError('Saved the earlier version. Save again to include your newer changes.')
       return false
     }
@@ -246,27 +274,32 @@ export function useProjects(
     workspace.current++
     listening.audio.restoreSelection(c.music)
     const identity = { id: c.id, createdAt: c.createdAt, name: c.name }
-    afterOpen.current = !recovery && !asCopy
     const original = c.resume?.project
-    if (recovery || asCopy) {
-      savedName.current = undefined
-      savedSource.current = undefined
-      markSaved('')
+    // Older checkpoints did not record the version of the saved project.
+    // Restore the work without granting it permission to overwrite that project.
+    const name = original?.name || c.name
+    if (asCopy || (recovery && !c.resume?.saved)) {
+      markSaved(undefined)
+      setProject({ ...blank(), name })
+    } else {
+      afterOpen.current = c.resume?.saved ?? { name, updatedAt: c.updatedAt, changedPhoto: false, dirty: false }
+      setProject(original ?? identity)
     }
-    setProject(recovery && original ? original : asCopy ? { ...blank(), name: original?.name || c.name } : identity)
-    setMessage(recovery ? 'Work restored after sign-in.' : 'Opened ' + c.name)
+    setReturnAction(recovery ? c.resume?.action : undefined)
     if (recovery) {
+      setMessage(original?.id && !c.resume?.saved
+        ? 'Restored an older sign-in backup as a copy.'
+        : 'Work restored after sign-in.')
       // Navigation is temporary. A normal Open stays in the workspace the user chose.
       const target = c.resume?.route === '/create' ? '/create' : c.mode === 'music' ? '/music' : '/'
       navigate(target, { replace: true })
-      setReturnAction(c.resume?.action)
       forgetPointer(c.id)
       try {
         await discardBackup(c.id)
       } catch {
         setError('Work restored. You can discard the leftover sign-in backup in Projects.')
       }
-    }
+    } else setMessage((asCopy ? 'Opened as a copy · ' : 'Opened ') + name)
     return true
   }
   const startNew = () => {
@@ -274,10 +307,9 @@ export function useProjects(
     workspace.current++
     editor.resetWorkspace()
     listening.audio.restoreSelection({ ...initialSoundSelection() })
-    savedName.current = undefined
-    savedSource.current = undefined
+    setReturnAction(undefined)
     setProject(blank())
-    markSaved('')
+    markSaved(undefined)
     setError('')
     setMessage('')
     return true
@@ -323,6 +355,7 @@ export function useProjects(
       }
       c.mode = musicMode ? 'music' : 'image'
       c.resume = { project, route: location.pathname, action }
+      if (baseline) c.resume.saved = { name: baseline.name, updatedAt: baseline.updatedAt, dirty, changedPhoto }
       c.name = 'Recovery · ' + c.name.slice(0, 86)
       await saveComposition(c)
       pendingBackup.current = c.id
@@ -347,7 +380,8 @@ export function useProjects(
   return {
     project,
     changedPhoto,
-    savedName: savedName.current,
+    savedName: baseline?.name,
+    conflict: !!baseline?.conflict,
     rename: (name: string) => {
       setProject({ ...project, name })
       setMessage('')

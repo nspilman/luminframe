@@ -90,3 +90,21 @@ test('an optional definition map covers exactly the referenced keys, including a
   const complete = { chromatic: digest, wave: digest }
   expect(readComposition({ ...c, editor: { ...editor, effectVersions: complete } }).editor.effectVersions).toEqual(complete)
 })
+
+test('sign-in save details are optional, consistent and stay out of imports', () => {
+  const c = document()
+  const project = { name: c.name, id: 'original', createdAt: c.createdAt }
+  const saved = { name: c.name, updatedAt: c.updatedAt, changedPhoto: false, dirty: false }
+  const recovery = { ...c, name: 'Recovery · Atmosphere', resume: { route: '/', project, saved } }
+  expect(readComposition(JSON.parse(compositionJson(recovery))).resume?.saved).toEqual(saved)
+  const imported = importedComposition(recovery, 'new', c.createdAt)
+  expect(imported.resume).toBeUndefined()
+  expect(imported.name).toBe(project.name)
+  expect(readComposition({ ...c, resume: { route: '/', project } }).resume?.saved).toBeUndefined()
+  for (const patch of [
+    { updatedAt: 'invalid' }, { name: 'Renamed' }, { changedPhoto: true }, { dirty: 'yes' },
+  ]) {
+    const resume = { ...recovery.resume, saved: { ...saved, ...patch } }
+    expect(() => readComposition({ ...c, resume })).toThrow(/supported/)
+  }
+})

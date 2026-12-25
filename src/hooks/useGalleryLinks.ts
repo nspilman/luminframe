@@ -6,72 +6,76 @@ import { readRecipe, type HydratedStep } from '@/lib/shaders/hydrateRecipe'
 import { registryWithForeign, resolveForeignEffects } from '@/lib/shaders/foreignEffects'
 import type { EffectRegistry } from '@/types/shader'
 import type { StrongRef } from '@/types/atproto'
+import type { Image } from '@/domain/models/Image'
+import { useImageLoader } from './useImageLoader'
 import { useUrlParamAction } from './useUrlParamAction'
 
 type GalleryEditor = {
   currentRevision(): number
   setNotice(message: string): void
   selectedShader: string | null
-  handleRemixLoad(file: File, parent?: StrongRef): void
+  applyRemix(image: Image, parent?: StrongRef, steps?: HydratedStep[]): void
   applyRecipe(steps: HydratedStep[]): void
 }
 
-/** Only an active editor consumes gallery links. A photo can load immediately.
- * A recipe waits for definitions and any photo link on the same URL. */
+type GalleryResult =
+  | { error: string }
+  | { image?: Image; parent?: StrongRef; look?: ReturnType<typeof readRecipe> }
+
+/** A photo and look on one link belong to one revision and one undo step.
+ * Resolve definitions and decode the photo before changing the workspace. */
 export function useGalleryLinks(
   editor: GalleryEditor,
   registry: EffectRegistry,
   { active, ready }: { active: boolean; ready: boolean }
 ) {
   const { currentRevision, setNotice: notify } = editor
-  const hasRemix = !!new URLSearchParams(useLocation().search).get(REMIX_PARAM)
-  useUrlParamAction(
-    REMIX_PARAM,
-    async (uri) => {
-      const view = await fetchImageByUri(uri)
-      const file = view?.imageUrl ? await urlToFile(view.imageUrl, 'remix') : null
-      // Carry provenance only when the record resolved with a CID (needed for a
-      // strong ref), else claim no lineage.
-      const parent = view && view.cid ? { uri: view.uri, cid: view.cid } : undefined
-      return { file, parent }
-    },
-    ({ file, parent }) => {
-      if (file) editor.handleRemixLoad(file, parent)
-      else notify('Could not open that picture. Try it again in Gallery.')
-    },
-    { enabled: active, currentRevision, notify }
-  )
+  const { loadFromFile } = useImageLoader()
+  const params = new URLSearchParams(useLocation().search)
+  const remix = params.get(REMIX_PARAM)
+  const recipe = params.get(RECIPE_PARAM)
 
-  useUrlParamAction(
-    RECIPE_PARAM,
-    async (uri) => {
-      const view = await fetchImageByUri(uri)
-      if (!view?.recipe) return { steps: [], missing: ['recipe'] }
-      await resolveForeignEffects(
-        view.recipe.map((s) => s.type),
-        registry
-      )
-      const all = registryWithForeign(registry)
-      return readRecipe(view.recipe, all)
-    },
-    ({ steps, missing }) => {
-      if (!steps.length) {
-        notify('No usable steps. Check these effects or settings: ' + missing.join(', ') + '.')
-        return
+  return useUrlParamAction<GalleryResult>(
+    remix ? REMIX_PARAM : RECIPE_PARAM,
+    async () => {
+      const view = remix ? await fetchImageByUri(remix) : null
+      if (remix && !view?.imageUrl) return { error: 'Could not open that picture. Try it again in Gallery.' }
+      let look: ReturnType<typeof readRecipe> | undefined
+      if (recipe) {
+        const record = recipe === remix ? view : await fetchImageByUri(recipe)
+        if (!record?.recipe) return { error: 'This picture has no saved look. Choose another in Gallery.' }
+        await resolveForeignEffects(record.recipe.map(s => s.type), registry)
+        look = readRecipe(record.recipe, registryWithForeign(registry))
+        if (!look.steps.length)
+          return { error: 'No usable steps. Check these effects or settings: ' + look.missing.join(', ') + '.' }
       }
-      if (
-        missing.length &&
-        !window.confirm(
-          'Unavailable steps: ' +
-            missing.join(', ') +
-            '. Use the remaining steps? Cancel to keep your current look.'
-        )
-      )
-        return
-      if (editor.selectedShader && !window.confirm('Replace this preview and the applied stack with the gallery look?'))
-        return
-      editor.applyRecipe(steps)
+      if (!view?.imageUrl) return { look }
+      const file = await urlToFile(view.imageUrl, 'remix')
+      if (!file) return { error: 'Could not open that picture. Try it again in Gallery.' }
+      const parent = view.cid ? { uri: view.uri, cid: view.cid } : undefined
+      return { image: await loadFromFile(file), parent, look }
     },
-    { enabled: active && ready && !hasRemix, currentRevision, notify }
+    result => {
+      if ('error' in result) return notify(result.error)
+      const { image, parent, look } = result
+      if (look) {
+        const reasons = []
+        if (look.missing.length) reasons.push('Unavailable steps: ' + look.missing.join(', ') + '. Use the remaining steps?')
+        if (editor.selectedShader) reasons.push('Replace this preview and the applied stack with the gallery look?')
+        if (reasons.length && !window.confirm(reasons.join(' '))) {
+          image?.dispose()
+          return
+        }
+      }
+      if (image) editor.applyRemix(image, parent, look?.steps)
+      else if (look) editor.applyRecipe(look.steps)
+    },
+    {
+      enabled: active && (!recipe || ready),
+      consumeWith: remix && recipe ? RECIPE_PARAM : undefined,
+      discard: result => { if ('image' in result) result.image?.dispose() },
+      currentRevision,
+      notify,
+    }
   )
 }

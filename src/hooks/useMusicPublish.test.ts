@@ -1,4 +1,4 @@
-import { act, renderHook } from '@testing-library/react'
+import { act, renderHook, waitFor } from '@testing-library/react'
 import { useMusicPublish } from './useMusicPublish'
 import { LuminframePagePublishAdapter } from '@/infrastructure/adapters/LuminframePagePublishAdapter'
 import { LuminframeVisualizerPublishAdapter } from '@/infrastructure/adapters/LuminframeVisualizerPublishAdapter'
@@ -184,4 +184,111 @@ test('a storage failure keeps in-tab retry and warns before leaving', async () =
   await act(async () => { await result.current.publish() })
   expect(visualizer).toHaveBeenCalledTimes(1)
   expect(page.mock.calls[1]).toEqual(page.mock.calls[0])
+})
+
+test('leaving during capture stops publication before the first public write', async () => {
+  const visualizer = jest.spyOn(LuminframeVisualizerPublishAdapter.prototype, 'publishMusic')
+    .mockResolvedValue({ uri: 'at://visualizer', cid: 'v' })
+  jest.spyOn(LuminframePagePublishAdapter.prototype, 'publishPage').mockResolvedValue({ uri: 'at://page', cid: 'ok' })
+  const { result, unmount } = renderHook(() => useMusicPublish({ agent, did } as AtprotoSession, fixture()))
+  const sharing = result.current.publish()
+  unmount()
+  await expect(sharing).rejects.toThrow(/changed/)
+  expect(visualizer).not.toHaveBeenCalled()
+  expect(localStorage.getItem(journal)).toBeNull()
+})
+
+test('a late first write after sign-in changes cannot start the page, and the new session can resume', async () => {
+  const session = { agent, did } as AtprotoSession
+  const { result, rerender } = renderHook((s) => useMusicPublish(s, fixture()), { initialProps: session })
+  let finish!: () => void
+  const visualizer = jest.spyOn(LuminframeVisualizerPublishAdapter.prototype, 'publishMusic')
+    .mockImplementationOnce(() => new Promise(resolve => {
+      finish = () => resolve({ uri: 'at://visualizer', cid: 'v' })
+    }))
+  const page = jest.spyOn(LuminframePagePublishAdapter.prototype, 'publishPage')
+    .mockResolvedValue({ uri: 'at://page', cid: 'ok' })
+  const sharing = result.current.publish()
+  await waitFor(() => expect(visualizer).toHaveBeenCalledTimes(1))
+  rerender({ ...session, agent: { ...agent } as AtprotoSession['agent'] })
+  await act(async () => {
+    finish()
+    await expect(sharing).rejects.toThrow(/changed/)
+  })
+  expect(page).not.toHaveBeenCalled()
+  await act(async () => { await result.current.publish() })
+  expect(visualizer).toHaveBeenCalledTimes(1)
+  expect(page.mock.calls[0][0].visualizer.cid).toBe('v')
+})
+
+test('with storage disabled, retry can return to an earlier unfinished piece in this tab', async () => {
+  jest.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw Error('Storage unavailable') })
+  const visualizer = jest.spyOn(LuminframeVisualizerPublishAdapter.prototype, 'publishMusic')
+    .mockResolvedValue({ uri: 'at://visualizer', cid: 'v' })
+  const page = jest.spyOn(LuminframePagePublishAdapter.prototype, 'publishPage')
+    .mockRejectedValueOnce(Error('offline'))
+    .mockResolvedValue({ uri: 'at://page', cid: 'ok' })
+  const { result, rerender } = renderHook((name: string) =>
+    useMusicPublish({ agent, did } as AtprotoSession, fixture({ name, revision: name })), { initialProps: 'A' })
+  await act(async () => { await expect(result.current.publish()).rejects.toThrow(/tab open/) })
+  rerender('B')
+  await act(async () => { await result.current.publish() })
+  rerender('A')
+  await act(async () => { await result.current.publish() })
+  expect(visualizer).toHaveBeenCalledTimes(2)
+  expect(page.mock.calls[2]).toEqual(page.mock.calls[0])
+})
+
+test('an interrupted unversioned write keeps its exact palette and address after the editor adds fingerprints', async () => {
+  const visualizer = jest.spyOn(LuminframeVisualizerPublishAdapter.prototype, 'publishMusic')
+    .mockRejectedValueOnce(Error('lost response'))
+    .mockResolvedValue({ uri: 'at://visualizer', cid: 'v' })
+  jest.spyOn(LuminframePagePublishAdapter.prototype, 'publishPage').mockResolvedValue({ uri: 'at://page', cid: 'ok' })
+  const session = { agent, did } as AtprotoSession
+  const mount = (versioned: boolean) => renderHook(() => useMusicPublish(session, {
+    revision: 'A',
+    captureVisualizer: async () => {
+      const snapshot = await fixture().captureVisualizer()
+      snapshot.editor.effects = [{ type: 'wave', params: {} }]
+      if (versioned) snapshot.editor.effectVersions = { wave: 'v1:sha256:' + 'a'.repeat(64) }
+      return snapshot
+    },
+  }))
+  const original = mount(false)
+  await act(async () => { await expect(original.result.current.publish()).rejects.toThrow(/confirm/) })
+  original.unmount()
+  const retry = mount(true)
+  await act(async () => { await retry.result.current.publish() })
+  expect(visualizer.mock.calls[1][0]).toEqual(visualizer.mock.calls[0][0])
+  expect(visualizer.mock.calls[1][1].rkey).toBe(visualizer.mock.calls[0][1].rkey)
+  expect(localStorage.getItem(journal)).toBeNull()
+  const next = mount(true)
+  await act(async () => { await next.result.current.publish() })
+  expect(visualizer.mock.calls[2][0].editor.effectVersions).toHaveProperty('wave')
+  expect(visualizer.mock.calls[2][1].rkey).not.toBe(visualizer.mock.calls[0][1].rkey)
+})
+
+test('a share action retained from a previous piece cannot start a new write', async () => {
+  const visualizer = jest.spyOn(LuminframeVisualizerPublishAdapter.prototype, 'publishMusic')
+    .mockResolvedValue({ uri: 'at://visualizer', cid: 'v' })
+  jest.spyOn(LuminframePagePublishAdapter.prototype, 'publishPage').mockResolvedValue({ uri: 'at://page', cid: 'ok' })
+  const { result, rerender } = renderHook((revision: string) =>
+    useMusicPublish({ agent, did } as AtprotoSession, fixture({ revision })), { initialProps: 'A' })
+  const publishA = result.current.publish
+  rerender('B')
+  await act(async () => { await expect(publishA()).rejects.toThrow(/changed/) })
+  expect(visualizer).not.toHaveBeenCalled()
+})
+
+test('a hidden editor cannot begin a public write, even on a quick round trip', async () => {
+  const visualizer = jest.spyOn(LuminframeVisualizerPublishAdapter.prototype, 'publishMusic')
+    .mockResolvedValue({ uri: 'at://visualizer', cid: 'v' })
+  const { result, rerender } = renderHook(
+    (active: boolean) => useMusicPublish({ agent, did } as AtprotoSession, fixture(), active),
+    { initialProps: true })
+  const pending = result.current.publish()
+  rerender(false)
+  rerender(true)
+  await expect(pending).rejects.toThrow(/changed/)
+  expect(visualizer).not.toHaveBeenCalled()
 })
