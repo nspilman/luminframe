@@ -226,6 +226,7 @@ export function ClientApp(): JSX.Element {
 
         <div className={`lf-stage ${hasImage ? 'has-photo' : ''}`}>
           <CompositionControls
+            active={onEditor}
             work={work}
             session={{ ...headerSession, signIn: (handle) => signIn(handle, 'share') }}
             hasPhoto={hasImage}

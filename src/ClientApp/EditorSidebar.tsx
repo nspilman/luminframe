@@ -1,6 +1,6 @@
 import { soundRoutes } from '@/domain/audio/SoundBinding'
 import { LABELS } from '@/components/sound/SoundControls'
-import { ReactNode, useState } from 'react'
+import { ReactNode, useLayoutEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { EffectKey, EffectRegistry, ShaderEffect, ShaderInputVars } from '@/types/shader'
 import { ShaderControls } from './shader-controls'
@@ -74,7 +74,37 @@ type EditorSidebarProps = {
 }
 
 const toolColumn = 'lf-sidebar border-zinc-800 bg-zinc-950'
-const tuningFace = 'flex min-h-0 flex-1 flex-col'
+const layerAction = 'lf-layer-action rounded p-1 text-zinc-400 hover:text-zinc-100 disabled:opacity-30 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-violet-500'
+
+type FocusTarget = 'preview' | { layer: number; move?: 'up' | 'down' }
+
+function useSidebarFocus() {
+  const library = useRef<HTMLDivElement>(null)
+  const heading = useRef<HTMLHeadingElement>(null)
+  const layers = useRef<HTMLOListElement>(null)
+  const disclosure = useRef<HTMLButtonElement>(null)
+  const pending = useRef<FocusTarget | null>(null)
+
+  // Only a user action in this sidebar requests focus. A project opening or a
+  // control value changing should never interrupt someone elsewhere.
+  useLayoutEffect(() => {
+    const target = pending.current
+    if (!target) return
+    pending.current = null
+    if (target === 'preview') {
+      heading.current?.focus({ preventScroll: true })
+    } else {
+      const row = layers.current?.closest('[hidden]') ? null : layers.current?.children[target.layer]
+      const move = target.move && row?.querySelector<HTMLButtonElement>(`[data-move="${target.move}"]:enabled`)
+      const edit = row?.querySelector<HTMLButtonElement>('[data-edit]:enabled')
+      const next = move || edit || disclosure.current || heading.current || library.current
+      next?.focus()
+    }
+  })
+
+  return { library, heading, layers, disclosure, pending }
+}
+
 export function EditorSidebar({
   soundControl,
   source,
@@ -105,16 +135,11 @@ export function EditorSidebar({
   canUndo,
   canRedo,
 }: EditorSidebarProps) {
-  // Desktop-only panel chrome: the tool column minimizes to a slim rail,
-  // conceding its width to the canvas — the editor's version of the creator's
-  // focus mode. A phone doesn't need it: the canvas already leads there, and
-  // the tuning sheet has its own close button. Collapse is CSS (md:!hidden),
-  // not unmount, so the picker's search and scroll state survive.
-  // `applied` is the odd one out and deliberately so: it's a section inside a
-  // column, not a column itself, so it collapses in place to its own header
-  // (the picker's family idiom) at every width — a rail would be a lie about
-  // what it is, and on a phone a long stack is exactly what needs folding.
-  const [collapsed, setCollapsed] = useState({ column: false, applied: false })
+  const focus = useSidebarFocus()
+  const [collapsed, setCollapsed] = useState(() => ({
+    column: false,
+    applied: window.matchMedia?.('(max-width: 767px) and (max-height: 660px) and (orientation: portrait)').matches ?? false,
+  }))
 
   // The selected effect, when it is somebody else's: a published record
   // (at://) that isn't among the user's own. Deliberately not "is it in the
@@ -126,16 +151,20 @@ export function EditorSidebar({
       ? selectedShader
       : null
 
-  // Image-first: the tools have no subject to act on until a source is loaded,
-  // so the sidebar doesn't exist yet — the canvas invitation is the whole stage,
-  // with no dead tool rack beside it. The photo itself is the door's condition,
-  // not a boolean beside it, so "we have an image" and "here it is" can never
-  // disagree.
-  if (!source) {
-    return null
-  }
+  if (!source) return null
 
   const tuning = selectedShader ? effect : null
+  const missing = tuning ? missingImageSlots(tuning, values) : []
+  // The picker restores focus for a new effect. Revisions return to their row.
+  const finish = (action: () => void) => {
+    if (editingIndex !== null) focus.pending.current = { layer: editingIndex }
+    action()
+  }
+  const move = (index: number, direction: 'up' | 'down') => {
+    const layer = index + (direction === 'up' ? -1 : 1)
+    focus.pending.current = { layer, move: direction }
+    onMoveEffect(index, layer)
+  }
 
   const expandColumn = () => setCollapsed((c) => ({ ...c, column: false }))
   const minimizeColumn = () => setCollapsed((c) => ({ ...c, column: true }))
@@ -151,27 +180,22 @@ export function EditorSidebar({
     />
   )
 
-  // The applied stack and the action row live wherever the work-in-progress
-  // is: at the tuning face's foot while an effect is selected, at the
-  // library's foot otherwise. Defined once, mounted in one place at a time.
-  // Signing out empties the custom half of the registry while the pipeline may
-  // still hold an applied custom effect, so an unresolvable key is a real state
-  // here: fall back to showing the raw key.
   const nameOf = (key: EffectKey) => registry[key]?.name ?? key
 
   const appliedList = appliedEffects.length > 0 && (
     <div className="space-y-1">
       <button
         type="button"
+        ref={focus.disclosure}
         onClick={() => setCollapsed((c) => ({ ...c, applied: !c.applied }))}
         aria-expanded={!collapsed.applied}
-        className="flex w-full items-center gap-2 rounded text-sm font-medium text-zinc-400 transition-colors hover:text-zinc-200 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-violet-500"
+        className="flex min-h-7 w-full items-center gap-2 rounded text-sm font-medium text-zinc-300 transition-colors hover:text-zinc-200 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-violet-500"
       >
         <Layers className="h-4 w-4" />
         Applied
         {/* The count carries the folded stack: collapsed, it's all that's left
             to say how much work is stacked up. */}
-        <span className="tabular-nums text-zinc-600">{appliedEffects.length}</span>
+        <span className="tabular-nums text-zinc-400">{appliedEffects.length}</span>
         {collapsed.applied ? (
           <ChevronRight className="ml-auto h-3.5 w-3.5" />
         ) : (
@@ -179,37 +203,43 @@ export function EditorSidebar({
         )}
       </button>
       <Card
+        hidden={collapsed.applied}
         className={`border-zinc-800/50 bg-zinc-900/20 backdrop-blur-sm ${collapsed.applied ? 'hidden' : ''}`}
       >
-        <CardContent className="p-2">
-          <ol className="space-y-0.5">
+        <CardContent className="p-1">
+          <ol ref={focus.layers} aria-label="Applied effects" className="space-y-0.5">
             {appliedEffects.map((applied, index) => (
               <li
                 key={index}
+                aria-label={`Layer ${index + 1} of ${appliedEffects.length}`}
+                aria-current={editingIndex === index || undefined}
                 className={`group flex items-center gap-2 rounded px-2 py-1.5 text-sm text-zinc-300 hover:bg-white/5 ${
                   editingIndex === index ? 'bg-violet-500/10 ring-1 ring-violet-500/40' : ''
                 }`}
               >
-                <span className="w-4 text-right tabular-nums text-zinc-600">{index + 1}</span>
-                {/* The name is the way back in. A committed effect is not
-                    finished, just resting — clicking it reopens its knobs
-                    where it stands in the chain, with the steps above it
-                    still folded on top so you tune it in its real context. */}
+                <span className="w-4 text-right tabular-nums text-zinc-400">{index + 1}</span>
                 <button
                   type="button"
+                  data-edit
+                  disabled={!registry[applied.type]}
+                  title={registry[applied.type] ? nameOf(applied.type) : 'Effect unavailable'}
                   onClick={() => {
-                    if (editingIndex === index) return
-                    if (!tuning || window.confirm('Discard the current preview and edit this layer?'))
-                      onEditEffect(index)
+                    if (editingIndex === index) return focus.heading.current?.focus()
+                    if (tuning && !window.confirm('Discard the current preview and edit this layer?')) return
+                    focus.pending.current = 'preview'
+                    onEditEffect(index)
                   }}
                   aria-label={`Edit ${nameOf(applied.type)}`}
-                  className={`flex-1 truncate text-left transition-colors hover:text-white focus-visible:text-white focus-visible:outline-none ${
-                    applied.hidden && editingIndex !== index
-                      ? 'text-zinc-600 line-through decoration-zinc-700'
-                      : ''
-                  }`}
+                  className="min-h-8 flex-1 truncate rounded text-left hover:text-white focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-violet-500"
                 >
-                  {nameOf(applied.type)}
+                  <span className={applied.hidden && editingIndex !== index ? 'text-zinc-400 line-through' : ''}>
+                    {nameOf(applied.type)}
+                  </span>
+                  {!registry[applied.type] ? (
+                    <span className="block text-xs text-amber-300">Unavailable</span>
+                  ) : missingImageSlots(registry[applied.type], editingIndex === index ? values : applied.params).length > 0 && (
+                    <span className="block text-xs text-amber-300">Needs image</span>
+                  )}
                   {soundRoutes(editingIndex === index ? draftSound : applied.sound)
                     .filter((r) => r.enabled)
                     .map((r) => (
@@ -221,16 +251,6 @@ export function EditorSidebar({
                       </span>
                     ))}
                 </button>
-                {/* An empty image slot renders as black by the env contract —
-                    say so instead of leaving the step to look broken. */}
-                {registry[applied.type] &&
-                  missingImageSlots(registry[applied.type], editingIndex === index ? values : applied.params).length > 0 && (
-                    <span className="shrink-0 rounded bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-400">
-                      needs an image
-                    </span>
-                  )}
-                {/* Mute, don't remove: the step keeps its knobs and its place,
-                    it just stops contributing to the render until shown again. */}
                 <button
                   type="button"
                   onClick={() => onToggleEffectVisibility(index)}
@@ -238,7 +258,7 @@ export function EditorSidebar({
                   title={
                     editingIndex === index
                       ? 'Update or cancel this preview before changing visibility.'
-                      : undefined
+                      : applied.hidden ? 'Show layer' : 'Hide layer'
                   }
                   aria-pressed={editingIndex === index || !applied.hidden}
                   aria-label={
@@ -248,7 +268,7 @@ export function EditorSidebar({
                         ? `Show ${nameOf(applied.type)}`
                         : `Hide ${nameOf(applied.type)}`
                   }
-                  className="lf-layer-action rounded p-1 text-zinc-400 hover:text-zinc-200 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-violet-500"
+                  className={layerAction}
                 >
                   {applied.hidden && editingIndex !== index ? (
                     <EyeOff className="h-3.5 w-3.5" />
@@ -258,27 +278,35 @@ export function EditorSidebar({
                 </button>
                 <button
                   type="button"
-                  onClick={() => onMoveEffect(index, index - 1)}
+                  data-move="up"
+                  title="Move up"
+                  onClick={() => move(index, 'up')}
                   disabled={index === 0}
                   aria-label={`Move ${nameOf(applied.type)} up`}
-                  className="lf-layer-action rounded p-1 text-zinc-400 hover:text-zinc-200 disabled:cursor-not-allowed disabled:opacity-30 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-violet-500"
+                  className={layerAction}
                 >
                   <ArrowUp className="h-3.5 w-3.5" />
                 </button>
                 <button
                   type="button"
-                  onClick={() => onMoveEffect(index, index + 1)}
+                  data-move="down"
+                  title="Move down"
+                  onClick={() => move(index, 'down')}
                   disabled={index === appliedEffects.length - 1}
                   aria-label={`Move ${nameOf(applied.type)} down`}
-                  className="lf-layer-action rounded p-1 text-zinc-400 hover:text-zinc-200 disabled:cursor-not-allowed disabled:opacity-30 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-violet-500"
+                  className={layerAction}
                 >
                   <ArrowDown className="h-3.5 w-3.5" />
                 </button>
                 <button
                   type="button"
-                  onClick={() => onRemoveEffect(index)}
+                  title="Remove layer"
+                  onClick={() => {
+                    focus.pending.current = { layer: Math.min(index, appliedEffects.length - 2) }
+                    onRemoveEffect(index)
+                  }}
                   aria-label={`Remove ${nameOf(applied.type)}`}
-                  className="lf-layer-action rounded p-1 text-zinc-400 hover:text-red-400 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-red-500"
+                  className={`${layerAction} hover:!text-red-400`}
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
@@ -296,13 +324,13 @@ export function EditorSidebar({
   // gets squeezed away — the one control the whole panel exists to reach.
   // The extra bottom padding clears the phone's home indicator, which sits
   // over the sheet's last few pixels.
-  const actionRow = (effect || canUndo || canRedo) && (
+  const actionRow = (tuning || canUndo || canRedo) && (
     <div className="lf-actions flex shrink-0 items-center gap-2 border-t border-zinc-800/50 p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
-      {effect && (
+      {tuning && (
         <Button
           type="button"
-          onClick={onApply}
-          className="flex-1 gap-2 bg-violet-600 hover:bg-violet-700 text-white"
+          onClick={() => finish(onApply)}
+          className="min-w-0 flex-1 gap-1 whitespace-normal px-1 leading-tight bg-violet-600 hover:bg-violet-700 text-white"
         >
           {editingIndex !== null ? (
             <>
@@ -323,9 +351,10 @@ export function EditorSidebar({
             type="button"
             variant="ghost"
             size="icon"
-            onClick={onUndo}
+            onClick={() => finish(onUndo)}
             disabled={!canUndo}
             aria-label="Undo"
+            title={editingIndex === null ? 'Undo' : 'Cancel layer preview'}
             className="text-zinc-400 hover:bg-white/5 disabled:opacity-30"
           >
             <Undo2 className="h-4 w-4" />
@@ -334,9 +363,10 @@ export function EditorSidebar({
             type="button"
             variant="ghost"
             size="icon"
-            onClick={onRedo}
+            onClick={() => finish(onRedo)}
             disabled={!canRedo}
             aria-label="Redo"
+            title={editingIndex === null ? 'Redo' : 'Cancel layer preview'}
             className="text-zinc-400 hover:bg-white/5 disabled:opacity-30"
           >
             <Redo2 className="h-4 w-4" />
@@ -359,14 +389,31 @@ export function EditorSidebar({
           className="hidden w-9 shrink-0 flex-col border-r border-zinc-800/50 bg-black/20 py-3 backdrop-blur-xl md:flex"
         />
       )}
-      <div className={`relative ${toolColumn} ${collapsed.column ? 'md:!hidden' : ''}`}>
+      <div
+        className={`relative ${toolColumn} ${collapsed.column ? 'md:!hidden' : ''}`}
+        onKeyDown={(event) => {
+          if (!tuning || event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return
+          if (event.target instanceof HTMLElement && event.target.closest('input, textarea, select, [contenteditable], [role="dialog"]')) return
+          event.preventDefault()
+          finish(onCancelEdit)
+        }}
+      >
         {/* Preserve search and scroll position while tuning. */}
-        <div className={`lf-library flex min-h-0 flex-col p-4 md:flex-1 ${tuning ? '!hidden' : ''}`}>
+        <div
+          ref={focus.library}
+          role="region"
+          aria-label="Effect library"
+          tabIndex={-1}
+          hidden={!!tuning}
+          className={`lf-library flex min-h-0 flex-col p-4 md:flex-1 ${tuning ? '!hidden' : ''}`}>
           <div className="absolute right-2 top-4 z-10">{minimizeButton}</div>
           <EffectPicker
             stack={appliedEffects}
             selectedShader={selectedShader}
-            onShaderSelect={onShaderSelect}
+            onShaderSelect={(key) => {
+              focus.pending.current = 'preview'
+              onShaderSelect(key)
+            }}
             recentShaders={recentShaders}
             customEffects={customEffects}
             networkEffects={networkEffects}
@@ -377,45 +424,42 @@ export function EditorSidebar({
           />
         </div>
 
-        {/* With no effect selected there is no tuning face, so the workflow
-            state rests at the library's foot (capped so it can't squeeze the
-            library out of its own column). */}
-        {!tuning && (
-          <>
-            {appliedList && <div className="lf-layers px-3">{appliedList}</div>}
-            {actionRow}
-          </>
-        )}
-
         {tuning && (
-          <div className={tuningFace}>
-            <div className="flex shrink-0 gap-2 items-center justify-between border-b border-zinc-800/50 px-4 py-3">
+          <div className="flex min-h-0 flex-1 flex-col">
+            <div className="flex shrink-0 gap-2 items-center justify-between border-b border-zinc-800/50 px-3 py-1.5">
               <button
                 type="button"
-                onClick={onCancelEdit}
-                className="-ml-1 flex min-w-0 items-center gap-1 rounded py-0.5 pl-1 pr-2 text-sm font-medium text-zinc-200 transition-colors hover:text-white focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-violet-500"
+                title="Cancel preview (Esc)"
+                onClick={() => finish(onCancelEdit)}
+                className="-ml-1 flex min-h-8 shrink-0 items-center gap-1 rounded py-0.5 pl-1 pr-2 text-sm font-medium text-zinc-200 transition-colors hover:text-white focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-violet-500"
               >
                 <ChevronLeft className="h-4 w-4 shrink-0 text-zinc-500" />
                 <span>Cancel</span>
               </button>
               <div className="flex min-w-0 items-center gap-2">
-                {/* Which of the two things this face is doing. Without it the
-                    knobs look identical whether they will add a step or
-                    revise one, and only the button at the foot says which. */}
-                <strong className="truncate text-sm text-zinc-200">{tuning.name}</strong>
-                {editingIndex !== null && (
-                  <span className="shrink-0 text-[10px] font-medium uppercase tracking-wide text-violet-300">
-                    Step {editingIndex + 1}
+                <h3
+                  ref={focus.heading}
+                  tabIndex={-1}
+                  title={tuning.name}
+                  className="min-w-0 rounded text-right focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-violet-500"
+                >
+                  <span className="block text-xs text-violet-300">
+                    {editingIndex === null ? 'Preview' : `Editing layer ${editingIndex + 1}`}
                   </span>
-                )}
+                  <strong className="block truncate text-sm text-zinc-100">{tuning.name}</strong>
+                </h3>
                 {minimizeButton}
               </div>
             </div>
-            <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
+            <div key={draftId} className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2 md:p-3">
               <Card className="border-zinc-800/50 bg-zinc-900/20 backdrop-blur-sm">
-                <CardContent className="p-4">
+                <CardContent className="p-3">
+                  {missing.length > 0 && (
+                    <p className="mb-3 text-xs text-amber-300" role="status">
+                      Choose an image for {missing.join(', ')}. Empty image inputs appear black.
+                    </p>
+                  )}
                   <ShaderControls
-                    key={draftId}
                     soundControl={soundControl}
                     effect={tuning}
                     values={values}
@@ -456,10 +500,10 @@ export function EditorSidebar({
                 </CardContent>
               </Card>
             </div>
-            {appliedList && <div className="lf-layers px-3">{appliedList}</div>}
-            {actionRow}
           </div>
         )}
+        {appliedList && <div className="lf-layers overscroll-contain px-3">{appliedList}</div>}
+        {actionRow}
       </div>
     </>
   )

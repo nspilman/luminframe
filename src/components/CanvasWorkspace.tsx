@@ -1,30 +1,14 @@
-import { RenderLayout } from '@/domain/rendering/RenderLayout'
-;('use client')
-
-import { forwardRef, useState, useEffect } from 'react'
+import { forwardRef, useEffect, useLayoutEffect, useState } from 'react'
+import type { RenderLayout } from '@/domain/rendering/RenderLayout'
 import { useDropzone } from 'react-dropzone'
 import { RenderCanvas } from './RenderCanvas'
-import {
-  Upload,
-  Download,
-  Eye,
-  EyeOff,
-  Send,
-  Sparkles,
-  Shuffle,
-  Images,
-  ImagePlus,
-  Maximize,
-  Minimize,
-} from 'lucide-react'
+import { Download, Eye, EyeOff, Send, ImagePlus, Maximize, Minimize } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { LoadingOverlay, Spinner } from '@/components/ui/spinner'
 import { Dimensions } from '@/domain/value-objects/Dimensions'
 import { PublishDialog } from './PublishDialog'
-import { SourcePickerDialog } from './SourcePickerDialog'
+import { PhotoStart } from './PhotoStart'
 import { Publisher } from '@/hooks/usePublish'
-import { SAMPLE_IMAGE_URL } from '@/lib/sampleImage'
-import { useExamplePhoto } from '@/hooks/useExamplePhoto'
 
 interface CanvasWorkspaceProps {
   dimensions: [number, number]
@@ -74,11 +58,8 @@ export const CanvasWorkspace = forwardRef<HTMLCanvasElement, CanvasWorkspaceProp
     },
     ref
   ) => {
-    // Press-and-hold the compare button to swap the live render for the
-    // untouched source — a glance back at where the edit started.
     const [problem, setProblem] = useState('')
     const [fullscreen, setFullscreen] = useState(false)
-    const [fullscreenError, setFullscreenError] = useState('')
     const [isComparing, setIsComparing] = useState(false)
     const [publishOpen, setPublishOpen] = useState(false)
     useEffect(() => {
@@ -87,26 +68,47 @@ export const CanvasWorkspace = forwardRef<HTMLCanvasElement, CanvasWorkspaceProp
         onResumed?.()
       }
     }, [resumePublish, hasImage, onResumed])
-    const [pickerOpen, setPickerOpen] = useState(false)
     const [downloading, setDownloading] = useState(false)
-    const { choose, pending } = useExamplePhoto(currentRevision, onImageDrop, setProblem)
-    const loadingSample = pending === 'sample'
-    const isFinding = pending === 'surprise'
+    // A failed swap leaves the last good image usable. Keep the message
+    // away from its tools and retire it on the next request.
+    useEffect(() => {
+      setProblem(loadError ?? '')
+    }, [loadError, isLoadingImage, sourceUrl])
+
+    useLayoutEffect(() => setIsComparing(false), [sourceUrl])
+    useEffect(() => {
+      const stopComparing = () => setIsComparing(false)
+      window.addEventListener('blur', stopComparing)
+      return () => window.removeEventListener('blur', stopComparing)
+    }, [])
 
     // Download can be slow for an animated edit (it renders and encodes a video),
     // so show progress — and yield a frame first so the button paints its loading
     // state before the encode occupies the main thread.
     const handleDownloadClick = async () => {
+      const revision = currentRevision()
       setDownloading(true)
-      await new Promise((resolve) => setTimeout(resolve, 20))
       try {
+        await new Promise((resolve) => setTimeout(resolve, 20))
+        if (revision !== currentRevision()) {
+          setProblem('The edit changed. Download again to use the latest version.')
+          return
+        }
         await onDownload()
       } finally {
         setDownloading(false)
       }
     }
 
-    const openPublish = () => {
+    const openPublish = async () => {
+      if (document.fullscreenElement) {
+        try {
+          await document.exitFullscreen()
+        } catch {
+          setProblem('Exit fullscreen before publishing.')
+          return
+        }
+      }
       // Clear any prior result so the dialog opens on the fresh form.
       publish.reset()
       setPublishOpen(true)
@@ -145,19 +147,20 @@ export const CanvasWorkspace = forwardRef<HTMLCanvasElement, CanvasWorkspaceProp
     }, [rootRef])
 
     const toggleFullscreen = async () => {
-      setFullscreenError('')
+      setProblem('')
       try {
-        if (document.fullscreenElement === surface()) await document.exitFullscreen()
-        else if (surface()?.requestFullscreen) await surface()!.requestFullscreen()
-        else setFullscreenError('Fullscreen is unavailable in this browser.')
+        const target = surface()
+        if (target && document.fullscreenElement === target) await document.exitFullscreen()
+        else if (target?.requestFullscreen) await target.requestFullscreen()
+        else setProblem('Fullscreen is unavailable in this browser.')
       } catch {
-        setFullscreenError('Could not enter fullscreen. Try opening this page in a separate browser window.')
+        setProblem('Could not enter fullscreen. Try opening this page in a separate browser window.')
       }
     }
 
     return (
       <div {...getRootProps()} className="lf-canvas relative h-full flex flex-col bg-black overflow-hidden">
-        <input {...getInputProps()} />
+        <input {...getInputProps()} aria-hidden="true" />
         <div className="relative flex-1 min-h-0">
           <RenderCanvas
             ref={ref}
@@ -175,97 +178,32 @@ export const CanvasWorkspace = forwardRef<HTMLCanvasElement, CanvasWorkspaceProp
           </div>
         )}
         {!hasImage ? (
-          <div className="absolute inset-0 flex items-center justify-center overflow-y-auto p-4">
-            {/* The product demos itself: the sample photo drifts through hues
-                behind the invitation — a look, live, before any button is
-                pressed. Decorative only, so it's hidden from AT and stands
-                still under reduced motion. */}
-            <img
-              src={SAMPLE_IMAGE_URL}
-              alt=""
-              aria-hidden
-              className="absolute inset-0 h-full w-full object-cover opacity-40 motion-safe:[animation:look-drift_16s_ease-in-out_infinite]"
-            />
-            <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/60 to-black/40" />
-            <div className="relative my-auto max-w-md space-y-5 text-center">
-              <div className="space-y-2">
-                <h2 className="text-2xl font-semibold text-white">
-                  {mode === 'music' ? 'Let a photo move with music' : 'Edit a photo with live looks'}
-                </h2>
-                <p className="text-sm leading-relaxed text-zinc-300">
-                  {mode === 'music'
-                    ? 'Choose a photo, find a song, and connect sound to your effects. Save the project on this device when you’re ready.'
-                    : 'Try a look, tune it and layer another. Your original photo stays untouched.'}
-                </p>
-              </div>
-              <div className="flex flex-col items-center gap-3">
-                <button
-                  type="button"
-                  onClick={open}
-                  className="inline-flex items-center gap-2 rounded-lg bg-violet-600 px-5 py-2.5 text-sm font-medium text-white transition-colors hover:bg-violet-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400"
-                >
-                  <Upload className="h-4 w-4" />
-                  Drop a photo or choose one
-                </button>
-                <div className="flex flex-wrap items-center justify-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => choose('sample')}
-                    disabled={loadingSample || isFinding}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-600/80 bg-black/40 px-3.5 py-2 text-xs font-medium text-zinc-200 transition-colors hover:border-violet-400 hover:text-violet-200 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400"
-                  >
-                    <Sparkles className="h-3.5 w-3.5" />
-                    {loadingSample ? 'Loading sample…' : 'Try a sample'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => choose('surprise')}
-                    disabled={loadingSample || isFinding}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-600/80 bg-black/40 px-3.5 py-2 text-xs font-medium text-zinc-200 transition-colors hover:border-violet-400 hover:text-violet-200 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400"
-                  >
-                    <Shuffle className="h-3.5 w-3.5" />
-                    {isFinding ? 'Finding one…' : 'Surprise me'}
-                  </button>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setPickerOpen(true)}
-                  disabled={loadingSample || isFinding}
-                  className="inline-flex items-center gap-1.5 text-xs text-zinc-400 transition-colors hover:text-violet-300 disabled:opacity-60 focus-visible:text-violet-300 focus-visible:outline-none"
-                >
-                  <Images className="h-3.5 w-3.5" />
-                  Browse public images
-                </button>
-              </div>
-            </div>
-          </div>
+          <PhotoStart
+            music={mode === 'music'}
+            open={open}
+            currentRevision={currentRevision}
+            load={onImageDrop}
+            notify={setProblem}
+          />
         ) : (
-          <div className="lf-tools">
-            {/* Try the stack you just built on a different photo. The canvas has
-                always taken a drop, but nothing said so once it was occupied —
-                this is that same door, made visible. */}
+          <div className="lf-tools" role="group" aria-label="Photo tools">
             <Button
               onClick={open}
-              variant="secondary"
-              size="icon"
+              variant="ghost"
               aria-label="Swap photo, keeping your effects"
               title="Swap photo, keeping your effects"
-              className="bg-zinc-900/50 hover:bg-zinc-900/70"
             >
-              <ImagePlus className="h-4 w-4" />
+              <ImagePlus /> Swap
             </Button>
             <Button
               onClick={toggleFullscreen}
-              variant="secondary"
+              variant="ghost"
               aria-label={fullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
               title={fullscreen ? 'Exit fullscreen (Esc)' : 'Fullscreen'}
-              className="bg-zinc-900/70 hover:bg-zinc-800"
             >
-              {fullscreen ? <Minimize className="h-4 w-4 mr-2" /> : <Maximize className="h-4 w-4 mr-2" />}
-              <span className="hidden lg:inline">{fullscreen ? 'Exit fullscreen' : 'Fullscreen'}</span>
+              {fullscreen ? <Minimize /> : <Maximize />}
+              {fullscreen ? 'Exit' : 'Fullscreen'}
             </Button>
-            {/* Hold-to-peek at the untouched original: an icon is enough — the
-                action is momentary and the label was the widest thing here. */}
             <Button
               onKeyDown={(e) => {
                 if ([' ', 'Enter'].includes(e.key)) {
@@ -279,43 +217,28 @@ export const CanvasWorkspace = forwardRef<HTMLCanvasElement, CanvasWorkspaceProp
               onPointerUp={() => setIsComparing(false)}
               onPointerLeave={() => setIsComparing(false)}
               onPointerCancel={() => setIsComparing(false)}
-              variant="secondary"
-              size="icon"
+              variant="ghost"
               aria-label="Hold to compare with original"
               title="Hold to compare with original"
-              className="bg-zinc-900/50 hover:bg-zinc-900/70 select-none touch-none"
+              className="select-none touch-none"
             >
-              {isComparing ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+              {isComparing ? <EyeOff /> : <Eye />}
+              {isComparing ? 'Original' : 'Compare'}
             </Button>
             <Button
               onClick={handleDownloadClick}
               disabled={downloading}
               aria-label={mode === 'music' ? 'Download image without music' : 'Download'}
               title={mode === 'music' ? 'Export without sound modulation' : 'Download'}
-              className="bg-violet-600 hover:bg-violet-700 text-white"
+              className="bg-violet-600 hover:bg-violet-500 text-white"
             >
-              {downloading ? (
-                <>
-                  <Spinner size="sm" className="sm:mr-2" />
-                  <span className="hidden sm:inline">Rendering…</span>
-                </>
-              ) : (
-                <>
-                  <Download className="h-4 w-4 sm:mr-2" />
-                  <span className="hidden sm:inline">Download</span>
-                </>
-              )}
+              {downloading ? <Spinner size="sm" /> : <Download />}
+              {downloading ? 'Rendering…' : 'Download'}
             </Button>
-            <Button
-              onClick={async () => {
-                if (document.fullscreenElement) await document.exitFullscreen()
-                openPublish()
-              }}
-              variant="secondary"
-              className="bg-zinc-900/50 hover:bg-zinc-900/70"
-            >
-              <Send className="w-4 h-4 mr-2" />
-              Publish image
+            <Button onClick={openPublish} variant="secondary" aria-label="Publish image">
+              <Send />
+              <span className="lf-publish-long">Publish image</span>
+              <span className="lf-publish-short">Publish</span>
             </Button>
           </div>
         )}
@@ -324,31 +247,10 @@ export const CanvasWorkspace = forwardRef<HTMLCanvasElement, CanvasWorkspaceProp
             Image exports omit music and sound movement.
           </p>
         )}
-        {/* A failed load must say so where the image would have appeared —
-            the silent alternative reads as "nothing happened". Clears itself
-            when the next load starts. */}
         {problem && (
           <div className="lf-notice" role="alert">
             {problem}
             <button onClick={() => setProblem('')}>Dismiss</button>
-          </div>
-        )}
-        {fullscreenError && (
-          <p
-            role="alert"
-            className="absolute bottom-4 left-4 right-4 z-20 rounded bg-zinc-900 p-3 text-sm text-white"
-          >
-            {fullscreenError}
-          </p>
-        )}
-        {loadError && !isLoadingImage && (
-          <div className="absolute inset-x-0 bottom-4 z-20 flex justify-center px-4">
-            <p
-              role="alert"
-              className="max-w-md rounded-lg border border-red-500/40 bg-red-950/80 px-4 py-2 text-center text-sm text-red-200 backdrop-blur-sm"
-            >
-              {loadError}
-            </p>
           </div>
         )}
         {publishOpen && (
@@ -366,7 +268,6 @@ export const CanvasWorkspace = forwardRef<HTMLCanvasElement, CanvasWorkspaceProp
             onRetryFailed={publish.retryFailed}
           />
         )}
-        {pickerOpen && <SourcePickerDialog onClose={() => setPickerOpen(false)} />}
         <LoadingOverlay show={isLoadingImage} label="Loading image…" />
       </div>
     )

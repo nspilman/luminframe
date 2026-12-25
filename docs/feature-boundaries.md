@@ -17,6 +17,13 @@ depend on the same rule. They are also a guide to where a change belongs.
 | S1 · Secondary photos | ImageUpload and useAsyncStatus | Replacing or removing a secondary photo cancels pending file picks. Reset clears the old loading state and errors. A full project preserves it. A single-photo visualizer refuses unsupported inputs. |
 | R10 · Input formats | BrowserFileSystemAdapter | BMP and SVG become PNG at ingestion. JPEG aliases normalize before storage. The same rule applies to secondary inputs. |
 
+### From opening a photo to saving an edit
+
+- `PhotoStart` owns the initial choices. `CanvasWorkspace` keeps the same canvas through uploads, previews and swaps. Replacing a photo or losing focus ends the original-image comparison.
+- `EffectPicker` uses one list of available effects for browsing, family jumps and search. Enter selects the first visible match. `EditorSidebar` keeps keyboard focus with the preview or layer being changed.
+- `CompositionControls` opens a short naming form on the first save. Projects owns opening, importing and backing up work. Escape discards an unfinished rename. The save shortcut leaves other views, dialogs and text fields alone.
+- `ModalPortal` keeps keyboard focus within the active dialog and restores the opener on close. A nested Bluesky handle search dismisses suggestions before closing the form or the surrounding dialog.
+
 ## Definitions and discovery
 
 | Finding | Owner | What the user can rely on |

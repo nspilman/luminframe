@@ -1,6 +1,8 @@
 import { ReactNode, useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 
+const focusable = 'button:enabled, a[href], input:enabled:not([type="hidden"]), select:enabled, textarea:enabled, [tabindex="0"]'
+
 interface ModalPortalProps {
   children: ReactNode
   /**
@@ -36,11 +38,7 @@ export function ModalPortal({ children, onDismiss }: ModalPortalProps): JSX.Elem
     // already inside the dialog, leave it; otherwise land on the first control.
     const root = containerRef.current
     if (root && !root.contains(document.activeElement)) {
-      root
-        .querySelector<HTMLElement>(
-          'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
-        )
-        ?.focus()
+      root.querySelector<HTMLElement>(focusable)?.focus()
     }
 
     const trap = (e: KeyboardEvent) => {
@@ -51,9 +49,7 @@ export function ModalPortal({ children, onDismiss }: ModalPortalProps): JSX.Elem
       )
         return
       const items = Array.from(
-        root.querySelectorAll<HTMLElement>(
-          'button:not(:disabled), a[href], input:not(:disabled),select:not(:disabled),textarea:not(:disabled),[tabindex="0"]'
-        )
+        root.querySelectorAll<HTMLElement>(focusable)
       ).filter((x) => x.getClientRects().length)
       if (!items.length) {
         e.preventDefault()
@@ -70,7 +66,9 @@ export function ModalPortal({ children, onDismiss }: ModalPortalProps): JSX.Elem
     return () => {
       document.removeEventListener('keydown', trap)
       document.body.style.overflow = prevOverflow
-      opener.current?.focus?.()
+      // StrictMode replays effects with the dialog still attached. Restoring
+      // focus then would steal it from the child's autoFocus field.
+      if (!root?.isConnected) opener.current?.focus()
     }
   }, [])
 
