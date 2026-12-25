@@ -15,6 +15,7 @@ import { EffectKey } from '@/types/shader'
  */
 
 export interface StoredDraft {
+  id?: string
   slug: string
   name: string
   description?: string
@@ -102,22 +103,24 @@ export function loadDrafts(): StoredDraft[] {
   }
 }
 
-function persist(drafts: StoredDraft[]): void {
+function persist(drafts: StoredDraft[]): boolean {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({ version: VERSION, drafts }))
   } catch {
-    // Quota or unavailability — the in-memory draft is still live; the next
-    // successful save catches up.
+    return false
   }
   window.dispatchEvent(new Event(DRAFTS_CHANGED_EVENT))
+  return true
 }
 
-/** Insert or replace the draft with this slug. */
-export function saveDraft(draft: StoredDraft): void {
-  const rest = loadDrafts().filter((d) => d.slug !== draft.slug)
-  persist([draft, ...rest])
+/** Legacy drafts use the original slug as their permanent ID. Rename is one atomic write. */
+export function saveDraft(draft: StoredDraft): boolean {
+  const drafts = loadDrafts()
+  const id = draft.id ?? draft.slug
+  if (!draft.slug || drafts.some((d) => d.slug === draft.slug && (d.id ?? d.slug) !== id)) return false
+  return persist([draft, ...drafts.filter((d) => (d.id ?? d.slug) !== id)])
 }
 
-export function deleteDraft(slug: string): void {
-  persist(loadDrafts().filter((d) => d.slug !== slug))
+export function deleteDraft(slug: string): boolean {
+  return persist(loadDrafts().filter((d) => d.slug !== slug))
 }

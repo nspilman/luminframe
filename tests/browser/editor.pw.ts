@@ -1,0 +1,30 @@
+import { test, expect } from '@playwright/test'
+
+for (const viewport of [{ width: 390, height: 844 }, { width: 1280, height: 720 }]) {
+  test(`the stage stays in place while editing layers at ${viewport.width}px`, async ({ page }) => {
+    await page.setViewportSize(viewport)
+    await page.goto('/music')
+    const button = (name: string) => page.getByRole('button', { name, exact: true })
+    await button('Try a sample').click()
+    const catalog = page.locator('.lf-choices')
+    await catalog.getByRole('button', { name: /^Chromatic Aberration / }).first().click()
+    await page.getByRole('checkbox', { name: 'Let sound move Amount' }).check()
+    await button('Apply effect').click()
+    const canvas = page.locator('.lf-stage canvas')
+    const top = () => canvas.evaluate((element) => element.getBoundingClientRect().top)
+    const initial = await top()
+    expect(initial).toBeGreaterThan(0)
+    expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBe(viewport.height)
+    await button('Hide Chromatic Aberration').click()
+    await button('Edit Chromatic Aberration').click()
+    await expect(button('Update and show')).toBeVisible()
+    await button('Cancel').click()
+    await expect(button('Show Chromatic Aberration')).toBeVisible()
+    await button('Undo').click()
+    await expect(button('Hide Chromatic Aberration')).toBeVisible()
+    await expect.poll(top).toBe(initial)
+    await page.locator('.lf-families').getByRole('button', { name: 'Texture', exact: true }).click()
+    await expect(catalog.getByRole('button', { name: 'Texture', exact: true })).toBeInViewport()
+    await expect.poll(top).toBe(initial)
+  })
+}

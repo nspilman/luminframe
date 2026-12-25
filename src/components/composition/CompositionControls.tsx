@@ -1,83 +1,323 @@
 import { useEffect, useState } from 'react'
-import { Composition, MAX_COMPOSITION_BYTES, compositionJson, readComposition, importedComposition } from '@/domain/composition/Composition'
-import { createMusicComposition } from '@/domain/composition/MusicArrangement'
-import { listCompositions, saveComposition, loadComposition, rawComposition, CompositionSummary } from '@/infrastructure/composition/CompositionStore'
-import type { SerializedSession } from '@/lib/editorSession'
-import type { SoundSnapshot } from '@/application/ports/SoundSessionPort'
-import type { MusicPublisher } from '@/hooks/useMusicPublish'
-import type { PagePublisher } from '@/hooks/usePagePublish'
+import { FolderOpen, Save, X, Share2 } from 'lucide-react'
+import { compositionJson, importedComposition, MAX_COMPOSITION_BYTES } from '@/domain/composition/Composition'
+import { loadComposition, rawComposition } from '@/infrastructure/composition/CompositionStore'
+import type { Projects } from '@/hooks/useProjects'
+import { toMusicSession } from '@/domain/composition/MusicArrangement'
+import { useMusicPublish } from '@/hooks/useMusicPublish'
+import type { AtprotoSession } from '@/hooks/useAtprotoSession'
+import { ModalPortal } from '../ui/modal-portal'
+import { BlueskyAuth } from '../BlueskyAuth'
 
-export function CompositionControls({ capture, restore, snapshot, reducedMotion, setReducedMotion, restoreMusic, ready, musicPublish, pagePublish }: {
-  capture: () => Promise<SerializedSession>; restore: (s:SerializedSession) => Promise<void>
-  snapshot: SoundSnapshot; reducedMotion:boolean; setReducedMotion:(v:boolean)=>void; ready:boolean; restoreMusic:(music:Composition['music'])=>void; musicPublish?: MusicPublisher; pagePublish?: PagePublisher
+function download(text: string, name: string) {
+  const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }))
+  const a = document.createElement('a')
+  a.href = url
+  a.download = name + '.luminframe.json'
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+export function CompositionControls({
+  work,
+  session,
+  hasPhoto,
+  hasSong,
+  music,
+  sourceUrl,
+}: {
+  work: Projects
+  session: AtprotoSession
+  hasPhoto: boolean
+  hasSong: boolean
+  music: boolean
+  sourceUrl: string | null
 }) {
-  const [name,setName] = useState('Untitled composition')
-  const [saved,setSaved] = useState<CompositionSummary[]>([])
-  const [selected,setSelected] = useState('')
-  const [current,setCurrent] = useState<Composition | null>(null)
-  const [busy,setBusy] = useState(false)
-  const [message,setMessage] = useState('Save a composition here, then reopen it whenever you return.')
-  const refresh = async () => setSaved(await listCompositions())
-  useEffect(() => { void refresh().catch(e=>setMessage(e.message)) }, [])
-  const run = async (action:()=>Promise<void>) => {
-    setBusy(true)
-    try { await action() } catch(e) { setMessage(e instanceof Error ? e.message : String(e)) } finally { setBusy(false) }
+  const [panel, show] = useState<'projects' | 'share' | null>(null)
+  const { project, run, busy, dirty } = work
+  const publishing = useMusicPublish(session, work)
+  useEffect(() => {
+    if (work.returnAction === 'share' && session.agent && music && hasPhoto && hasSong) {
+      show('share')
+      work.setReturnAction(undefined)
+    }
+  }, [work.returnAction, work.setReturnAction, session.agent, music, hasPhoto, hasSong])
+  const close = () => {
+    if (!busy) show(null)
   }
-  const captureDocument = async ():Promise<Composition> => {
-    const now=new Date().toISOString()
-    const editor=await capture()
-    return createMusicComposition({id:current?.id ?? crypto.randomUUID(),name,createdAt:current?.createdAt ?? now,updatedAt:now,
-      editor, music:{trackId:snapshot.trackUrl.match(/\/track\/(\d+)$/)?.[1],title:snapshot.title,artist:snapshot.artist,volume:snapshot.volume,sensitivity:snapshot.sensitivity,hitSensitivity:snapshot.hitSensitivity,reducedMotion}})
+  const manage = () => {
+    show('projects')
+    void run(work.refresh)
   }
-  const open = async (c:Composition) => {
-    await restore(readComposition(c).editor)
-    restoreMusic(c.music)
-    setReducedMotion(c.music.reducedMotion)
-    setCurrent(c);setName(c.name)
-    setMessage(`Opened “${c.name}”. Your effects and sound settings are restored. Music waits for Play.`)
-  }
-  const download = (c:Composition) => {
-    const url=URL.createObjectURL(new Blob([compositionJson(c)],{type:'application/json'}))
-    const a=document.createElement('a');a.href=url;a.download=`${c.name.replace(/[^a-z0-9_-]/gi,'-')}.luminframe.json`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)
-  }
-  const publishMusic = () => run(async () => {
-    if (!musicPublish) return
-    setMessage('Publishing this music composition to your PDS…')
-    const c = await captureDocument()
-    await musicPublish.publish({ name: c.name, editor: c.editor, music: c.music })
-  })
-  const publishPage = () => run(async () => {
-    if (!pagePublish || !musicPublish?.uri) return
-    await pagePublish.publish({ name, description: `A Luminframe visualizer for ${snapshot.title}${snapshot.artist ? ` by ${snapshot.artist}` : ''}.`, visualizer: { uri: musicPublish.uri, cid: musicPublish.cid ?? '' } })
-  })
-  return <section aria-label="Music composition" className="border-b border-white/10 bg-violet-950/20 px-4 py-3 text-xs text-zinc-300">
-    <div className="flex flex-wrap items-center gap-2">
-      <strong className="text-white">Music composition</strong>
-      <input aria-label="Composition name" className="rounded bg-black/40 px-2 py-1" maxLength={100} value={name} onChange={e=>setName(e.target.value)}/>
-      <button disabled={busy || !ready} className="rounded bg-violet-600 px-3 py-1 text-white disabled:opacity-40" onClick={()=>run(async()=>{const c=await captureDocument();await saveComposition(c);setCurrent(c);await refresh();setMessage(`Saved “${c.name}” on this device, including the current effect draft.`)})}>Save composition</button>
-      {musicPublish && <button disabled={busy || !ready || musicPublish.phase === 'publishing'} className="rounded border border-violet-400/40 px-3 py-1 text-violet-200 disabled:opacity-40" onClick={publishMusic}>{musicPublish.phase === 'publishing' ? 'Publishing…' : 'Publish to PDS'}</button>}
-      {musicPublish?.phase === 'success' && musicPublish.url && <a className="text-violet-300 hover:text-violet-200" href={musicPublish.url} target="_blank" rel="noreferrer">View published visualizer ↗</a>}
-      {pagePublish && <button disabled={busy || pagePublish.phase === 'publishing' || musicPublish?.phase !== 'success' || !musicPublish.cid} className="rounded border border-amber-400/40 px-3 py-1 text-amber-200 disabled:opacity-40" onClick={publishPage}>{pagePublish.phase === 'publishing' ? 'Publishing page…' : 'Publish share page'}</button>}
-      {pagePublish?.phase === 'success' && pagePublish.url && <a className="text-amber-300 hover:text-amber-200" href={pagePublish.url} target="_blank" rel="noreferrer">View share page ↗</a>}
-      <details className="basis-full">
-        <summary className="cursor-pointer text-zinc-400">Manage saved music</summary>
-        <div className="flex flex-wrap items-center gap-2 py-2">
-          <button disabled={busy || !ready} onClick={()=>run(async()=>{const c=await captureDocument();c.id=crypto.randomUUID();c.createdAt=c.updatedAt;await saveComposition(c);setCurrent(c);await refresh();setMessage(`Saved a new copy of “${c.name}”.`)})}>Save a copy</button>
-          <button disabled={busy || !ready} onClick={()=>run(async()=>{const c=await captureDocument();download(c);setMessage('Backup exported with effects, sound mappings, and music settings. Audio is referenced, not included.')})}>Export backup</button>
-          <label className="cursor-pointer">Import backup<input aria-label="Import composition backup" disabled={busy || !ready} className="sr-only" type="file" accept=".json,application/json" onChange={e=>{const file=e.target.files?.[0];e.target.value='';if(file)void run(async()=>{if(file.size>MAX_COMPOSITION_BYTES)throw new Error('Composition file exceeds 32 MiB.');const c=importedComposition(JSON.parse(await file.text()),crypto.randomUUID(),new Date().toISOString());await saveComposition(c);await refresh();await open(c)})}}/></label>
+  const status = work.error ? (
+    <p role="alert" className="text-red-300">
+      {work.error}
+    </p>
+  ) : (
+    <span role="status">{busy ? 'Working…' : work.message}</span>
+  )
+  return (
+    <>
+      <div className="project-row">
+        {hasPhoto && (
+          <button onClick={manage} disabled={busy} aria-label="Projects">
+            <FolderOpen size={16} />
+            <span className="hidden sm:inline">Projects</span>
+          </button>
+        )}
+        {hasPhoto ? (
+          <button onClick={manage} disabled={busy} className="min-w-0" title="Edit project name">
+            <span className="truncate">{project.name}</span>
+            {dirty && (
+              <span aria-label="Unsaved changes" className="text-amber-300">
+                ●
+              </span>
+            )}
+          </button>
+        ) : (
+          <button onClick={manage}>
+            <FolderOpen size={16} /> Open project
+          </button>
+        )}
+        <div className="ml-auto" />
+        {hasPhoto && (
+          <button
+            onClick={() =>
+              project.id && !work.changedPhoto
+                ? void run(async () => {
+                    await work.save()
+                  })
+                : manage()
+            }
+            disabled={busy}
+          >
+            <Save size={15} /> Save<span className="hidden sm:inline">project</span>
+          </button>
+        )}
+        {music && hasPhoto && hasSong && (
+          <button
+            className="primary"
+            disabled={busy}
+            onClick={() => {
+              work.setError('')
+              work.setMessage('')
+              show('share')
+            }}
+          >
+            <Share2 size={15} />
+            Share<span className="hidden sm:inline"> visualizer</span>
+          </button>
+        )}
+      </div>
+      {!panel && (work.error || work.message || busy || work.returnId) && (
+        <div className="lf-notice">
+          {status}
+          {work.returnId && (
+            <button disabled={busy} onClick={() => run(work.resume)}>
+              Restore sign-in backup
+            </button>
+          )}
+          {!busy && (
+            <button
+              aria-label="Dismiss message"
+              onClick={() => {
+                work.setError('')
+                work.setMessage('')
+                if (work.returnId) work.dismissRecovery()
+              }}
+            >
+              <X size={14} />
+            </button>
+          )}
         </div>
-      </details>
-      <details className="basis-full"><summary className="cursor-pointer text-zinc-400">Open saved ({saved.length})</summary>
-        <div className="flex gap-2 py-2"><select aria-label="Saved compositions" className="bg-zinc-900" value={selected} onChange={e=>setSelected(e.target.value)}><option value="">Choose a composition…</option>{saved.map(c=><option key={c.id} value={c.id}>{c.name}{c.unreadable ? ' (needs recovery)' : ''}</option>)}</select><button disabled={!selected || busy || !ready} onClick={()=>run(async()=>{await open(await loadComposition(selected))})}>Open composition</button><button disabled={!selected || busy} onClick={()=>run(async()=>{
-          const raw=await rawComposition(selected)
-          if(!raw)throw new Error('This composition is no longer available.')
-          const url=URL.createObjectURL(new Blob([JSON.stringify(raw)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='composition-recovery.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);setMessage('Recovery copy exported without changing the saved document.')
-        })}>Export recovery copy</button></div>
-        <p>Opening replaces the current workspace. Save or export your work first. Browser storage is local; keep a backup.</p>
-      </details>
-    </div>
-    {musicPublish?.error && <p role="alert" className="mt-2 text-red-300">{musicPublish.error}</p>}
-    {pagePublish?.error && <p role="alert" className="mt-2 text-red-300">{pagePublish.error}</p>}
-    <p role="status" className="mt-2 text-zinc-400">{message}</p>
-  </section>
+      )}
+      {panel && (
+        <ModalPortal onDismiss={close}>
+          <div className="lf-shade" onClick={close}>
+            <section
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="project-title"
+              className="lf-panel"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between">
+                <h2 id="project-title">{panel === 'projects' ? 'Projects' : 'Share visualizer'}</h2>
+                <button aria-label="Close" disabled={busy} onClick={close}>
+                  <X size={17} />
+                </button>
+              </div>
+              {panel === 'projects' ? (
+                <>
+                  {hasPhoto && (
+                    <>
+                      <label>
+                        Project name
+                        <input
+                          className="w-full"
+                          disabled={busy}
+                          value={project.name}
+                          maxLength={100}
+                          onChange={(e) => work.rename(e.target.value)}
+                        />
+                      </label>
+                      <p>
+                        Saved in this browser with your photos, effects, draft and song reference. Export a
+                        backup to keep a portable copy.
+                      </p>
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          className="primary"
+                          disabled={busy || !project.name.trim()}
+                          onClick={() =>
+                            run(async () => {
+                              if (await work.save()) show(null)
+                            })
+                          }
+                        >
+                          {work.changedPhoto ? 'Replace saved photo' : 'Save project'}
+                        </button>
+                        <button
+                          disabled={busy}
+                          onClick={() =>
+                            run(async () => {
+                              await work.save(true)
+                              show(null)
+                            })
+                          }
+                        >
+                          Save a copy
+                        </button>
+                        <button
+                          disabled={busy}
+                          onClick={() =>
+                            run(async () => {
+                              const c = await work.capture()
+                              download(compositionJson(c), c.name.replace(/[^a-zA-Z0-9_-]/g, '-'))
+                            })
+                          }
+                        >
+                          Export backup
+                        </button>
+                        <button
+                          disabled={busy}
+                          onClick={() =>
+                            run(async () => {
+                              const c = await work.capture()
+                              const editor = toMusicSession(c.editor)
+                              delete editor.remixOf
+                              download(
+                                compositionJson({ ...c, version: 2, editor }),
+                                c.name.replace(/[^a-zA-Z0-9_-]/g, '-') + '-look'
+                              )
+                            })
+                          }
+                        >
+                          Export look without photos
+                        </button>
+                        <button
+                          disabled={busy}
+                          onClick={() => {
+                            if (work.startNew()) show(null)
+                          }}
+                        >
+                          New project
+                        </button>
+                      </div>
+                    </>
+                  )}
+                  <h3>On this device</h3>
+                  {!work.saved.length && !busy && <p>No saved projects yet.</p>}
+                  {work.saved.map((c) => (
+                    <div key={c.id} className="flex flex-wrap items-center justify-between gap-2">
+                      <button
+                        disabled={busy || c.unreadable}
+                        onClick={() =>
+                          run(async () => {
+                            if (await work.open(await loadComposition(c.id))) show(null)
+                          })
+                        }
+                      >
+                        {c.name}
+                      </button>
+                      <small>{c.updatedAt ? new Date(c.updatedAt).toLocaleString() : 'Needs recovery'}</small>
+                      <button
+                        disabled={busy}
+                        onClick={() =>
+                          run(async () => {
+                            const raw = await rawComposition(c.id)
+                            if (!raw) throw Error('Project missing. Reopen Projects to refresh.')
+                            download(JSON.stringify(raw), 'backup')
+                          })
+                        }
+                      >
+                        Back up
+                      </button>
+                    </div>
+                  ))}
+                  <label>
+                    Import backup or look
+                    <input
+                      type="file"
+                      disabled={busy}
+                      accept=".json,application/json"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0]
+                        e.target.value = ''
+                        if (file)
+                          void run(async () => {
+                            if (file.size > MAX_COMPOSITION_BYTES)
+                              throw Error('Choose a backup under 32 MiB.')
+                            const c = importedComposition(
+                              JSON.parse(await file.text()),
+                              crypto.randomUUID(),
+                              new Date().toISOString()
+                            )
+                            if (await work.open(c, false, true)) {
+                              await work.refresh()
+                              show(null)
+                            }
+                          })
+                      }}
+                    />
+                  </label>
+                </>
+              ) : (
+                <>
+                  {sourceUrl && (
+                    <img
+                      src={sourceUrl}
+                      className="max-h-40 w-full object-contain"
+                      alt="Source photo to be published"
+                    />
+                  )}
+                  <p>
+                    Anyone can see this unfiltered photo, visible effects and song reference. Camera metadata
+                    is removed. The audio stays on plyr.fm.
+                  </p>
+                  {publishing.url ? (
+                    <a
+                      className="underline text-violet-300"
+                      target="_blank"
+                      rel="noreferrer"
+                      href={publishing.url}
+                    >
+                      Open playable page ↗
+                    </a>
+                  ) : session.agent ? (
+                    <button disabled={busy} className="primary" onClick={() => run(publishing.publish)}>
+                      {publishing.retry ? 'Retry page' : 'Publish public visualizer'}
+                    </button>
+                  ) : (
+                    <BlueskyAuth session={session} />
+                  )}
+                </>
+              )}
+              {status}
+            </section>
+          </div>
+        </ModalPortal>
+      )}
+    </>
+  )
 }

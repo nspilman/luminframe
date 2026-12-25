@@ -29,7 +29,7 @@ export function foreignEffectEntries(): CustomEffectEntry[] {
 function isForeignEffectKey(key: string, registry: EffectRegistry): boolean {
   return (
     !(key in registry) &&
-    !cache.has(key) &&
+    (!cache.has(key) || 'reasons' in cache.get(key)!) &&
     parseAtUri(key)?.collection === EFFECT_COLLECTION
   )
 }

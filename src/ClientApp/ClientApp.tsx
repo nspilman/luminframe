@@ -1,7 +1,7 @@
 import { CompositionControls } from '@/components/composition/CompositionControls'
-'use client'
+;('use client')
 
-import { useCallback, useMemo, useEffect } from 'react'
+import { useCallback, useMemo, useRef } from 'react'
 import { useLocation } from 'react-router-dom'
 import { HeaderBar } from '@/components/header-bar'
 import { CanvasWorkspace } from '@/components/CanvasWorkspace'
@@ -23,14 +23,15 @@ import { useDocumentMeta } from '@/hooks/useDocumentMeta'
 import { useEditorSound } from '@/hooks/useEditorSound'
 import { SoundPlayer, SoundConnection } from '@/components/sound/SoundControls'
 import { staticPageMeta } from '@/lib/pageMeta'
-import { useMusicPublish } from '@/hooks/useMusicPublish'
-import { usePagePublish } from '@/hooks/usePagePublish'
+
+import { useProjects } from '@/hooks/useProjects'
+import { useNavigate } from 'react-router-dom'
+import './workspace.css'
 import { VisualizerViewer } from '@/components/VisualizerViewer'
 
 export function ClientApp(): JSX.Element {
   const session = useAtprotoSession()
-  const musicPublish = useMusicPublish(session)
-  const pagePublish = usePagePublish(session)
+  const navigate = useNavigate()
   const pathname = useLocation().pathname
   const search = useLocation().search
   const onGallery = isGalleryPath(pathname)
@@ -42,8 +43,16 @@ export function ClientApp(): JSX.Element {
   const onViewer = pathname === '/page'
   const pageUri = new URLSearchParams(search).get('uri')
   const onEditor = !onGallery && !onImage && !onCreate && !onViewer
-  const { audio: sound, enabled: soundEnabled, setEnabled: setSoundEnabled, reducedMotion, setReducedMotion } = useEditorSound(onMusic)
-  useEffect(() => { setSoundEnabled(onMusic) }, [onMusic])
+  const lastEditor = useRef('/')
+  if (onEditor) lastEditor.current = pathname
+  const listening = useEditorSound(onMusic)
+  const {
+    audio: sound,
+    enabled: soundEnabled,
+    setEnabled: setSoundEnabled,
+    reducedMotion,
+    setReducedMotion,
+  } = listening
 
   // Keep share metadata in step with the URL. The shell owns every route except
   // the image page, which refines its own once its record loads — so this defers
@@ -53,8 +62,19 @@ export function ClientApp(): JSX.Element {
   // The effect registry: everything resolvable right now — builtins plus the
   // signed-in user's custom effects, loaded from their PDS. Signed out, it's
   // the builtins alone, immediately ready.
-  const { registry, custom: customEffects, network: networkEffects, officialStatus, ready: registryReady, publishedSkipped, refreshPublished } = useEffectRegistry(session.did)
+  const {
+    registry,
+    custom: customEffects,
+    network: networkEffects,
+    officialStatus,
+    ready: registryReady,
+    publishedSkipped,
+    refreshPublished,
+  } = useEffectRegistry(session.did)
 
+  const ready = registryReady && officialStatus !== 'idle' && session.status !== 'initializing'
+  const editor = useShaderEditor(registry, ready, { active: onEditor })
+  const work = useProjects(editor, listening, registry, ready, onMusic)
   const {
     canvasRef,
     draftSound,
@@ -91,68 +111,80 @@ export function ClientApp(): JSX.Element {
     applyRecipe,
     remixParent,
     handleCanvasResize,
-    captureSession,
-    captureComposition,
-    restoreComposition,
+    previewEffects,
     encodeAnimatedEdit,
     exportAtSourceSize,
-  } = useShaderEditor(registry, registryReady)
+  } = editor
 
-  // What's recorded on a saved Luminframe record beyond the pixels: the committed
-  // effect stack. `effects` is the lightweight name list (display/back-compat);
-  // `recipe` is the executable stack with params, serialized to plain JSON (source
-  // images dropped). The live draft is excluded — it's what the user applied, not
-  // what they're mid-tuning.
+  // The same visible stack drives both pixels and the public recipe.
   const publishEdit = useMemo(() => {
     // The record describes the pixels: hidden effects contributed nothing to
     // the render, so they appear in neither the name list nor the recipe.
-    const visible = appliedEffects.filter((e) => !e.hidden)
+    const visible = previewEffects.filter((e) => !e.hidden)
     return {
       effects: visible.map((e) => e.type),
       recipe: serializeRecipe(visible),
       remixOf: remixParent ?? undefined,
     }
-  }, [appliedEffects, remixParent])
+  }, [previewEffects, remixParent])
   const publish = usePublish(session, exportAtSourceSize, publishEdit, encodeAnimatedEdit)
 
   // "Open in editor" from the gallery is the address /?remix=<at-uri>: this loads
   // that image into the editor as a fresh source (carrying its {uri, cid} so a
   // save records the lineage), wherever it's clicked from.
-  useRemix(handleRemixLoad)
+  useRemix(handleRemixLoad, editor.setNotice)
 
   // "Apply this recipe" from the gallery is /?recipe=<at-uri>: bring the saved
   // look (its effect stack) onto the current image, wherever it's clicked from.
-  useApplyRecipe(applyRecipe, registry, registryReady)
+  useApplyRecipe(applyRecipe, registry, ready, editor.setNotice, !!selectedShader)
 
   const deleteImage = useLuminframeDelete(session.agent)
 
   // Persist the in-progress edit before sign-in navigates away to Bluesky, so it
   // restores when the user lands back here. Other session methods pass through.
   const signIn = useCallback(
-    async (handle: string) => {
-      await captureSession()
-      return session.signIn(handle)
+    async (handle: string, action?: 'image' | 'share') => {
+      if (!(await work.checkpoint(action))) return
+      try {
+        await session.signIn(handle)
+      } finally {
+        work.cancelCheckpoint()
+      }
     },
-    [captureSession, session.signIn]
+    [work, session.signIn]
   )
-  const headerSession = useMemo(() => ({ ...session, signIn }), [session, signIn])
+  const headerSession = useMemo(
+    () => ({ ...session, signIn, error: work.error || session.error }),
+    [session, signIn, work.error]
+  )
 
   return (
-    // On desktop the editor is a workbench: it owns exactly one viewport
-    // (h-screen) and its regions scroll internally, so the header, canvas, and
-    // Apply never leave view. On a phone — and on the document routes (gallery,
-    // image page) — the page scrolls normally; the phone editor keeps its
-    // subject present by sticking the canvas to the top instead.
-    <div className={`flex min-h-screen flex-col bg-[#030305] ${onEditor || onCreate ? 'md:h-screen md:overflow-hidden' : ''}`}>
+    <div
+      className={`flex flex-col bg-[#09090d] ${onEditor ? 'lf-editor' : onCreate ? 'min-h-screen md:h-screen md:overflow-hidden' : 'min-h-screen'}`}
+    >
       <HeaderBar session={headerSession} />
       <CopyDebugLog />
       {/* The editor stays mounted (so the WebGL canvas isn't torn down and re-init
           on every visit) — it's just hidden while another view is shown. Which
           view is visible is read from the URL, not local state, so every place is
           a real, bookmarkable address. */}
-      <div className={onEditor ? 'flex min-h-0 flex-1 flex-col md:flex-row' : 'hidden'}>
+      <div className={onEditor ? 'lf-body flex min-h-0 flex-1 flex-col md:flex-row' : 'hidden'}>
         <EditorSidebar
-          soundControl={onMusic && soundEnabled && effect?.inputs.opacity?.type === 'range' ? <SoundConnection binding={draftSound} onChange={setDraftSound} effect={effect} values={varValues} signals={sound.snapshot.signals} reducedMotion={reducedMotion} hitSensitivity={sound.snapshot.hitSensitivity} onHitSensitivity={sound.session.setHitSensitivity}/> : undefined}
+          soundControl={
+            onMusic && effect
+              ? (target: string) => (
+                  <SoundConnection
+                    target={target}
+                    binding={draftSound}
+                    onChange={setDraftSound}
+                    effect={effect}
+                    values={varValues}
+                    signals={sound.snapshot.signals}
+                    reducedMotion={reducedMotion}
+                  />
+                )
+              : undefined
+          }
           source={source}
           registry={registry}
           customEffects={customEffects}
@@ -167,6 +199,7 @@ export function ClientApp(): JSX.Element {
           appliedEffects={appliedEffects}
           editingIndex={editingIndex}
           onEditEffect={editAppliedEffect}
+          draftSound={draftSound}
           onCancelEdit={cancelEdit}
           onApply={handleApply}
           onUseRenderAsImageParam={handleUseRenderAsImageParam}
@@ -179,16 +212,43 @@ export function ClientApp(): JSX.Element {
           canRedo={canRedo}
         />
 
-        {/* Main content. On desktop the workbench shell fixes the canvas region
-            in the viewport beside the tools. On a phone the canvas comes first
-            (order-1) and stays stuck to the top while the tools scroll beneath
-            it — the subject is the constant, the controls pass by. */}
-        <div className="sticky top-0 z-10 order-1 min-h-0 md:static md:order-none md:flex-1 flex flex-col">
-          <div className={onMusic ? '' : 'hidden'}><CompositionControls capture={captureComposition} restore={restoreComposition} snapshot={sound.snapshot} restoreMusic={sound.restoreSelection} reducedMotion={reducedMotion} setReducedMotion={setReducedMotion} ready={registryReady && officialStatus !== 'idle'} musicPublish={musicPublish} pagePublish={pagePublish}/></div>
-          {onMusic && <SoundPlayer audio={sound} enabled={soundEnabled} onEnabled={setSoundEnabled} reducedMotion={reducedMotion} onReducedMotion={setReducedMotion}/>}
-          <div className="h-[45vh] md:h-auto md:min-h-0 md:flex-1">
+        <div className={`lf-stage ${hasImage ? 'has-photo' : ''}`}>
+          <CompositionControls
+            work={work}
+            session={{ ...headerSession, signIn: (handle) => signIn(handle, 'share') }}
+            hasPhoto={hasImage}
+            music={onMusic}
+            hasSong={!!sound.snapshot.trackUrl}
+            sourceUrl={sourceUrl}
+          />
+          {editor.notice && (
+            <div className="lf-notice" role="status">
+              {editor.notice}
+              <button onClick={() => editor.setNotice('')}>Dismiss</button>
+            </div>
+          )}
+          {onMusic && (
+            <SoundPlayer
+              audio={sound}
+              enabled={soundEnabled}
+              onEnabled={setSoundEnabled}
+              reducedMotion={reducedMotion}
+              onReducedMotion={setReducedMotion}
+            />
+          )}
+          <div className="min-h-0 flex-1">
             <CanvasWorkspace
               mode={onMusic ? 'music' : 'image'}
+              session={{ ...headerSession, signIn: (handle) => signIn(handle, 'image') }}
+              resumePublish={work.returnAction === 'image' && session.status === 'signed-in'}
+              onResumed={() => work.setReturnAction(undefined)}
+              imageSlots={previewEffects.some(
+                (step) =>
+                  !step.hidden &&
+                  Object.entries(registry[step.type]?.inputs ?? {}).some(
+                    ([key, v]) => key !== 'imageTexture' && v.type === 'image'
+                  )
+              )}
               ref={canvasRef}
               dimensions={aspectRatioArray}
               expanded={onMusic}
@@ -213,12 +273,25 @@ export function ClientApp(): JSX.Element {
       {onCreate && (
         <CreatorPage
           session={headerSession}
+          sourceUrl={sourceUrl}
+          tryDraft={(key) => {
+            if (selectedShader && !window.confirm('Replace the current preview with this draft?')) return
+            selectShader(key, true)
+            navigate(lastEditor.current)
+          }}
           published={customEffects.filter((e) => e.key.startsWith('at://'))}
           publishedSkipped={publishedSkipped}
           refreshPublished={refreshPublished}
         />
       )}
-      {onViewer && <VisualizerViewer uri={pageUri} registry={registry} ready={registryReady && officialStatus !== 'idle'} />}
+      {onViewer && (
+        <VisualizerViewer
+          key={pageUri}
+          uri={pageUri}
+          registry={registry}
+          ready={registryReady && officialStatus !== 'idle'}
+        />
+      )}
     </div>
   )
 }

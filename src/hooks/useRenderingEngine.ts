@@ -1,11 +1,11 @@
-import { RenderLayout } from '@/domain/rendering/RenderLayout';
-import { useEffect, useRef, useCallback, useState } from 'react';
-import { ApplicationContext } from '@/application/ApplicationContext';
-import { Image } from '@/domain/models/Image';
-import { Dimensions } from '@/domain/value-objects/Dimensions';
-import { EditPipeline } from '@/domain/models/EditPipeline';
-import { DraftEffect } from '@/application/usecases/RenderEditUseCase';
-import { AnimationEncoding } from '@/lib/encodeAnimation';
+import { RenderLayout } from '@/domain/rendering/RenderLayout'
+import { useEffect, useRef, useCallback, useState } from 'react'
+import { ApplicationContext } from '@/application/ApplicationContext'
+import { Image } from '@/domain/models/Image'
+import { Dimensions } from '@/domain/value-objects/Dimensions'
+import { EditPipeline } from '@/domain/models/EditPipeline'
+import { DraftEffect } from '@/application/usecases/RenderEditUseCase'
+import { AnimationEncoding } from '@/lib/encodeAnimation'
 
 /**
  * React hook that exposes the rendering engine to components, wiring a canvas
@@ -20,41 +20,30 @@ import { AnimationEncoding } from '@/lib/encodeAnimation';
  * renderEdit(pipeline, draft, resolution);
  * ```
  */
-export function useRenderingEngine() {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const contextRef = useRef<ApplicationContext>();
-  const [isInitialized, setIsInitialized] = useState(false);
+export function useRenderingEngine(context?: ApplicationContext) {
+  const canvasRef = useRef<HTMLCanvasElement>(null)
+  const contextRef = useRef<ApplicationContext | undefined>(context)
+  const [isInitialized, setIsInitialized] = useState(false)
 
-  // Initialize the singleton and attach the canvas as soon as the forwarded
-  // ref exists. Child refs can be assigned just after a parent effect runs, so
-  // a one-shot check can leave isInitialized false forever (the viewer exposed
-  // this as a black canvas with a live WebGL renderer). Retry on animation
-  // frames for a bounded window; this stays cheap and covers HMR/route mounts.
+  // Attach at commit time, including canvases mounted after async record loads.
+  const attached = useRef<HTMLCanvasElement | null>(null)
   useEffect(() => {
-    if (!contextRef.current) contextRef.current = ApplicationContext.getInstance();
-    let frame = 0;
-    let attempts = 0;
-    const attach = () => {
-      if (canvasRef.current && contextRef.current && !isInitialized) {
-        contextRef.current.setCanvas(canvasRef.current);
-        setIsInitialized(true);
-        return;
-      }
-      if (!isInitialized && attempts++ < 60) frame = requestAnimationFrame(attach);
-    };
-    attach();
-    return () => cancelAnimationFrame(frame);
-  }, [isInitialized]);
+    if (!canvasRef.current || attached.current === canvasRef.current) return
+    contextRef.current ??= ApplicationContext.getInstance()
+    contextRef.current.setCanvas(canvasRef.current)
+    attached.current = canvasRef.current
+    setIsInitialized(true)
+  })
 
   // Update canvas dimensions
   const updateDimensions = useCallback((dimensions: Dimensions, layout?: RenderLayout) => {
     // Child layout measurement can run before this hook's mount effects.
     // Retain that first layout in the adapter before its canvas is attached.
-    if (!contextRef.current) contextRef.current = ApplicationContext.getInstance();
+    if (!contextRef.current) contextRef.current = ApplicationContext.getInstance()
 
-    const renderingAdapter = contextRef.current.getRenderingAdapter();
-    renderingAdapter.updateDimensions(dimensions, layout);
-  }, []);
+    const renderingAdapter = contextRef.current.getRenderingAdapter()
+    renderingAdapter.updateDimensions(dimensions, layout)
+  }, [])
 
   /**
    * Render an edit: the committed pipeline folded, then the live draft
@@ -64,19 +53,17 @@ export function useRenderingEngine() {
   const renderEdit = useCallback(
     (pipeline: EditPipeline, drafts: readonly DraftEffect[], sourceSize: [number, number]) => {
       if (!contextRef.current || !isInitialized) {
-        console.warn('Rendering engine not initialized yet');
-        return;
+        console.warn('Rendering engine not initialized yet')
+        return
       }
       try {
-        contextRef.current
-          .getRenderEditUseCase()
-          .execute(pipeline, drafts, sourceSize);
+        contextRef.current.getRenderEditUseCase().execute(pipeline, drafts, sourceSize)
       } catch (error) {
-        console.error('Failed to render edit:', error);
+        console.error('Failed to render edit:', error)
       }
     },
     [isInitialized]
-  );
+  )
 
   /**
    * Save the current rendered canvas as an Image domain object,
@@ -84,10 +71,10 @@ export function useRenderingEngine() {
    */
   const saveCanvasAsInput = useCallback(async (): Promise<Image> => {
     if (!contextRef.current) {
-      throw new Error('Rendering engine not initialized');
+      throw new Error('Rendering engine not initialized')
     }
-    return contextRef.current.getSaveCanvasAsInputUseCase().execute();
-  }, []);
+    return contextRef.current.getSaveCanvasAsInputUseCase().execute()
+  }, [])
 
   /**
    * Download the current edit as a file. Pass the base name only — the exporter
@@ -96,10 +83,10 @@ export function useRenderingEngine() {
    */
   const downloadImage = useCallback(async (baseName: string): Promise<void> => {
     if (!contextRef.current) {
-      throw new Error('Rendering engine not initialized');
+      throw new Error('Rendering engine not initialized')
     }
-    return contextRef.current.getExportCanvasUseCase().execute(baseName);
-  }, []);
+    return contextRef.current.getExportCanvasUseCase().execute(baseName)
+  }, [])
 
   /**
    * The current edit as an encoded animation, or null when it's a still — the
@@ -108,24 +95,24 @@ export function useRenderingEngine() {
    */
   const encodeAnimatedEdit = useCallback(async (): Promise<AnimationEncoding | null> => {
     if (!contextRef.current) {
-      throw new Error('Rendering engine not initialized');
+      throw new Error('Rendering engine not initialized')
     }
-    return contextRef.current.getExportCanvasUseCase().encodeAnimatedEdit();
-  }, []);
+    return contextRef.current.getExportCanvasUseCase().encodeAnimatedEdit()
+  }, [])
 
   /**
    * Read the canvas with the edit rendered at the source's native size — the
    * save path's door to the pixels, same native-size render as the download.
    */
   const exportAtSourceSize = useCallback(
-    async <T,>(body: (canvas: HTMLCanvasElement) => Promise<T>): Promise<T> => {
+    async <T>(body: (canvas: HTMLCanvasElement) => Promise<T>): Promise<T> => {
       if (!contextRef.current) {
-        throw new Error('Rendering engine not initialized');
+        throw new Error('Rendering engine not initialized')
       }
-      return contextRef.current.getRenderingAdapter().exportAtSourceSize(body);
+      return contextRef.current.getRenderingAdapter().exportAtSourceSize(body)
     },
     []
-  );
+  )
 
   // No unmount cleanup: the ApplicationContext is a singleton, deliberately
   // reused across component re-mounts rather than disposed here.
@@ -139,5 +126,5 @@ export function useRenderingEngine() {
     exportAtSourceSize,
     updateDimensions,
     isInitialized,
-  };
+  }
 }

@@ -77,8 +77,8 @@ export function galleryPathForFamily(family: string): string {
 export const REMIX_PARAM = 'remix'
 
 /** The editor address that loads a given image (by AT-URI) as the working source. */
-export function editorRemixPath(uri: string): string {
-  return `/?${REMIX_PARAM}=${encodeURIComponent(uri)}`
+export function editorRemixPath(uri: string, mode: '/' | '/music' = '/'): string {
+  return `${mode}?${REMIX_PARAM}=${encodeURIComponent(uri)}`
 }
 
 /**

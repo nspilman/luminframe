@@ -54,6 +54,7 @@ interface SerializedEffect {
 }
 
 export interface SerializedSession {
+  remixOf?: import('@/types/atproto').StrongRef
   version: number
   /** The photo being edited, by id into `images`. */
   sourceId: string
@@ -170,7 +171,12 @@ export async function serializeSession(state: EditorSessionState): Promise<Seria
     draft: serializeVars(state.draftVars),
     draftSound: readSoundRouting(state.draftSound),
     editingIndex: state.editingIndex ?? null,
-    effects: state.effects.map((e) => ({ type: e.type, params: serializeVars(e.params), hidden: e.hidden, sound: readSoundRouting(e.sound) })),
+    effects: state.effects.map((e) => ({
+      type: e.type,
+      params: serializeVars(e.params),
+      hidden: e.hidden,
+      sound: readSoundRouting(e.sound),
+    })),
     images,
   }
 }
@@ -180,7 +186,10 @@ export async function serializeSession(state: EditorSessionState): Promise<Seria
  * photo is nothing to restore, and the caller's catch already treats a failed
  * restore as "start clean".
  */
-export async function deserializeSession(s: SerializedSession, fallbackSource?: Image): Promise<EditorSessionState> {
+export async function deserializeSession(
+  s: SerializedSession,
+  fallbackSource?: Image
+): Promise<EditorSessionState> {
   const imagesById = new Map<string, Image>()
   await Promise.all(
     s.images.map(async (si) => {
@@ -196,8 +205,16 @@ export async function deserializeSession(s: SerializedSession, fallbackSource?: 
     selectedShader: s.selectedShader,
     draftVars: deserializeVars(s.draft, imagesById),
     draftSound: readSoundRouting(s.draftSound),
-    editingIndex: Number.isInteger(s.editingIndex) && s.editingIndex! >= 0 && s.editingIndex! < s.effects.length ? s.editingIndex : null,
-    effects: s.effects.map((e) => ({ type: e.type, params: deserializeVars(e.params, imagesById), hidden: e.hidden, sound: readSoundRouting(e.sound) })),
+    editingIndex:
+      Number.isInteger(s.editingIndex) && s.editingIndex! >= 0 && s.editingIndex! < s.effects.length
+        ? s.editingIndex
+        : null,
+    effects: s.effects.map((e) => ({
+      type: e.type,
+      params: deserializeVars(e.params, imagesById),
+      hidden: e.hidden,
+      sound: readSoundRouting(e.sound),
+    })),
   }
 }
 

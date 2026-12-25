@@ -9,6 +9,7 @@ import { parseAtUri, resolveIdentity } from './luminframeFeed'
  */
 
 export interface RawRecord {
+  cid?: string
   /** The record's AT-URI — the key it lives under everywhere. */
   uri: string
   /** The record value, untrusted until its grammar's parse passes it. */
@@ -27,8 +28,9 @@ export async function fetchCollectionRecords(did: string, collection: string): P
     const records: unknown = data.records
     if (!Array.isArray(records)) return []
     return records
-      .filter((r): r is { uri: string; value: unknown } =>
-        typeof r === 'object' && r !== null && typeof (r as { uri?: unknown }).uri === 'string'
+      .filter(
+        (r): r is { uri: string; value: unknown } =>
+          typeof r === 'object' && r !== null && typeof (r as { uri?: unknown }).uri === 'string'
       )
       .map((r) => ({ uri: r.uri, value: r.value }))
   } catch {
@@ -52,7 +54,7 @@ export async function fetchRecordByUri(uri: string): Promise<RawRecord | null> {
     if (!res.ok) return null
     const data = await res.json()
     if (!data?.uri || !data?.value) return null
-    return { uri: data.uri, value: data.value }
+    return { uri: data.uri, value: data.value, cid: data.cid }
   } catch {
     return null
   }

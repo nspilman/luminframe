@@ -1,3 +1,5 @@
+import { urlToFile } from '@/lib/urlToFile'
+import { draftKey } from '@/lib/effectDrafts'
 import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ImagePlus, Maximize2, Wand2 } from 'lucide-react'
 import { MinimizeButton, PanelRail } from '@/components/ui/panel-chrome'
@@ -96,6 +98,7 @@ function freshDraft(existing: readonly StoredDraft[]): StoredDraft {
   while (existing.some((d) => d.slug === slug)) slug = `new-effect-${n++}`
   return {
     slug,
+    id: crypto.randomUUID(),
     name: 'New Effect',
     // Default 1: the full negative. (At 0.5 this template's mix is exactly
     // 50% gray on every pixel — mathematically right, visually "broken".)
@@ -120,6 +123,8 @@ void main() {
  * and the effect itself on a test image the moment both judges pass.
  */
 type CreatorPageProps = {
+  sourceUrl?: string | null
+  tryDraft?: (key: string) => void
   session: AtprotoSession
   /** The user's published effects (at:// entries from the registry). */
   published: readonly CustomEffectEntry[]
@@ -129,23 +134,29 @@ type CreatorPageProps = {
   refreshPublished: () => void
 }
 
-export function CreatorPage({ session, published, publishedSkipped, refreshPublished }: CreatorPageProps) {
+export function CreatorPage({
+  sourceUrl,
+  tryDraft,
+  session,
+  published,
+  publishedSkipped,
+  refreshPublished,
+}: CreatorPageProps) {
   const [drafts, setDrafts] = useState<StoredDraft[]>(() => loadDrafts())
   const [current, setCurrent] = useState<StoredDraft | null>(drafts[0] ?? null)
   const [tuning, setTuning] = useState<ShaderInputVars>({})
 
-  // Persistence: debounced save of the working copy. A rename moves the
-  // stored draft rather than forking it — the old slug's entry is deleted the
-  // same beat the new one is written.
+  const [saveError, setSaveError] = useState('')
   const persistedSlugRef = useRef<string | null>(current?.slug ?? null)
   const persist = useCallback((draft: StoredDraft) => {
-    if (!draft.slug) return // an empty slug has no identity to store under yet
-    if (persistedSlugRef.current && persistedSlugRef.current !== draft.slug) {
-      deleteDraft(persistedSlugRef.current)
+    if (!saveDraft({ ...draft, updatedAt: new Date().toISOString() })) {
+      setSaveError('Draft not saved. Use a unique non-empty slug and check browser storage.')
+      return false
     }
-    saveDraft({ ...draft, updatedAt: new Date().toISOString() })
+    setSaveError('')
     persistedSlugRef.current = draft.slug
     setDrafts(loadDrafts())
+    return true
   }, [])
 
   const pendingSaveRef = useRef<StoredDraft | null>(null)
@@ -153,8 +164,7 @@ export function CreatorPage({ session, published, publishedSkipped, refreshPubli
     if (!pendingSaveRef.current) return
     const draft = pendingSaveRef.current
     const timer = setTimeout(() => {
-      pendingSaveRef.current = null
-      persist(draft)
+      if (persist(draft)) pendingSaveRef.current = null
     }, SAVE_DEBOUNCE_MS)
     return () => clearTimeout(timer)
   }, [current, persist])
@@ -169,7 +179,7 @@ export function CreatorPage({ session, published, publishedSkipped, refreshPubli
   const updateDraft = useCallback((patch: Partial<StoredDraft>) => {
     setCurrent((prev) => {
       if (!prev) return prev
-      const next = { ...prev, ...patch }
+      const next = { ...prev, id: prev.id ?? prev.slug, ...patch }
       pendingSaveRef.current = next
       return next
     })
@@ -182,12 +192,16 @@ export function CreatorPage({ session, published, publishedSkipped, refreshPubli
     [published]
   )
   const agent = session.status === 'signed-in' ? session.agent : null
-  const { state: publishState, publish, reset: resetPublish } = useRecordPublish(agent, putEffectRecord, refreshPublished)
+  const {
+    state: publishState,
+    publish,
+    reset: resetPublish,
+  } = useRecordPublish(agent, putEffectRecord, refreshPublished)
 
   const selectDraft = useCallback(
     (slug: string) => {
       if (pendingSaveRef.current) {
-        persist(pendingSaveRef.current)
+        if (!persist(pendingSaveRef.current)) return
         pendingSaveRef.current = null
       }
       const draft = loadDrafts().find((d) => d.slug === slug)
@@ -201,6 +215,8 @@ export function CreatorPage({ session, published, publishedSkipped, refreshPubli
   )
 
   const newDraft = useCallback(() => {
+    if (pendingSaveRef.current && !persist(pendingSaveRef.current)) return
+    pendingSaveRef.current = null
     const draft = freshDraft(loadDrafts())
     persistedSlugRef.current = null
     setCurrent(draft)
@@ -209,18 +225,18 @@ export function CreatorPage({ session, published, publishedSkipped, refreshPubli
     persist(draft)
   }, [persist, resetPublish])
 
-  const removeDraft = useCallback(
-    (slug: string) => {
-      deleteDraft(slug)
-      setDrafts(loadDrafts())
-      if (persistedSlugRef.current === slug) {
-        pendingSaveRef.current = null
-        persistedSlugRef.current = null
-        setCurrent(null)
-      }
-    },
-    []
-  )
+  const removeDraft = useCallback((slug: string) => {
+    if (!deleteDraft(slug)) {
+      setSaveError('Could not delete this draft.')
+      return
+    }
+    setDrafts(loadDrafts())
+    if (persistedSlugRef.current === slug) {
+      pendingSaveRef.current = null
+      persistedSlugRef.current = null
+      setCurrent(null)
+    }
+  }, [])
 
   // The live judgment and the live render.
   const def = useMemo(() => (current ? defFromDraft(current) : null), [current])
@@ -230,8 +246,20 @@ export function CreatorPage({ session, published, publishedSkipped, refreshPubli
 
   // The room demos itself: the test image is there before the first keystroke.
   useEffect(() => {
-    void loadSample()
-  }, [loadSample])
+    let active = true
+    if (sourceUrl)
+      void urlToFile(sourceUrl, 'current')
+        .then((file) => {
+          if (active) return file ? preview.loadFile(file) : loadSample()
+        })
+        .catch(() => {
+          if (active) void loadSample()
+        })
+    else void loadSample()
+    return () => {
+      active = false
+    }
+  }, [loadSample, sourceUrl, preview.loadFile])
 
   useEffect(() => {
     if (validation.effect && preview.image) {
@@ -269,9 +297,7 @@ export function CreatorPage({ session, published, publishedSkipped, refreshPubli
         }
         case 'vec2': {
           const pair = v instanceof Float32Array ? Array.from(v) : v
-          return Array.isArray(pair) && pair.length >= 2
-            ? { ...p, default: [pair[0], pair[1]] }
-            : p
+          return Array.isArray(pair) && pair.length >= 2 ? { ...p, default: [pair[0], pair[1]] } : p
         }
         case 'text':
           return typeof v === 'string' ? { ...p, default: v } : p
@@ -287,7 +313,7 @@ export function CreatorPage({ session, published, publishedSkipped, refreshPubli
     if (!current || !def) return
     // The store must hold what publishes: flush the debounced save first.
     if (pendingSaveRef.current) {
-      persist(pendingSaveRef.current)
+      if (!persist(pendingSaveRef.current)) return
       pendingSaveRef.current = null
     }
     void publish(current.slug, def)
@@ -303,10 +329,13 @@ export function CreatorPage({ session, published, publishedSkipped, refreshPubli
   const seedDraft = useCallback(
     (def: EffectDefinition, slug: string) => {
       if (pendingSaveRef.current) {
-        persist(pendingSaveRef.current)
+        if (!persist(pendingSaveRef.current)) return
         pendingSaveRef.current = null
       }
+      const existing = loadDrafts().find((d) => d.slug === slug)
+      if (existing && !window.confirm('Replace the existing local draft with the published version?')) return
       const draft: StoredDraft = {
+        id: existing?.id ?? existing?.slug ?? crypto.randomUUID(),
         slug,
         name: def.name,
         ...(def.description ? { description: def.description } : {}),
@@ -315,8 +344,7 @@ export function CreatorPage({ session, published, publishedSkipped, refreshPubli
         ...(def.animatedBy ? { animatedBy: def.animatedBy } : {}),
         updatedAt: new Date().toISOString(),
       }
-      saveDraft(draft)
-      setDrafts(loadDrafts())
+      if (!persist(draft)) return
       setCurrent(draft)
       persistedSlugRef.current = slug
       setTuning({})
@@ -400,6 +428,23 @@ export function CreatorPage({ session, published, publishedSkipped, refreshPubli
           panelsCollapsed.code && panelsCollapsed.preview ? 'md:flex-1' : 'md:w-[280px]'
         }`}
       >
+        {saveError && (
+          <p role="alert" className="text-sm text-red-300">
+            {saveError}
+          </p>
+        )}
+        {sourceUrl && tryDraft && current && (
+          <Button
+            disabled={!validation.effect || validation.pending}
+            onClick={() => {
+              if (!persist(current)) return
+              pendingSaveRef.current = null
+              tryDraft(draftKey(current.id ?? current.slug))
+            }}
+          >
+            Try in my edit
+          </Button>
+        )}
         <DraftListPanel
           drafts={drafts}
           selectedSlug={current?.slug ?? null}
@@ -419,7 +464,11 @@ export function CreatorPage({ session, published, publishedSkipped, refreshPubli
             {/* Keyed to the draft: the JSON editor's text is its own source of
                 truth while open, so a draft switch must remount it — otherwise
                 the old draft's text commits into the new draft. */}
-            <ParamBuilder key={current.slug} params={current.params} onChange={(params) => updateDraft({ params })} />
+            <ParamBuilder
+              key={current.slug}
+              params={current.params}
+              onChange={(params) => updateDraft({ params })}
+            />
           </>
         )}
       </PanelChrome>
@@ -447,10 +496,14 @@ export function CreatorPage({ session, published, publishedSkipped, refreshPubli
               <Wand2 className="mx-auto h-8 w-8 text-zinc-600" />
               <h2 className="mt-3 text-lg font-semibold text-zinc-200">Shader Editor</h2>
               <p className="mt-1 max-w-sm text-sm text-zinc-500">
-                Write a shader, watch it live on a test image, and it's yours to use in the
-                editor — publish it when it's ready.
+                Write a shader, watch it live on a test image, and it's yours to use in the editor — publish
+                it when it's ready.
               </p>
-              <Button type="button" onClick={newDraft} className="mt-4 bg-violet-600 text-white hover:bg-violet-700">
+              <Button
+                type="button"
+                onClick={newDraft}
+                className="mt-4 bg-violet-600 text-white hover:bg-violet-700"
+              >
                 Start an effect
               </Button>
             </div>
@@ -469,12 +522,15 @@ export function CreatorPage({ session, published, publishedSkipped, refreshPubli
           panelsCollapsed.code ? 'md:flex-1' : 'md:w-[340px] md:shrink-0'
         }`}
       >
-        <canvas
-          ref={preview.canvasRef}
-          className="w-full rounded-lg border border-zinc-800/60 bg-black/40"
-        />
+        <canvas ref={preview.canvasRef} className="w-full rounded-lg border border-zinc-800/60 bg-black/40" />
         <div className="flex items-center gap-2">
-          <Button type="button" variant="ghost" size="sm" onClick={() => void preview.loadSample()} className="text-zinc-300">
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => void preview.loadSample()}
+            className="text-zinc-300"
+          >
             Sample image
           </Button>
           <Button
@@ -507,7 +563,13 @@ export function CreatorPage({ session, published, publishedSkipped, refreshPubli
               onChange={(key, value) => setTuning((prev) => ({ ...prev, [key]: value }))}
             />
             {tuned && (
-              <Button type="button" variant="ghost" size="sm" onClick={applyTuningAsDefaults} className="text-zinc-400">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={applyTuningAsDefaults}
+                className="text-zinc-400"
+              >
                 Use current values as defaults
               </Button>
             )}
@@ -534,9 +596,7 @@ export function CreatorPage({ session, published, publishedSkipped, refreshPubli
                       : 'Publish to your repo'}
                 </Button>
                 {publishState.phase === 'published' && (
-                  <p className="break-all text-xs text-emerald-400/80">
-                    Published: {publishState.uri}
-                  </p>
+                  <p className="break-all text-xs text-emerald-400/80">Published: {publishState.uri}</p>
                 )}
                 {publishState.phase === 'error' && (
                   <p className="break-all text-xs text-red-400">{publishState.message}</p>

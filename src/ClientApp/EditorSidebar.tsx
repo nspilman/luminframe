@@ -1,3 +1,5 @@
+import { soundRoutes } from '@/domain/audio/SoundBinding'
+import { LABELS } from '@/components/sound/SoundControls'
 import { ReactNode, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { EffectKey, EffectRegistry, ShaderEffect, ShaderInputVars } from '@/types/shader'
@@ -5,7 +7,23 @@ import { ShaderControls } from './shader-controls'
 import { EffectPicker } from '@/components/effect-picker'
 import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
-import { Plus, Check, Layers, ArrowUp, ArrowDown, X, Undo2, Redo2, Save, GitFork, ChevronDown, ChevronLeft, ChevronRight, Eye, EyeOff } from 'lucide-react'
+import {
+  Plus,
+  Check,
+  Layers,
+  ArrowUp,
+  ArrowDown,
+  X,
+  Undo2,
+  Redo2,
+  Save,
+  GitFork,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Eye,
+  EyeOff,
+} from 'lucide-react'
 import { MinimizeButton, PanelRail } from '@/components/ui/panel-chrome'
 import { AppliedEffect } from '@/domain/models/EditPipeline'
 import { CustomEffectEntry } from '@/hooks/useCustomEffects'
@@ -15,7 +33,7 @@ import { missingImageSlots } from '@/lib/shaders/publishability'
 import { Image } from '@/domain/models/Image'
 
 type EditorSidebarProps = {
-  soundControl?: ReactNode
+  soundControl?: (key: string) => ReactNode
   /** The photo being edited, or null before one is loaded — the sidebar's subject. */
   source: Image | null
   selectedShader: EffectKey | null
@@ -37,6 +55,7 @@ type EditorSidebarProps = {
   editingIndex: number | null
   /** Open a committed effect for retuning, in its place in the chain. */
   onEditEffect: (index: number) => void
+  draftSound?: import('@/domain/audio/SoundBinding').SoundRouting
   /** Leave a revision without committing it. */
   onCancelEdit: () => void
   onApply: () => void
@@ -52,28 +71,8 @@ type EditorSidebarProps = {
   canRedo: boolean
 }
 
-// One tool column, narrowing a notch below lg so the canvas keeps workable
-// width on small laptops. On a phone the canvas comes first (order-2 puts the
-// column beneath it).
-// backdrop-blur is md-only on purpose: backdrop-filter makes an element a
-// containing block for its fixed descendants, and the tuning sheet below md is
-// a fixed child of this column that must anchor to the viewport, not to here.
-const toolColumn =
-  'order-2 md:order-none md:flex md:min-h-0 md:flex-col md:w-[280px] lg:w-[320px] border-b md:border-b-0 md:border-r border-zinc-800/50 bg-black/20 md:backdrop-blur-xl'
-
-// Tuning is the column's second face at desktop — it replaces the library
-// rather than standing beside it, so there is one place to look and the canvas
-// keeps the width a second column would have taken. On a phone it stays a
-// bottom sheet floating over the canvas: selecting an effect must answer on
-// screen, not two scrolls down the page the library sits on.
-// dvh, not vh: on a phone `vh` measures the viewport as if the browser's
-// toolbars were retracted, so a sheet capped in vh can extend under them and
-// take its foot — the Apply button — out of sight. dvh tracks what is actually
-// visible right now.
-const tuningFace =
-  'fixed inset-x-0 bottom-0 z-40 flex max-h-[70dvh] flex-col rounded-t-2xl border-t border-zinc-800/50 bg-zinc-950/95 ' +
-  'md:static md:z-auto md:max-h-none md:min-h-0 md:flex-1 md:rounded-none md:border-t-0 md:bg-transparent'
-
+const toolColumn = 'lf-sidebar border-zinc-800 bg-zinc-950'
+const tuningFace = 'flex min-h-0 flex-1 flex-col'
 export function EditorSidebar({
   soundControl,
   source,
@@ -90,6 +89,7 @@ export function EditorSidebar({
   appliedEffects,
   editingIndex,
   onEditEffect,
+  draftSound,
   onCancelEdit,
   onApply,
   onUseRenderAsImageParam,
@@ -143,7 +143,11 @@ export function EditorSidebar({
   // against the canvas, and both halves are desktop-only. It is named for the
   // face it will restore, so folding the column never loses your place.
   const minimizeButton = (
-    <MinimizeButton label={tuning ? tuning.effect.name : 'Library'} onMinimize={minimizeColumn} className="hidden md:block" />
+    <MinimizeButton
+      label={tuning ? tuning.effect.name : 'Library'}
+      onMinimize={minimizeColumn}
+      className="hidden md:block"
+    />
   )
 
   // The applied stack and the action row live wherever the work-in-progress
@@ -173,7 +177,9 @@ export function EditorSidebar({
           <ChevronDown className="ml-auto h-3.5 w-3.5" />
         )}
       </button>
-      <Card className={`border-zinc-800/50 bg-zinc-900/20 backdrop-blur-sm ${collapsed.applied ? 'hidden' : ''}`}>
+      <Card
+        className={`border-zinc-800/50 bg-zinc-900/20 backdrop-blur-sm ${collapsed.applied ? 'hidden' : ''}`}
+      >
         <CardContent className="p-2">
           <ol className="space-y-0.5">
             {appliedEffects.map((applied, index) => (
@@ -183,22 +189,36 @@ export function EditorSidebar({
                   editingIndex === index ? 'bg-violet-500/10 ring-1 ring-violet-500/40' : ''
                 }`}
               >
-                <span className="w-4 text-right tabular-nums text-zinc-600">
-                  {index + 1}
-                </span>
+                <span className="w-4 text-right tabular-nums text-zinc-600">{index + 1}</span>
                 {/* The name is the way back in. A committed effect is not
                     finished, just resting — clicking it reopens its knobs
                     where it stands in the chain, with the steps above it
                     still folded on top so you tune it in its real context. */}
                 <button
                   type="button"
-                  onClick={() => onEditEffect(index)}
+                  onClick={() => {
+                    if (editingIndex === index) return
+                    if (!tuning || window.confirm('Discard the current preview and edit this layer?'))
+                      onEditEffect(index)
+                  }}
                   aria-label={`Edit ${nameOf(applied.type)}`}
                   className={`flex-1 truncate text-left transition-colors hover:text-white focus-visible:text-white focus-visible:outline-none ${
-                    applied.hidden ? 'text-zinc-600 line-through decoration-zinc-700' : ''
+                    applied.hidden && editingIndex !== index
+                      ? 'text-zinc-600 line-through decoration-zinc-700'
+                      : ''
                   }`}
                 >
                   {nameOf(applied.type)}
+                  {soundRoutes(editingIndex === index ? draftSound : applied.sound)
+                    .filter((r) => r.enabled)
+                    .map((r) => (
+                      <span className="block truncate text-xs text-violet-300" key={r.target ?? 'opacity'}>
+                        {LABELS[r.feature]} →{' '}
+                        {r.target && r.target !== 'opacity'
+                          ? (registry[applied.type]?.inputs[r.target]?.label ?? r.target)
+                          : 'Strength'}
+                      </span>
+                    ))}
                 </button>
                 {/* An empty image slot renders as black by the env contract —
                     say so instead of leaving the step to look broken. */}
@@ -213,18 +233,34 @@ export function EditorSidebar({
                 <button
                   type="button"
                   onClick={() => onToggleEffectVisibility(index)}
-                  aria-pressed={!applied.hidden}
-                  aria-label={applied.hidden ? `Show ${nameOf(applied.type)}` : `Hide ${nameOf(applied.type)}`}
-                  className="rounded p-1 text-zinc-500 hover:text-zinc-200 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-violet-500"
+                  disabled={editingIndex === index}
+                  title={
+                    editingIndex === index
+                      ? 'Update or cancel this preview before changing visibility.'
+                      : undefined
+                  }
+                  aria-pressed={editingIndex === index || !applied.hidden}
+                  aria-label={
+                    editingIndex === index
+                      ? 'Previewing ' + nameOf(applied.type)
+                      : applied.hidden
+                        ? `Show ${nameOf(applied.type)}`
+                        : `Hide ${nameOf(applied.type)}`
+                  }
+                  className="lf-layer-action rounded p-1 text-zinc-400 hover:text-zinc-200 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-violet-500"
                 >
-                  {applied.hidden ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                  {applied.hidden && editingIndex !== index ? (
+                    <EyeOff className="h-3.5 w-3.5" />
+                  ) : (
+                    <Eye className="h-3.5 w-3.5" />
+                  )}
                 </button>
                 <button
                   type="button"
                   onClick={() => onMoveEffect(index, index - 1)}
                   disabled={index === 0}
                   aria-label={`Move ${nameOf(applied.type)} up`}
-                  className="rounded p-1 text-zinc-500 hover:text-zinc-200 disabled:cursor-not-allowed disabled:opacity-30 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-violet-500"
+                  className="lf-layer-action rounded p-1 text-zinc-400 hover:text-zinc-200 disabled:cursor-not-allowed disabled:opacity-30 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-violet-500"
                 >
                   <ArrowUp className="h-3.5 w-3.5" />
                 </button>
@@ -233,7 +269,7 @@ export function EditorSidebar({
                   onClick={() => onMoveEffect(index, index + 1)}
                   disabled={index === appliedEffects.length - 1}
                   aria-label={`Move ${nameOf(applied.type)} down`}
-                  className="rounded p-1 text-zinc-500 hover:text-zinc-200 disabled:cursor-not-allowed disabled:opacity-30 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-violet-500"
+                  className="lf-layer-action rounded p-1 text-zinc-400 hover:text-zinc-200 disabled:cursor-not-allowed disabled:opacity-30 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-violet-500"
                 >
                   <ArrowDown className="h-3.5 w-3.5" />
                 </button>
@@ -241,7 +277,7 @@ export function EditorSidebar({
                   type="button"
                   onClick={() => onRemoveEffect(index)}
                   aria-label={`Remove ${nameOf(applied.type)}`}
-                  className="rounded p-1 text-zinc-500 hover:text-red-400 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-red-500"
+                  className="lf-layer-action rounded p-1 text-zinc-400 hover:text-red-400 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-red-500"
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
@@ -260,7 +296,7 @@ export function EditorSidebar({
   // The extra bottom padding clears the phone's home indicator, which sits
   // over the sheet's last few pixels.
   const actionRow = (effect || canUndo || canRedo) && (
-    <div className="flex shrink-0 items-center gap-2 border-t border-zinc-800/50 p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+    <div className="lf-actions flex shrink-0 items-center gap-2 border-t border-zinc-800/50 p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
       {effect && (
         <Button
           type="button"
@@ -270,7 +306,7 @@ export function EditorSidebar({
           {editingIndex !== null ? (
             <>
               <Check className="h-4 w-4" />
-              Update effect
+              {appliedEffects[editingIndex]?.hidden ? 'Update and show' : 'Update effect'}
             </>
           ) : (
             <>
@@ -323,11 +359,11 @@ export function EditorSidebar({
         />
       )}
       <div className={`relative ${toolColumn} ${collapsed.column ? 'md:!hidden' : ''}`}>
-        {/* Face one: the library. At desktop the tuning face replaces it; on a
-            phone it stays put beneath the canvas and the sheet floats over. */}
-        <div className={`flex min-h-0 flex-col p-4 md:flex-1 ${tuning ? 'md:hidden' : ''}`}>
+        {/* Preserve search and scroll position while tuning. */}
+        <div className={`lf-library flex min-h-0 flex-col p-4 md:flex-1 ${tuning ? '!hidden' : ''}`}>
           <div className="absolute right-2 top-4 z-10">{minimizeButton}</div>
           <EffectPicker
+            stack={appliedEffects}
             selectedShader={selectedShader}
             onShaderSelect={onShaderSelect}
             recentShaders={recentShaders}
@@ -344,12 +380,7 @@ export function EditorSidebar({
             library out of its own column). */}
         {!tuning && (
           <>
-            <div className="min-h-0 shrink space-y-4 overflow-y-auto border-t border-zinc-800/50 p-4 md:max-h-[45vh]">
-              <p className="px-1 text-sm text-zinc-500">
-                Pick an effect to start — your image stays untouched until you do.
-              </p>
-              {appliedList}
-            </div>
+            {appliedList && <div className="lf-layers px-3">{appliedList}</div>}
             {actionRow}
           </>
         )}
@@ -358,25 +389,21 @@ export function EditorSidebar({
             its key, so the way back is one fact rather than two nullable ones
             each handler would have to re-guard. */}
         {tuning && (
-          <div className={soundControl ? tuningFace.replace('max-h-[70dvh]', 'max-h-[40dvh]') : tuningFace}>
-            {/* The way back, at every width: on a phone this is the sheet's
-                header, on desktop the page-turn control. Leaving means
-                dropping the draft either way — for a new effect that is
-                deselecting it, for a revision it is abandoning the retune and
-                letting the committed values stand. */}
-            <div className="flex shrink-0 items-center justify-between border-b border-zinc-800/50 px-4 py-3">
+          <div className={tuningFace}>
+            <div className="flex shrink-0 gap-2 items-center justify-between border-b border-zinc-800/50 px-4 py-3">
               <button
                 type="button"
                 onClick={() => (editingIndex !== null ? onCancelEdit() : onShaderSelect(tuning.key))}
                 className="-ml-1 flex min-w-0 items-center gap-1 rounded py-0.5 pl-1 pr-2 text-sm font-medium text-zinc-200 transition-colors hover:text-white focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-violet-500"
               >
                 <ChevronLeft className="h-4 w-4 shrink-0 text-zinc-500" />
-                <span className="truncate">{tuning.effect.name}</span>
+                <span>Cancel</span>
               </button>
-              <div className="flex items-center gap-2">
+              <div className="flex min-w-0 items-center gap-2">
                 {/* Which of the two things this face is doing. Without it the
                     knobs look identical whether they will add a step or
                     revise one, and only the button at the foot says which. */}
+                <strong className="truncate text-sm text-zinc-200">{tuning.effect.name}</strong>
                 {editingIndex !== null && (
                   <span className="shrink-0 text-[10px] font-medium uppercase tracking-wide text-violet-300">
                     Step {editingIndex + 1}
@@ -388,7 +415,12 @@ export function EditorSidebar({
             <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
               <Card className="border-zinc-800/50 bg-zinc-900/20 backdrop-blur-sm">
                 <CardContent className="p-4">
-                  <ShaderControls soundControl={soundControl} effect={tuning.effect} values={values} onChange={onChange} />
+                  <ShaderControls
+                    soundControl={soundControl}
+                    effect={tuning.effect}
+                    values={values}
+                    onChange={onChange}
+                  />
                   {/* Every image slot the effect declares gets the shortcut
                       that bakes the current render into it — driven by the
                       declarations, so an effect with three slots gets three
@@ -423,8 +455,8 @@ export function EditorSidebar({
                   )}
                 </CardContent>
               </Card>
-              {appliedList}
             </div>
+            {appliedList && <div className="lf-layers px-3">{appliedList}</div>}
             {actionRow}
           </div>
         )}

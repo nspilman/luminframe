@@ -1,0 +1,433 @@
+/* The preview gets a stable share of the viewport. Only the current tool scrolls. */
+.lf-editor {
+  height: 100vh;
+  height: 100dvh;
+  min-height: 0;
+  overflow: hidden;
+  color: #eeeef4;
+}
+.lf-editor > header {
+  padding: 9px 16px;
+  background: #101014;
+  flex: none;
+}
+.lf-editor > header > div {
+  max-width: none;
+}
+.lf-editor .lf-body {
+  overflow: hidden;
+}
+.lf-stage {
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+.lf-sidebar {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: none;
+  width: clamp(304px, 26vw, 386px);
+  border-right-width: 1px;
+}
+.lf-sidebar .lf-layers {
+  max-height: 27%;
+  flex-shrink: 0;
+  overflow: auto;
+  padding-block: 6px;
+  border-top: 1px solid #282833;
+}
+.lf-layer-action {
+  display: grid;
+  place-items: center;
+  min-width: 28px;
+  min-height: 32px;
+}
+.lf-sidebar ol li {
+  gap: 3px;
+  padding-inline: 2px;
+}
+.lf-sidebar ol li button.truncate {
+  min-width: 0;
+}
+.project-row,
+.lf-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  padding: 6px 12px;
+  background: #141419;
+  border-bottom: 1px solid #292932;
+  font-size: 13px;
+}
+.project-row button,
+.lf-panel button,
+.lf-notice button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 10px;
+  color: #e5e5ee;
+  border-radius: 7px;
+  min-height: 34px;
+}
+.project-row button:hover,
+.lf-panel button:hover,
+.lf-notice button:hover {
+  background: #32323c;
+}
+.lf-panel button,
+.lf-tools button {
+  background: #24242d;
+}
+.lf-panel button:disabled,
+.project-row button:disabled {
+  opacity: 0.45;
+}
+.project-row .primary,
+.lf-panel .primary {
+  background: #6842cc;
+  color: white;
+}
+.lf-panel .primary:hover,
+.project-row .primary:hover {
+  background: #7e54ed;
+}
+.lf-tools {
+  border: 0;
+  justify-content: center;
+  background: #09090b;
+  border-top: 1px solid #202026;
+}
+.lf-tools button {
+  font-size: 12px;
+}
+.lf-tools button svg {
+  margin: 0;
+}
+.lf-tools button {
+  gap: 6px;
+}
+.lf-families {
+  overflow-x: auto;
+  white-space: nowrap;
+  padding: 3px;
+  scrollbar-width: thin;
+  flex: none;
+}
+.lf-families button {
+  color: #babac8;
+  min-height: 29px;
+}
+.lf-sidebar .lf-actions {
+  padding: 6px 12px max(6px, env(safe-area-inset-bottom));
+}
+.lf-sidebar ol li {
+  padding-block: 2px;
+}
+.lf-library .lf-catalog {
+  padding: 8px;
+}
+.lf-library .lf-choices {
+  overscroll-behavior: contain;
+}
+.lf-library input::placeholder {
+  color: #a1a1aa;
+}
+.lf-notice {
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: 96%;
+  z-index: 35;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: #24232d;
+  border: 1px solid #514b69;
+  padding: 6px 12px;
+  border-radius: 10px;
+  font-size: 13px;
+}
+.lf-shade {
+  position: fixed;
+  inset: 0;
+  background: #030307b8;
+  z-index: 120;
+  display: grid;
+  place-items: center;
+  padding: 12px;
+}
+.lf-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  background: #16161e;
+  color: #eeeef4;
+  border: 1px solid #383846;
+  border-radius: 16px;
+  padding: 20px;
+  width: min(490px, 94vw);
+  max-height: 90dvh;
+  overflow: auto;
+  font-size: 14px;
+}
+.lf-panel h2 {
+  font-size: 20px;
+  font-weight: 600;
+}
+.lf-panel h3 {
+  font-weight: 600;
+  padding-top: 16px;
+  border-top: 1px solid #383846;
+}
+.lf-panel input {
+  display: block;
+  padding: 10px;
+  background: #0c0c12;
+  margin-top: 6px;
+  border: 1px solid #383846;
+  border-radius: 6px;
+  max-width: 100%;
+}
+.lf-panel small,
+.lf-panel p:not([role='alert']) {
+  color: #b9b9c9;
+  line-height: 1.6;
+}
+.lf-panel button {
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+[data-modal-root] form:has(#bsky-handle) {
+  position: relative;
+  max-width: 100%;
+}
+.lf-editor .lf-sound {
+  background: #121219;
+  z-index: 24;
+}
+.lf-editor .lf-sound-transport {
+  padding: 6px 16px;
+  min-height: 46px;
+}
+.lf-editor .lf-sound-picker {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  z-index: 2;
+  background: #1e1d28;
+  border: 1px solid #424054;
+  width: min(100%, 470px);
+  padding: 16px;
+  max-height: 52dvh;
+  overflow: auto;
+  border-radius: 0 0 12px 12px;
+  box-shadow: 0 18px 48px #0009;
+}
+.lf-editor .lf-sound-picker p,
+.lf-editor .lf-sound-picker form > label,
+.lf-editor .lf-sound-connection p,
+.lf-editor .lf-sound-foot,
+.lf-editor .lf-sound-connection {
+  font-size: 12px;
+  color: #c3c2d3;
+}
+.lf-editor .lf-sound-foot {
+  gap: 6px;
+  padding-bottom: 7px;
+}
+.lf-editor .lf-sound-diagnostics {
+  max-height: 45dvh;
+  overflow: auto;
+}
+.lf-editor .lf-sound-diagnostics,
+.lf-editor .lf-sound-results strong {
+  font-size: 13px;
+}
+.lf-editor .lf-sound-features button {
+  min-height: 32px;
+}
+.lf-editor :focus-visible,
+.lf-panel :focus-visible {
+  outline: 2px solid #cbb7ff;
+  outline-offset: 2px;
+}
+@media (max-width: 767px) {
+  .lf-editor > header {
+    padding: 5px 8px;
+  }
+  .lf-editor > header > div {
+    flex-wrap: nowrap;
+    gap: 4px;
+  }
+  .lf-editor > header > div > div:first-child,
+  .lf-editor > header nav > a,
+  .lf-editor > header nav > div:last-child > span {
+    display: none;
+  }
+  .lf-editor > header nav {
+    width: 100%;
+    justify-content: space-between;
+    gap: 3px;
+    flex-wrap: nowrap;
+  }
+  .lf-editor > header nav > div {
+    gap: 0;
+  }
+  .lf-editor > header nav > div > a,
+  .lf-editor > header nav button {
+    font-size: 12px;
+    padding: 6px;
+  }
+  .lf-editor > header nav button {
+    white-space: nowrap;
+  }
+  .lf-sidebar {
+    order: 2;
+    width: 100%;
+    flex: 1;
+    overflow: hidden;
+    border-top: 1px solid #323240;
+  }
+  .lf-library {
+    flex: 1;
+    overflow: auto;
+    padding: 6px 10px;
+    overscroll-behavior: contain;
+  }
+  .lf-library h3 {
+    display: none;
+  }
+  .lf-library h3 + div {
+    margin: 0;
+  }
+  .lf-library .lf-choices {
+    max-height: none;
+    overflow: visible;
+  }
+  .lf-library .pointer-events-none.absolute.bottom-0 {
+    display: none;
+  }
+  .lf-library .lf-catalog > * + * {
+    margin-top: 4px;
+  }
+  .lf-sidebar .lf-layers {
+    max-height: 26%;
+    padding: 3px 12px;
+  }
+  .lf-layer-action {
+    min-width: 36px;
+    min-height: 36px;
+  }
+  .lf-stage.has-photo {
+    flex: 0 0 52%;
+    order: 1;
+  }
+  .lf-stage.has-photo:has(.lf-sound) {
+    flex-basis: 57%;
+  }
+  .lf-tools,
+  .project-row {
+    padding: 4px 6px;
+    gap: 3px;
+  }
+  .project-row button,
+  .lf-tools button {
+    font-size: 12px;
+    gap: 3px;
+    padding: 5px 7px;
+    white-space: nowrap;
+  }
+  .lf-editor .lf-sound-transport {
+    padding: 4px 10px;
+    min-height: 40px;
+  }
+  .lf-editor .lf-sound-foot {
+    font-size: 10px;
+    padding: 0 10px 5px;
+  }
+  .lf-editor .lf-sound-volume {
+    display: flex;
+  }
+  .lf-editor .lf-sound-volume input {
+    width: 42px;
+  }
+  .lf-editor .lf-sound-bands,
+  .lf-editor .lf-sound-analysis {
+    display: none;
+  }
+  .lf-editor .lf-sound-now strong {
+    max-width: 100%;
+  }
+  .lf-editor .lf-sound-picker {
+    max-height: 46dvh;
+  }
+}
+@media (max-width: 365px) {
+  .lf-editor > header nav > div > a,
+  .lf-editor > header nav button {
+    font-size: 11px;
+    padding: 4px;
+  }
+  .project-row button svg {
+    display: none;
+  }
+  .project-row button:first-child svg {
+    display: block;
+  }
+}
+@media (max-height: 520px) and (orientation: landscape) {
+  .lf-body {
+    flex-direction: row;
+  }
+  .lf-sidebar {
+    flex: 0 0 41%;
+    max-width: 315px;
+  }
+  .lf-stage.has-photo,
+  .lf-stage.has-photo:has(.lf-sound) {
+    flex: 1;
+  }
+  .lf-sidebar .lf-layers {
+    max-height: 17%;
+  }
+}
+.lf-viewer {
+  height: calc(100dvh - 78px);
+}
+.lf-viewer:fullscreen {
+  height: 100dvh;
+}
+.lf-viewer .lf-sound-volume {
+  display: flex;
+}
+.lf-viewer .lf-sound-diagnostics {
+  top: auto;
+  bottom: 24px;
+}
+
+.lf-stage:fullscreen .project-row {
+  display: none;
+}
+
+/* A focused layer must never scroll the entire stage. Clip overflow at the
+   workspace boundary and contain positioned descendants in the scrolling list. */
+.lf-editor,
+.lf-editor .lf-body,
+.lf-editor .lf-sidebar {
+  overflow: clip;
+}
+@media (min-width: 768px) {
+  .lf-choices {
+    position: relative;
+    contain: paint;
+  }
+}

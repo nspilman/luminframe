@@ -21,24 +21,42 @@ import { useUrlParamAction } from './useUrlParamAction'
 export function useApplyRecipe(
   applyRecipe: (steps: HydratedStep[]) => void,
   registry: EffectRegistry,
-  registryReady: boolean
+  registryReady: boolean,
+  notify: (s: string) => void,
+  hasDraft: boolean
 ): void {
   useUrlParamAction(
     RECIPE_PARAM,
     async (uri) => {
       const view = await fetchImageByUri(uri)
-      if (!view?.recipe) return []
-      const { unresolved } = await resolveForeignEffects(
+      if (!view?.recipe) return { steps: [], missing: ['recipe'] }
+      await resolveForeignEffects(
         view.recipe.map((s) => s.type),
         registry
       )
-      for (const u of unresolved) {
-        console.warn(`Recipe step ${u.key} won't apply:`, u.reasons)
+      const all = registryWithForeign(registry)
+      return {
+        steps: hydrateRecipe(view.recipe, all),
+        missing: view.recipe.filter((s) => !all[s.type]).map((s) => s.type),
       }
-      return hydrateRecipe(view.recipe, registryWithForeign(registry))
     },
-    (steps) => {
-      if (steps.length > 0) applyRecipe(steps)
+    ({ steps, missing }) => {
+      if (!steps.length) {
+        notify('No usable steps. Try this look again in Gallery.')
+        return
+      }
+      if (
+        missing.length &&
+        !window.confirm(
+          'Unavailable steps: ' +
+            missing.join(', ') +
+            '. Use the remaining steps? Cancel to keep your current look.'
+        )
+      )
+        return
+      if (hasDraft && !window.confirm('Replace this preview and the applied stack with the gallery look?'))
+        return
+      applyRecipe(steps)
     },
     registryReady
   )

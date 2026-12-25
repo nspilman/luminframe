@@ -1,17 +1,18 @@
-import { SoundRouting } from '@/domain/audio/SoundBinding';
-import { Image } from './Image';
-import { EffectKey, ShaderInputVars } from '@/types/shader';
+import type { StrongRef } from '@/types/atproto'
+import { SoundRouting } from '@/domain/audio/SoundBinding'
+import { Image } from './Image'
+import { EffectKey, ShaderInputVars } from '@/types/shader'
 
 /**
  * A single effect committed into an edit: its type and the parameter values it
  * was committed with. Immutable — operations on the pipeline return new values.
  */
 export interface AppliedEffect {
-  readonly type: EffectKey;
-  readonly params: ShaderInputVars;
+  readonly type: EffectKey
+  readonly params: ShaderInputVars
   /** Muted: the effect keeps its place and params but is skipped when rendering. */
-  readonly hidden?: boolean;
-  readonly sound?: SoundRouting;
+  readonly hidden?: boolean
+  readonly sound?: SoundRouting
 }
 
 /**
@@ -20,36 +21,33 @@ export interface AppliedEffect {
  * before/after are all views onto this one structure rather than separate
  * features — which is why the edit is modelled as a pipeline.
  *
- * `source` is borrowed, not owned. The editor keeps the photo in its own state
- * and anchors a pipeline to it with `withSource` at render time, because the
- * pipeline lives inside the undo history: were the photo held here, an undo
- * would swap the user's photo out from under them. So instances the editor
- * *stores* have a null source, and the one it *renders* carries it.
- *
+ * A photo and its provenance travel together through history.
  * Every operation returns a new EditPipeline; instances are never mutated.
  */
 export class EditPipeline {
   private constructor(
     public readonly source: Image | null,
-    public readonly effects: readonly AppliedEffect[]
+    public readonly effects: readonly AppliedEffect[],
+    public readonly remixOf: StrongRef | null = null
   ) {}
 
   /** An edit with no source and no committed effects. */
   static empty(): EditPipeline {
-    return new EditPipeline(null, []);
+    return new EditPipeline(null, [])
   }
 
   /** The same edit anchored to a (new) source image. */
-  withSource(source: Image): EditPipeline {
-    return new EditPipeline(source, this.effects);
+  withSource(source: Image, remixOf: StrongRef | null = null): EditPipeline {
+    return new EditPipeline(source, this.effects, remixOf)
   }
 
   /** Commit an effect on top of the pipeline. */
   append(type: EffectKey, params: ShaderInputVars, hidden?: boolean, sound?: SoundRouting): EditPipeline {
-    return new EditPipeline(this.source, [
-      ...this.effects,
-      { type, params, ...(hidden ? { hidden } : {}), ...(sound ? { sound } : {}) },
-    ]);
+    return new EditPipeline(
+      this.source,
+      [...this.effects, { type, params, ...(hidden ? { hidden } : {}), ...(sound ? { sound } : {}) }],
+      this.remixOf
+    )
   }
 
   /**
@@ -63,12 +61,15 @@ export class EditPipeline {
    */
   replaceAt(index: number, params: ShaderInputVars, sound?: SoundRouting): EditPipeline {
     if (index < 0 || index >= this.effects.length) {
-      return this;
+      return this
     }
     return new EditPipeline(
       this.source,
-      this.effects.map((e, i) => (i === index ? { type: e.type, params, ...((sound ?? e.sound) ? { sound: sound ?? e.sound } : {}) } : e))
-    );
+      this.effects.map((e, i) =>
+        i === index ? { type: e.type, params, ...((sound ?? e.sound) ? { sound: sound ?? e.sound } : {}) } : e
+      ),
+      this.remixOf
+    )
   }
 
   /**
@@ -78,22 +79,25 @@ export class EditPipeline {
    */
   toggleHiddenAt(index: number): EditPipeline {
     if (index < 0 || index >= this.effects.length) {
-      return this;
+      return this
     }
     return new EditPipeline(
       this.source,
-      this.effects.map((e, i) =>
-        i === index ? { ...e, hidden: !e.hidden } : e
-      )
-    );
+      this.effects.map((e, i) => (i === index ? { ...e, hidden: !e.hidden } : e)),
+      this.remixOf
+    )
   }
 
   /** Drop the effect at `index`. An out-of-range index is a no-op. */
   removeAt(index: number): EditPipeline {
     if (index < 0 || index >= this.effects.length) {
-      return this;
+      return this
     }
-    return new EditPipeline(this.source, this.effects.filter((_, i) => i !== index));
+    return new EditPipeline(
+      this.source,
+      this.effects.filter((_, i) => i !== index),
+      this.remixOf
+    )
   }
 
   /**
@@ -102,13 +106,13 @@ export class EditPipeline {
    * out-of-range index is a no-op.
    */
   move(from: number, to: number): EditPipeline {
-    const last = this.effects.length - 1;
+    const last = this.effects.length - 1
     if (from < 0 || from > last || to < 0 || to > last || from === to) {
-      return this;
+      return this
     }
-    const next = [...this.effects];
-    const [moved] = next.splice(from, 1);
-    next.splice(to, 0, moved);
-    return new EditPipeline(this.source, next);
+    const next = [...this.effects]
+    const [moved] = next.splice(from, 1)
+    next.splice(to, 0, moved)
+    return new EditPipeline(this.source, next, this.remixOf)
   }
 }

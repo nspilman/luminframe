@@ -24,7 +24,10 @@ export function useDraftEffects(): CustomEffectEntry[] {
   }, [])
 
   const toRecord = useCallback(
-    (d: StoredDraft) => ({ uri: draftKey(d.slug), value: buildEffectRecord(defFromDraft(d), d.updatedAt) }),
+    (d: StoredDraft) => ({
+      uri: draftKey(d.id ?? d.slug),
+      value: buildEffectRecord(defFromDraft(d), d.updatedAt),
+    }),
     []
   )
 

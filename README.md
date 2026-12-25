@@ -12,8 +12,7 @@ Choose **Image** for photo editing or **Music** (`/music`) for sound-driven anim
 Load a photo or use **Try a sample**, then search plyr.fm for a public song. Enable **Let sound move Amount** on Chromatic Aberration,
 or choose a numeric target on another effect. **Hits** and **Low hits** use
 **Essentia.js 0.1.3 / SuperFlux**; Energy and frequency bands remain continuous meters.
-**Add sound mapping** connects another numeric parameter on the same effect to its
-own audio source. For example, Low hits can move Amount while Highs moves Strength.
+Enable movement beside a second parameter to connect it to its own audio source. For example, Low hits can move Amount while Highs moves Strength.
 Each parameter has one mapping, with independent direction, peak, and gesture.
 Choose a direction and **Peak** value; the authored slider remains the resting value.
 For Hits and Low hits, open **Shape the movement** for independent attack, hold,
@@ -21,21 +20,21 @@ decay, and curve controls, or start with Snap, Bloom, or Drift. The curve previe
 follows the same gesture as the effect. Each new hit restarts it. Apply keeps the
 connection; existing saved responses retain their previous behavior until edited.
 
-**Hits → Transient sensitivity** adjusts detection from 0.25× to 4× (1× is the
+**Listening settings → All Hits** adjusts detection from 0.25× to 4× (1× is the
 original calibration). Higher values catch subtler attacks. This saved listening
 preference is shared by all Hits connections; Low hits retains its calibration.
 Changes reanalyze after 400 ms without further adjustment while playback continues.
 
-In Music, name your work and choose **Save composition**. Music records contain the
-reusable effect stack, active draft, sound mappings, and selected plyr song, but no
-embedded image. **Open saved** applies one to the image already in the workspace;
-**Save a copy** creates another composition. **Export backup**
-and **Import backup** provide portable JSON files; browser storage is local and
-can be cleared. Saved songs wait for **Play**. Image exports do not
-include music modulation. **Publish to PDS** writes the song reference and
-image-free effect palette to your authenticated repo as a `com.luminframe.visualizer`
-record; it never uploads audio. See [composition architecture](docs/compositions.md)
-for the persistence boundary and current limits.
+In either mode, **Save project** keeps an editable copy in this browser, including
+photos, hidden layers, the pending edit, movement and a reference to the song.
+Use **Projects** to name it, save a copy, start over, or move a backup between
+browsers. **Export look without photos** makes a preset for another image.
+Opening a project leaves playback paused until you press **Play**.
+
+**Download** and **Publish image** use the resting effect settings.
+**Share visualizer** publishes the unfiltered photo along with the visible
+effects and song reference. Anyone with the link can open the player.
+Audio stays on plyr.fm. See [composition architecture](docs/compositions.md).
 
 Detection runs locally in a cancellable Web Worker, separate from drawing. The song is
 fetched for analysis and decoded to 44.1 kHz by Web Audio; eight-second sections with
@@ -57,7 +56,7 @@ For native signal calibration, open `/tests/browser/sound-analysis.html` on the 
 server and click **Run audio checks**. This harness is not included in production.
 
 Listening settings include sensitivity, reduced motion, and raw input diagnostics.
-Downloads and published edits use resting parameter values and existing shader animation;
+Downloads and published images use resting parameter values and existing shader animation, and
 **they do not include the music or live sound modulation**. No microphone capture,
 new renderer, or audio upload is introduced by sound mode.
 

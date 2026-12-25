@@ -18,7 +18,7 @@ export async function urlToFile(url: string, name = 'image'): Promise<File | nul
     const res = await fetch(url)
     if (!res.ok) return null
     const blob = await res.blob()
-    const type = blob.type || 'image/png'
+    const type = !blob.type || blob.type === 'application/octet-stream' ? 'image/png' : blob.type
     return new File([blob], `${name}.${extFor(type)}`, { type })
   } catch {
     return null

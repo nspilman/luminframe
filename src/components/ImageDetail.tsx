@@ -1,7 +1,23 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { ExternalLink, Calendar, Wand2, Trash2, Maximize2, GitBranch, Sparkles, Share2, Link2, Download, Check } from 'lucide-react'
-import { LuminframeImageView, parseAtUri, LUMINFRAME_COLLECTION } from '@/infrastructure/atproto/luminframeFeed'
+import {
+  ExternalLink,
+  Calendar,
+  Wand2,
+  Trash2,
+  Maximize2,
+  GitBranch,
+  Sparkles,
+  Share2,
+  Link2,
+  Download,
+  Check,
+} from 'lucide-react'
+import {
+  LuminframeImageView,
+  parseAtUri,
+  LUMINFRAME_COLLECTION,
+} from '@/infrastructure/atproto/luminframeFeed'
 import { formatDate, bskyProfileUrl, pdslsUrl } from '@/lib/luminframeImagePresentation'
 import { editorRemixPath, editorApplyRecipePath, imagePagePath } from '@/lib/galleryRoute'
 import { blueskyComposeUrl } from '@/lib/publishUrls'
@@ -169,7 +185,7 @@ export function ImageDetail({ image, canDelete, onDelete, permalinkTo }: ImageDe
             className="inline-flex items-center justify-center gap-2 rounded-lg bg-violet-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-violet-500"
           >
             <Wand2 className="h-4 w-4" />
-            Open in editor
+            Use this picture with my effects
           </Link>
 
           {image.recipe && image.recipe.length > 0 && (
@@ -178,7 +194,7 @@ export function ImageDetail({ image, canDelete, onDelete, permalinkTo }: ImageDe
               className="inline-flex items-center justify-center gap-2 rounded-lg border border-violet-500/40 px-4 py-2 text-sm font-medium text-violet-200 transition-colors hover:bg-violet-500/10"
             >
               <Sparkles className="h-4 w-4" />
-              Apply this recipe
+              Replace my effects with this look
             </Link>
           )}
 
@@ -220,13 +236,21 @@ export function ImageDetail({ image, canDelete, onDelete, permalinkTo }: ImageDe
               </button>
             )}
             <button type="button" onClick={copyLink} className={SHARE_ITEM_CLASS}>
-              {copied ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Link2 className="h-3.5 w-3.5" />}
+              {copied ? (
+                <Check className="h-3.5 w-3.5 text-emerald-400" />
+              ) : (
+                <Link2 className="h-3.5 w-3.5" />
+              )}
               {copied ? 'Copied' : 'Copy link'}
             </button>
             {mediaUrl && (
               <button
                 type="button"
-                onClick={() => downloadMedia(mediaUrl, image.title || image.rkey).catch((err) => console.error('Download failed:', err))}
+                onClick={() =>
+                  downloadMedia(mediaUrl, image.title || image.rkey).catch((err) =>
+                    console.error('Download failed:', err)
+                  )
+                }
                 className={SHARE_ITEM_CLASS}
               >
                 <Download className="h-3.5 w-3.5" />
@@ -253,7 +277,9 @@ export function ImageDetail({ image, canDelete, onDelete, permalinkTo }: ImageDe
                 </span>
               ) : confirming ? (
                 <div className="space-y-2">
-                  <p className="text-xs text-zinc-400">Delete this image from your PDS? This can’t be undone.</p>
+                  <p className="text-xs text-zinc-400">
+                    Delete this image from your PDS? This can’t be undone.
+                  </p>
                   <div className="flex gap-2">
                     <button
                       type="button"

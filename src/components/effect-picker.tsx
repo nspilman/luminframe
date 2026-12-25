@@ -2,7 +2,56 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { EffectKey, EffectRegistry, registeredShaders, ShaderType } from '@/types/shader'
-import { Wand2, Grid, SplitSquareHorizontal, Circle, Waves, Flower2, Zap, Sparkles, Cloud, PaintBucket, ImagePlus, Move, Palette, Contrast, Lightbulb, PaintRollerIcon, Aperture, Film, PenTool, Droplets, Coffee, Blend, Sunrise, Sun, Flame, Sunset, Glasses, Orbit, ScanLine, Tornado, Grip, LayoutGrid, Tv, Pencil, Droplet, Gem, Layers, Infinity, Type, Search, X, ChevronDown, ChevronRight, Play, FlaskConical, SunMedium, Thermometer, Rainbow } from 'lucide-react'
+import {
+  Wand2,
+  Grid,
+  SplitSquareHorizontal,
+  Circle,
+  Waves,
+  Flower2,
+  Zap,
+  Sparkles,
+  Cloud,
+  PaintBucket,
+  ImagePlus,
+  Move,
+  Palette,
+  Contrast,
+  Lightbulb,
+  PaintRollerIcon,
+  Aperture,
+  Film,
+  PenTool,
+  Droplets,
+  Coffee,
+  Blend,
+  Sunrise,
+  Sun,
+  Flame,
+  Sunset,
+  Glasses,
+  Orbit,
+  ScanLine,
+  Tornado,
+  Grip,
+  LayoutGrid,
+  Tv,
+  Pencil,
+  Droplet,
+  Gem,
+  Layers,
+  Infinity,
+  Type,
+  Search,
+  X,
+  ChevronDown,
+  ChevronRight,
+  Play,
+  FlaskConical,
+  SunMedium,
+  Thermometer,
+  Rainbow,
+} from 'lucide-react'
 import { Card, CardContent } from './ui/card'
 import { motionOf, EffectMotion } from '@/lib/shaders/animation'
 import { blurbOf } from '@/lib/shaders/catalog'
@@ -12,7 +61,12 @@ import { Image } from '@/domain/models/Image'
 import { useEffectThumbnails } from '@/hooks/useEffectThumbnails'
 import { CustomEffectEntry } from '@/hooks/useCustomEffects'
 import { NetworkEffectsState } from '@/hooks/useNetworkEffects'
-import { FollowedCollection, followCollection, unfollowCollection, useFollowedCollections } from '@/hooks/useFollowedCollections'
+import {
+  FollowedCollection,
+  followCollection,
+  unfollowCollection,
+  useFollowedCollections,
+} from '@/hooks/useFollowedCollections'
 import { NetworkCollectionsState, useNetworkCollections } from '@/hooks/useNetworkCollections'
 import { parseAtUri } from '@/infrastructure/atproto/luminframeFeed'
 
@@ -105,6 +159,7 @@ type EffectPickerProps = {
   registry: EffectRegistry
   /** How the canon library arrived — 'failed' is the state the picker must explain. */
   officialStatus: 'idle' | 'snapshot' | 'loaded' | 'failed'
+  stack: readonly import('@/domain/models/EditPipeline').AppliedEffect[]
   source: Image | null
 }
 
@@ -154,15 +209,11 @@ function NetworkSectionNote({
   if (shown > 0) {
     // Say plainly when the fan-out was capped. A short list that looks complete
     // is worse than a short list that admits what it left out.
-    return state.unreadRepos > 0 ? (
-      <p className={note}>{state.unreadRepos} more authors not read</p>
-    ) : null
+    return state.unreadRepos > 0 ? <p className={note}>{state.unreadRepos} more authors not read</p> : null
   }
   return (
     <p className={note}>
-      {query.trim() !== ''
-        ? `Nothing here matches “${query}”`
-        : 'Nobody else has published an effect yet.'}
+      {query.trim() !== '' ? `Nothing here matches “${query}”` : 'Nobody else has published an effect yet.'}
     </p>
   )
 }
@@ -194,9 +245,7 @@ function CollectionRow({
         type="button"
         onClick={onAction}
         className={`shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-violet-500 ${
-          action === 'Follow'
-            ? 'text-violet-400 hover:text-violet-300'
-            : 'text-zinc-500 hover:text-zinc-200'
+          action === 'Follow' ? 'text-violet-400 hover:text-violet-300' : 'text-zinc-500 hover:text-zinc-200'
         }`}
       >
         {action}
@@ -303,7 +352,7 @@ function rowFor(
         ? entry.description
           ? `@${handle} · ${entry.description}`
           : `@${handle}`
-        : entry.description ?? 'Your custom effect',
+        : (entry.description ?? 'Your custom effect'),
       icon: <FlaskConical className="h-5 w-5" />,
       motion: motionOf(entry.effect),
     }
@@ -319,7 +368,17 @@ function rowFor(
  * effect. Order and grouping come from the curated catalog, so adding an effect
  * there places it here automatically.
  */
-export function EffectPicker({ selectedShader, onShaderSelect, recentShaders, customEffects, networkEffects, registry, officialStatus, source }: EffectPickerProps) {
+export function EffectPicker({
+  selectedShader,
+  onShaderSelect,
+  recentShaders,
+  customEffects,
+  networkEffects,
+  registry,
+  officialStatus,
+  stack,
+  source,
+}: EffectPickerProps) {
   // You are on the network too, so your own effects come back in its listing.
   // They already have a Yours section; showing them twice would make the
   // network look like it is mostly you.
@@ -365,14 +424,13 @@ export function EffectPicker({ selectedShader, onShaderSelect, recentShaders, cu
   // hear about it.
   const thumbShaderMap = useMemo(
     () => ({
+      ...Object.fromEntries(registeredShaders.filter((k) => k in registry).map((k) => [k, registry[k]])),
       ...Object.fromEntries(
-        registeredShaders.filter((k) => k in registry).map((k) => [k, registry[k]])
+        [...customEffects, ...networkOnly, ...followedEntries].map((e) => [e.key, e.effect])
       ),
-      ...Object.fromEntries([...customEffects, ...networkOnly, ...followedEntries].map((e) => [e.key, e.effect])),
     }),
     [registry, customEffects, networkOnly, followedEntries]
   )
-  const thumbnails = useEffectThumbnails(source, thumbShaderMap)
 
   // Type-to-filter: narrows the families as the query is typed. Empty query
   // shows the full catalog, so search overlays browsing rather than replacing it.
@@ -383,12 +441,8 @@ export function EffectPicker({ selectedShader, onShaderSelect, recentShaders, cu
   // searched by the same rule (name or blurb), with name and blurb coming from
   // the record rather than the catalog.
   const yoursSection = useMemo<PickerSection[]>(() => {
-    const matches = customEffects.filter((e) =>
-      textMatchesQuery(query, e.effect.name, e.description ?? '')
-    )
-    return matches.length > 0
-      ? [{ id: 'yours', label: 'Yours', effects: matches.map((e) => e.key) }]
-      : []
+    const matches = customEffects.filter((e) => textMatchesQuery(query, e.effect.name, e.description ?? ''))
+    return matches.length > 0 ? [{ id: 'yours', label: 'Yours', effects: matches.map((e) => e.key) }] : []
   }, [customEffects, query])
 
   // Everyone else's effects, in a section that is always present — it is how
@@ -397,9 +451,7 @@ export function EffectPicker({ selectedShader, onShaderSelect, recentShaders, cu
   // there is simply nothing here to match, which is honest: a search cannot
   // promise to cover records nobody has fetched.
   const networkSection = useMemo<PickerSection[]>(() => {
-    const matches = networkOnly.filter((e) =>
-      textMatchesQuery(query, e.effect.name, e.description ?? '')
-    )
+    const matches = networkOnly.filter((e) => textMatchesQuery(query, e.effect.name, e.description ?? ''))
     return [{ id: NETWORK_SECTION, label: 'From the network', effects: matches.map((e) => e.key) }]
   }, [networkOnly, query])
 
@@ -410,15 +462,15 @@ export function EffectPicker({ selectedShader, onShaderSelect, recentShaders, cu
   const followedSections = useMemo<PickerSection[]>(
     () =>
       followed.collections.flatMap((c) => {
-        const matches = c.entries.filter((e) =>
-          textMatchesQuery(query, e.effect.name, e.description ?? '')
-        )
+        const matches = c.entries.filter((e) => textMatchesQuery(query, e.effect.name, e.description ?? ''))
         return matches.length > 0
-          ? [{
-              id: c.uri,
-              label: c.curatorHandle ? `${c.name} · @${c.curatorHandle}` : c.name,
-              effects: matches.map((e) => e.key),
-            }]
+          ? [
+              {
+                id: c.uri,
+                label: c.curatorHandle ? `${c.name} · @${c.curatorHandle}` : c.name,
+                effects: matches.map((e) => e.key),
+              },
+            ]
           : []
       }),
     [followed.collections, query]
@@ -427,10 +479,7 @@ export function EffectPicker({ selectedShader, onShaderSelect, recentShaders, cu
   // The management section is browse-mode furniture, not a search domain —
   // a search filters effects, and these rows aren't effects.
   const collectionsSection = useMemo<PickerSection[]>(
-    () =>
-      query.trim() === ''
-        ? [{ id: COLLECTIONS_SECTION, label: 'Collections', effects: [] }]
-        : [],
+    () => (query.trim() === '' ? [{ id: COLLECTIONS_SECTION, label: 'Collections', effects: [] }] : []),
     [query]
   )
 
@@ -443,7 +492,14 @@ export function EffectPicker({ selectedShader, onShaderSelect, recentShaders, cu
   // hand. During a search the results stand alone; recents would only be noise.
   const sections = useMemo<PickerSection[]>(() => {
     if (query.trim() === '' && recentShaders.length > 0) {
-      return [{ id: 'recent', label: 'Recent', effects: recentShaders }, ...yoursSection, ...families, ...followedSections, ...networkSection, ...collectionsSection]
+      return [
+        { id: 'recent', label: 'Recent', effects: recentShaders },
+        ...yoursSection,
+        ...families,
+        ...followedSections,
+        ...networkSection,
+        ...collectionsSection,
+      ]
     }
     return [...yoursSection, ...families, ...followedSections, ...networkSection, ...collectionsSection]
   }, [query, recentShaders, yoursSection, families, followedSections, networkSection, collectionsSection])
@@ -465,6 +521,7 @@ export function EffectPicker({ selectedShader, onShaderSelect, recentShaders, cu
   // of family chips that jump the list to their section (expanding it if the
   // user had folded it — a jump must never land on a closed door).
   const listRef = useRef<HTMLDivElement>(null)
+  const thumbnails = useEffectThumbnails(source, thumbShaderMap, stack, listRef, sections, collapsed)
   const sectionRefs = useRef<Record<string, HTMLDivElement | null>>({})
   // The jump is two renders: expand the family, then scroll to it. Holding the
   // destination in state and scrolling from an effect ties the scroll to the
@@ -503,6 +560,7 @@ export function EffectPicker({ selectedShader, onShaderSelect, recentShaders, cu
   const searchRef = useRef<HTMLInputElement>(null)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (document.querySelector('[aria-modal=true]') || !searchRef.current?.getClientRects().length) return
       const el = document.activeElement as HTMLElement | null
       const typing =
         el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || !!el?.isContentEditable
@@ -526,7 +584,7 @@ export function EffectPicker({ selectedShader, onShaderSelect, recentShaders, cu
     <div className={`space-y-3 ${fillColumn}`}>
       <h3 className="text-sm font-medium text-zinc-400">Effects</h3>
       <Card className={`border-zinc-800/50 bg-zinc-900/20 backdrop-blur-sm ${fillColumn}`}>
-        <CardContent className={`space-y-3 p-3 ${fillColumn}`}>
+        <CardContent className={`lf-catalog space-y-3 p-3 ${fillColumn}`}>
           {/* The one state that needs explaining: a first visit with no cached
               library and no network. Every catalog tile is missing, and an
               unexplained empty picker reads as a broken app. Gated on the
@@ -574,7 +632,7 @@ export function EffectPicker({ selectedShader, onShaderSelect, recentShaders, cu
               its section. Hidden while searching — the filtered list is short
               and the chips would only restate it. */}
           {!isSearching && (
-            <div className="flex flex-wrap gap-1">
+            <div className="lf-families flex gap-1">
               {sections.map((family) => (
                 <button
                   key={family.id}
@@ -593,87 +651,96 @@ export function EffectPicker({ selectedShader, onShaderSelect, recentShaders, cu
               message over the whole list used to swallow that invitation at
               exactly the moment it was the only thing that could help. */}
           <div className={`relative ${fillColumn}`}>
-          <div
-            ref={listRef}
-            onScroll={measureMoreBelow}
-            className="max-h-[420px] space-y-3 overflow-y-auto pr-1 md:max-h-none md:min-h-0 md:flex-1"
-          >
-            {sections.map((family) => {
-              const isCollapsed = !isSearching && collapsed.includes(family.id)
-              return (
-              <div
-                key={family.id}
-                ref={(el) => (sectionRefs.current[family.id] = el)}
-                className="space-y-2 scroll-mt-1"
-              >
-                <button
-                  type="button"
-                  onClick={() => toggleFamily(family.id)}
-                  aria-expanded={!isCollapsed}
-                  className="flex w-full items-center gap-1 rounded text-[11px] font-medium uppercase tracking-wide text-zinc-500 transition-colors hover:text-zinc-300 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-violet-500"
-                >
-                  {isCollapsed ? <ChevronRight className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
-                  {family.label}
-                </button>
-                {!isCollapsed && family.id === NETWORK_SECTION && (
-                  <NetworkSectionNote state={networkEffects} shown={family.effects.length} query={query} />
-                )}
-                {!isCollapsed && family.id === COLLECTIONS_SECTION && (
-                  <CollectionsSectionNote followed={followed.collections} browse={browseCollections} />
-                )}
-                {!isCollapsed && (
-                <div className="space-y-1">
-                  {family.effects.map((shader) => {
-                    const row = rowFor(shader, registry, customByKey, attributedKeys, bylineHandles)
-                    if (!row) return null
-                    const thumb = thumbnails?.[shader]
-                    const isSelected = selectedShader === shader
-                    return (
-                      <button
-                        key={shader}
-                        type="button"
-                        onClick={() => onShaderSelect(shader)}
-                        aria-pressed={isSelected}
-                        className={`group flex w-full items-center gap-2.5 rounded-lg border p-1.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-violet-500 ${
-                          isSelected
-                            ? 'border-violet-500 ring-1 ring-violet-500'
-                            : 'border-zinc-800/60 hover:border-zinc-600'
-                        }`}
-                      >
-                        <span className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded bg-black/30">
-                          {thumb ? (
-                            <img src={thumb} alt="" className="h-full w-full object-cover" />
-                          ) : (
-                            <span className="text-zinc-500">{row.icon}</span>
-                          )}
-                        </span>
-                        <span className="min-w-0 flex-1">
-                          <span
-                            className={`block truncate text-xs font-medium leading-tight ${
-                              isSelected ? 'text-white' : 'text-zinc-200'
-                            }`}
-                          >
-                            {row.name}
-                          </span>
-                          <span className="block truncate text-[10px] leading-tight text-zinc-500">
-                            {row.blurb}
-                          </span>
-                        </span>
-                        <MotionBadge motion={row.motion} />
-                      </button>
-                    )
-                  })}
-                </div>
-                )}
-              </div>
-              )
-            })}
-          </div>
-          {/* The fold made visible: fades over the last rows while the catalog
+            <div
+              ref={listRef}
+              onScroll={measureMoreBelow}
+              className="lf-choices max-h-[420px] space-y-3 overflow-y-auto pr-1 md:max-h-none md:min-h-0 md:flex-1"
+            >
+              {sections.map((family) => {
+                const isCollapsed = !isSearching && collapsed.includes(family.id)
+                return (
+                  <div
+                    key={family.id}
+                    ref={(el) => (sectionRefs.current[family.id] = el)}
+                    className="space-y-2 scroll-mt-1"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => toggleFamily(family.id)}
+                      aria-expanded={!isCollapsed}
+                      className="flex w-full items-center gap-1 rounded text-[11px] font-medium uppercase tracking-wide text-zinc-500 transition-colors hover:text-zinc-300 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-violet-500"
+                    >
+                      {isCollapsed ? (
+                        <ChevronRight className="h-3 w-3" />
+                      ) : (
+                        <ChevronDown className="h-3 w-3" />
+                      )}
+                      {family.label}
+                    </button>
+                    {!isCollapsed && family.id === NETWORK_SECTION && (
+                      <NetworkSectionNote
+                        state={networkEffects}
+                        shown={family.effects.length}
+                        query={query}
+                      />
+                    )}
+                    {!isCollapsed && family.id === COLLECTIONS_SECTION && (
+                      <CollectionsSectionNote followed={followed.collections} browse={browseCollections} />
+                    )}
+                    {!isCollapsed && (
+                      <div className="space-y-1">
+                        {family.effects.map((shader) => {
+                          const row = rowFor(shader, registry, customByKey, attributedKeys, bylineHandles)
+                          if (!row) return null
+                          const thumb = thumbnails?.[shader]
+                          const isSelected = selectedShader === shader
+                          return (
+                            <button
+                              key={shader}
+                              data-effect-key={shader}
+                              type="button"
+                              onClick={() => onShaderSelect(shader)}
+                              aria-pressed={isSelected}
+                              className={`group flex w-full items-center gap-2.5 rounded-lg border p-1.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-violet-500 ${
+                                isSelected
+                                  ? 'border-violet-500 ring-1 ring-violet-500'
+                                  : 'border-zinc-800/60 hover:border-zinc-600'
+                              }`}
+                            >
+                              <span className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded bg-black/30">
+                                {thumb ? (
+                                  <img src={thumb} alt="" className="h-full w-full object-cover" />
+                                ) : (
+                                  <span className="text-zinc-500">{row.icon}</span>
+                                )}
+                              </span>
+                              <span className="min-w-0 flex-1">
+                                <span
+                                  className={`block truncate text-xs font-medium leading-tight ${
+                                    isSelected ? 'text-white' : 'text-zinc-200'
+                                  }`}
+                                >
+                                  {row.name}
+                                </span>
+                                <span className="block truncate text-[10px] leading-tight text-zinc-500">
+                                  {row.blurb}
+                                </span>
+                              </span>
+                              <MotionBadge motion={row.motion} />
+                            </button>
+                          )
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+            {/* The fold made visible: fades over the last rows while the catalog
               continues past the edge, and vanishes at the true end. */}
-          {moreBelow && (
-            <div className="pointer-events-none absolute inset-x-0 bottom-0 h-12 bg-gradient-to-t from-black/80 to-transparent" />
-          )}
+            {moreBelow && (
+              <div className="pointer-events-none absolute inset-x-0 bottom-0 h-12 bg-gradient-to-t from-black/80 to-transparent" />
+            )}
           </div>
         </CardContent>
       </Card>

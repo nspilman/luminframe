@@ -1,3 +1,4 @@
+import { BlueskyAuth } from './BlueskyAuth'
 import { useCallback, useState } from 'react'
 import { Check, AlertCircle, Circle, X } from 'lucide-react'
 import { Button } from './ui/button'
@@ -9,6 +10,8 @@ import { ModalPortal } from './ui/modal-portal'
 import { PublishPhase, PublishOutcome, PublishTarget, ShareTarget } from '@/hooks/usePublish'
 
 interface PublishDialogProps {
+  session?: import('@/hooks/useAtprotoSession').AtprotoSession
+  imageSlots?: boolean
   open: boolean
   onClose: () => void
   isSignedIn: boolean
@@ -92,6 +95,8 @@ function OutcomeRow({ outcome }: { outcome: PublishOutcome }) {
  * failed on its own), or an inline error if the save itself failed.
  */
 export function PublishDialog({
+  session,
+  imageSlots,
   open,
   onClose,
   isSignedIn,
@@ -128,119 +133,135 @@ export function PublishDialog({
 
   return (
     <ModalPortal onDismiss={dismiss}>
-    <div
-      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Save"
-      onClick={dismiss}
-    >
       <div
-        className="max-h-[85vh] w-[26rem] max-w-full overflow-y-auto rounded-xl border border-zinc-700 bg-zinc-950 p-5 shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
+        className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Publish image"
+        onClick={dismiss}
       >
-        <div className="mb-3 flex items-center justify-between">
-          <h2 className="text-lg font-semibold text-white">Save</h2>
-          <button
-            type="button"
-            onClick={dismiss}
-            disabled={publishing}
-            aria-label="Close"
-            className="rounded-full bg-white/5 p-1.5 text-zinc-300 transition-colors hover:bg-white/10 hover:text-white disabled:opacity-40"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
+        <div
+          className="max-h-[85vh] w-[26rem] max-w-full overflow-y-auto rounded-xl border border-zinc-700 bg-zinc-950 p-5 shadow-2xl"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="mb-3 flex items-center justify-between">
+            <h2 className="text-lg font-semibold text-white">Publish image</h2>
+            <button
+              type="button"
+              onClick={dismiss}
+              disabled={publishing}
+              aria-label="Close"
+              className="rounded-full bg-white/5 p-1.5 text-zinc-300 transition-colors hover:bg-white/10 hover:text-white disabled:opacity-40"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
 
-        {!isSignedIn ? (
-          <div className="space-y-4">
-            <p className="text-sm text-zinc-400">
-              Sign in (top right) to save your image to your PDS.
+          {imageSlots && (
+            <p className="text-xs text-amber-300">
+              The picture includes the blend, but remixers need their own secondary photos.
             </p>
-            <Button variant="secondary" className="w-full" onClick={onClose}>
-              Close
-            </Button>
-          </div>
-        ) : inFlight ? (
-          <div className="space-y-3">
-            <div className="space-y-2.5 rounded-lg border border-zinc-800 bg-zinc-900/40 p-3">
-              {outcomes.map((o) => (
-                <OutcomeRow key={o.target} outcome={o} />
-              ))}
+          )}
+          {isSignedIn ? (
+            <p className="text-sm text-zinc-300">
+              Anyone can see this image and its visible effects. Cross-posting is optional.
+            </p>
+          ) : (
+            session && <BlueskyAuth session={session} />
+          )}
+          {!isSignedIn ? (
+            <div className="space-y-4">
+              <p className="text-sm text-zinc-400">Sign in to publish your image publicly.</p>
+              <Button variant="secondary" className="w-full" onClick={onClose}>
+                Close
+              </Button>
             </div>
-            <Button className="w-full" variant="secondary" onClick={onClose} disabled={publishing}>
-              {succeeded ? 'Done' : 'Working…'}
-            </Button>
-          </div>
-        ) : (
-          <div className="space-y-4">
-            <div>
-              <label htmlFor="publish-alt" className="mb-1 block text-xs text-zinc-400">
-                Alt text (image description)
-              </label>
-              <Input
-                id="publish-alt"
-                autoFocus
-                placeholder="Describe the image"
-                value={alt}
-                onChange={(e) => setAlt(e.target.value)}
-                disabled={publishing}
-              />
+          ) : inFlight ? (
+            <div className="space-y-3">
+              <div className="space-y-2.5 rounded-lg border border-zinc-800 bg-zinc-900/40 p-3">
+                {outcomes.map((o) => (
+                  <OutcomeRow key={o.target} outcome={o} />
+                ))}
+              </div>
+              <Button className="w-full" variant="secondary" onClick={onClose} disabled={publishing}>
+                {succeeded ? 'Done' : 'Working…'}
+              </Button>
             </div>
-            <div>
-              <label htmlFor="publish-caption" className="mb-1 block text-xs text-zinc-400">
-                Caption (optional)
-              </label>
-              <Textarea
-                id="publish-caption"
-                rows={2}
-                placeholder="Say something about it…"
-                value={caption}
-                onChange={(e) => setCaption(e.target.value)}
-                disabled={publishing}
-              />
-            </div>
-
-            <div className="space-y-2">
-              <span className="block text-xs text-zinc-400">Also share to</span>
-              {SHARES.map((s) => (
-                <label
-                  key={s.value}
-                  htmlFor={`share-${s.value}`}
-                  className="flex cursor-pointer items-center justify-between rounded-lg border border-zinc-800 bg-zinc-900/40 px-3 py-2"
-                >
-                  <span className="flex flex-col">
-                    <span className="text-sm text-zinc-200">{s.label}</span>
-                    <span className="text-[11px] text-zinc-500">{s.blurb}</span>
-                  </span>
-                  <Switch
-                    id={`share-${s.value}`}
-                    checked={shares[s.value]}
-                    onCheckedChange={(v) => setShares((prev) => ({ ...prev, [s.value]: v }))}
-                    disabled={publishing}
-                  />
+          ) : (
+            <div className="space-y-4">
+              <div>
+                <label htmlFor="publish-alt" className="mb-1 block text-xs text-zinc-400">
+                  Alt text (image description)
                 </label>
-              ))}
-            </div>
+                <Input
+                  id="publish-alt"
+                  autoFocus
+                  placeholder="Describe the image"
+                  value={alt}
+                  onChange={(e) => setAlt(e.target.value)}
+                  disabled={publishing}
+                />
+              </div>
+              <div>
+                <label htmlFor="publish-caption" className="mb-1 block text-xs text-zinc-400">
+                  Caption (optional)
+                </label>
+                <Textarea
+                  id="publish-caption"
+                  rows={2}
+                  placeholder="Say something about it…"
+                  value={caption}
+                  onChange={(e) => setCaption(e.target.value)}
+                  disabled={publishing}
+                />
+              </div>
 
-            {error && <p className="text-xs text-red-400">{error}</p>}
+              <div className="space-y-2">
+                <span className="block text-xs text-zinc-400">Also share to</span>
+                {SHARES.map((s) => (
+                  <label
+                    key={s.value}
+                    htmlFor={`share-${s.value}`}
+                    className="flex cursor-pointer items-center justify-between rounded-lg border border-zinc-800 bg-zinc-900/40 px-3 py-2"
+                  >
+                    <span className="flex flex-col">
+                      <span className="text-sm text-zinc-200">{s.label}</span>
+                      <span className="text-[11px] text-zinc-500">{s.blurb}</span>
+                    </span>
+                    <Switch
+                      id={`share-${s.value}`}
+                      checked={shares[s.value]}
+                      onCheckedChange={(v) => setShares((prev) => ({ ...prev, [s.value]: v }))}
+                      disabled={publishing}
+                    />
+                  </label>
+                ))}
+              </div>
 
-            <div className="flex gap-2">
-              <Button variant="secondary" className="flex-1" onClick={onClose} disabled={publishing}>
-                Cancel
-              </Button>
-              <Button
-                className="flex-1 bg-violet-600 text-white hover:bg-violet-500"
-                disabled={publishing || !alt.trim()}
-                onClick={submit}
-              >
-                {publishing ? <Spinner size="sm" /> : anyShare ? 'Save & share' : 'Save'}
-              </Button>
+              {error && <p className="text-xs text-red-400">{error}</p>}
+
+              <div className="flex gap-2">
+                <Button variant="secondary" className="flex-1" onClick={onClose} disabled={publishing}>
+                  Cancel
+                </Button>
+                <Button
+                  className="flex-1 bg-violet-600 text-white hover:bg-violet-500"
+                  disabled={publishing || !alt.trim()}
+                  onClick={submit}
+                >
+                  {publishing ? (
+                    <Spinner size="sm" />
+                  ) : anyShare ? (
+                    'Publish & cross-post'
+                  ) : (
+                    'Publish publicly'
+                  )}
+                </Button>
+              </div>
             </div>
-          </div>
-        )}
+          )}
+        </div>
       </div>
-    </div>
     </ModalPortal>
   )
 }

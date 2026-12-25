@@ -58,9 +58,8 @@ const response = (data: unknown) => ({
     ok: true, json: async () => data
 } as Response);
 const track = (title = 'Song') => response({
-    file_id: 'audio-id', title, artist: {
-        display_name: 'Artist'
-    }, visibility: 'public'
+    media: {origins:[{url:'https://media.plyr.fm/fixture.mp3'}]},
+    metadata: {title,artist_name:'Artist'}, access: {visibility:'public',gate:null}
 });
 beforeEach(() => {
     contexts = [];
@@ -153,7 +152,7 @@ test('search generation discards out of order completion', async () => {
 });
 test('restricted streams never create media', async () => {
     global.fetch = jest.fn(async () => response({
-        file_id: 'private', gated: true
+        media:{origins:[{url:'https://media.plyr.fm/private.mp3'}]},access:{visibility:'public',gate:'supporters'}
     }));
     const session = new BrowserSoundSession();
     await session.playTrack('x');
@@ -304,4 +303,19 @@ test('transient adjustment coalesces analysis without restarting playback and ca
   jest.advanceTimersByTime(500)
   expect(analyze).toHaveBeenCalledTimes(1)
  } finally { session.dispose(); jest.useRealTimers() }
+})
+
+test('search, load and reopen a public XRPC track without a legacy number', async()=>{
+ const id='trk_abcdefghijklmnopqrstuvwx.3mtest'
+ global.fetch=jest.fn().mockResolvedValueOnce(response({data:[{type:'track',id,title:'Test',owner:{display_name:'Maker'}},{type:'playlist',id:1}]})).mockResolvedValue(track())
+ const session=new BrowserSoundSession()
+ await session.search('Test')
+ expect(session.snapshot().results).toEqual([{id,title:'Test',artist:'Maker'}])
+ await session.playTrack(id)
+ expect(global.fetch).toHaveBeenCalledWith(expect.stringContaining('getTrack?uri=at%3A%2F%2Fdid%3Aplc%3Aabcdefghijklmnopqrstuvwx%2Ffm.plyr.track%2F3mtest'),expect.anything())
+ expect(session.snapshot().trackUrl).toBe('https://plyr.fm/track/'+id)
+ expect(contexts[0].media[0].src).toBe('https://media.plyr.fm/fixture.mp3')
+ await session.playTrack(321)
+ expect(global.fetch).toHaveBeenCalledWith(expect.stringContaining('getTrack?legacyId=321'),expect.anything())
+ session.dispose()
 })

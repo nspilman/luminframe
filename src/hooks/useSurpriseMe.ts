@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { fetchNetworkImages } from '@/infrastructure/atproto/luminframeFeed'
 import { editorRemixPath } from '@/lib/galleryRoute'
 
@@ -14,6 +14,7 @@ import { editorRemixPath } from '@/lib/galleryRoute'
  */
 export function useSurpriseMe(): { surprise: () => Promise<boolean>; isFinding: boolean } {
   const navigate = useNavigate()
+  const mode = useLocation().pathname === '/music' ? '/music' : '/'
   const [isFinding, setIsFinding] = useState(false)
 
   const surprise = useCallback(async (): Promise<boolean> => {
@@ -23,14 +24,14 @@ export function useSurpriseMe(): { surprise: () => Promise<boolean>; isFinding: 
       const withImage = images.filter((image) => image.imageUrl)
       if (withImage.length === 0) return false
       const pick = withImage[Math.floor(Math.random() * withImage.length)]
-      navigate(editorRemixPath(pick.uri))
+      navigate(editorRemixPath(pick.uri, mode))
       return true
     } catch {
       return false
     } finally {
       setIsFinding(false)
     }
-  }, [navigate])
+  }, [navigate, mode])
 
   return { surprise, isFinding }
 }

@@ -100,3 +100,24 @@ describe('remixSlug', () => {
       expect(EFFECT_SLUG_PATTERN.test(remixSlug(name, []))).toBe(true)
   })
 })
+
+it('preserves both drafts if the new slug collides and changes a free slug atomically', () => {
+  const a = draft({ id: 'a' }),
+    b = draft({ id: 'b', slug: 'warmth' })
+  saveDraft(a)
+  saveDraft(b)
+  expect(saveDraft({ ...a, slug: 'warmth' })).toBe(false)
+  expect(loadDrafts()).toEqual([b, a])
+  expect(saveDraft({ ...a, slug: 'cold' })).toBe(true)
+  expect(loadDrafts().map((d) => d.slug)).toEqual(['cold', 'warmth'])
+})
+it('reports storage failure without deleting the original on rename', () => {
+  const a = draft({ id: 'a' })
+  saveDraft(a)
+  const mock = jest.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => {
+    throw Error('quota')
+  })
+  expect(saveDraft({ ...a, slug: 'new' })).toBe(false)
+  mock.mockRestore()
+  expect(loadDrafts()).toEqual([a])
+})

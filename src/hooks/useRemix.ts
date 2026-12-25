@@ -12,7 +12,10 @@ import { StrongRef } from '@/types/atproto'
  * a callback through the component tree: the action is just a link to this address.
  * useUrlParamAction clears the param once honored (see there for the semantics).
  */
-export function useRemix(loadRemix: (file: File, parent?: StrongRef) => void): void {
+export function useRemix(
+  loadRemix: (file: File, parent?: StrongRef) => void,
+  notify: (s: string) => void
+): void {
   useUrlParamAction(
     REMIX_PARAM,
     async (uri) => {
@@ -25,6 +28,7 @@ export function useRemix(loadRemix: (file: File, parent?: StrongRef) => void): v
     },
     ({ file, parent }) => {
       if (file) loadRemix(file, parent)
+      else notify('Could not open that picture. Try it again in Gallery.')
     }
   )
 }
