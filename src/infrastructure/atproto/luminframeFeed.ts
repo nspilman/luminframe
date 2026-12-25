@@ -10,7 +10,7 @@
  *   - listRecords (on each DID's PDS) returns that repo's records.
  *
  * Identities (DID → PDS host + handle) resolve via plc.directory, cached for the
- * session. Blobs render straight from their PDS's getBlob endpoint.
+ * next five minutes. Blobs render straight from their PDS's getBlob endpoint.
  *
  * The pure shapers — building a blob URL, reading a PDS/handle out of a DID
  * document, turning a raw record into a view — are separated from the fetches and
@@ -18,13 +18,14 @@
  * link or a missing field blanks an image.
  */
 
+import { getBlobUrl, parseAtUri, readRecordPages, resolveIdentity, scanNetwork } from './publicNetwork'
+
+// Preserve the public read helpers used by existing clients.
+export { getBlobUrl, parseAtUri, parseIdentity, resolveIdentity } from './publicNetwork'
 import { StrongRef } from '@/types/atproto'
 import { RawRecipeStep } from '@/types/recipe'
 
 export const LUMINFRAME_COLLECTION = 'com.luminframe.image'
-const DEFAULT_RELAY = 'https://relay1.us-west.bsky.network'
-const PLC_DIRECTORY = 'https://plc.directory'
-
 /** A com.luminframe.image record resolved into everything the UI needs to show it. */
 export interface LuminframeImageView {
   /** at://did/com.luminframe.image/rkey */
@@ -49,12 +50,6 @@ export interface LuminframeImageView {
   /** The record this image was remixed from, if any — its lineage (v2). */
   remixOf?: StrongRef
   createdAt: string
-}
-
-/** The PDS host and handle for a DID, read out of its DID document. */
-export interface Identity {
-  pds: string | null
-  handle: string | null
 }
 
 interface RawRecord {
@@ -121,31 +116,6 @@ function parseRecipe(value: unknown): RawRecipeStep[] | undefined {
 
 // ── Pure shapers (tested) ─────────────────────────────────────────────────────
 
-/** The public getBlob URL for a blob CID in a given repo on a given PDS. */
-export function getBlobUrl(pds: string, did: string, cid: string): string {
-  return `${pds}/xrpc/com.atproto.sync.getBlob?did=${encodeURIComponent(did)}&cid=${encodeURIComponent(cid)}`
-}
-
-/** Read the atproto PDS endpoint and handle out of a DID document. */
-export function parseIdentity(didDoc: {
-  service?: { id: string; type?: string; serviceEndpoint?: string }[]
-  alsoKnownAs?: string[]
-}): Identity {
-  const pds =
-    didDoc.service?.find((s) => s.id.endsWith('atproto_pds'))?.serviceEndpoint ?? null
-  const aka = didDoc.alsoKnownAs?.find((a) => a.startsWith('at://'))
-  const handle = aka ? aka.slice('at://'.length) : null
-  return { pds, handle }
-}
-
-/** The DID, collection, and rkey of an at:// URI, or null if it isn't one. */
-export function parseAtUri(uri: string): { did: string; collection: string; rkey: string } | null {
-  if (!uri.startsWith('at://')) return null
-  const [did, collection, rkey] = uri.slice('at://'.length).split('/')
-  if (!did || !collection || !rkey) return null
-  return { did, collection, rkey }
-}
-
 /** Turn one raw listRecords entry into a view, given its author's resolved identity. */
 export function recordToView(record: RawRecord, did: string, pds: string, handle: string | null): LuminframeImageView {
   const value = record.value ?? {}
@@ -161,89 +131,20 @@ export function recordToView(record: RawRecord, did: string, pds: string, handle
     imageUrl: blobCid ? getBlobUrl(pds, did, blobCid) : null,
     videoUrl: videoCid ? getBlobUrl(pds, did, videoCid) : null,
     aspectRatio: value.aspectRatio ?? { width: 1, height: 1 },
-    alt: value.alt,
-    title: value.title,
+    alt: typeof value.alt === 'string' ? value.alt : undefined,
+    title: typeof value.title === 'string' ? value.title : undefined,
     effects: Array.isArray(value.effects) ? value.effects.filter((e): e is string => typeof e === 'string') : [],
     recipe: parseRecipe(value.recipe),
     remixOf: parseStrongRef(value.remixOf),
-    createdAt: value.createdAt ?? '',
+    createdAt: typeof value.createdAt === 'string' ? value.createdAt : '',
   }
 }
 
 // ── Fetches ───────────────────────────────────────────────────────────────────
 
-const identityCache = new Map<string, Identity>()
-
-/** Resolve a DID to its PDS host + handle (did:plc via plc.directory), cached. */
-export async function resolveIdentity(did: string): Promise<Identity> {
-  const cached = identityCache.get(did)
-  if (cached) return cached
-  let identity: Identity = { pds: null, handle: null }
-  try {
-    const res = await fetch(`${PLC_DIRECTORY}/${encodeURIComponent(did)}`)
-    if (res.ok) identity = parseIdentity(await res.json())
-  } catch {
-    // Leave the null identity; the caller skips repos it can't reach.
-  }
-  identityCache.set(did, identity)
-  return identity
-}
-
-/**
- * One page of DIDs that hold a record of the given collection, network-wide.
- * The relay's index is what makes discovery possible at all: without it there
- * is no way to ask "who has published one of these?" — only "does this person
- * have any?", repo by repo.
- */
-export async function listNetworkDids(
-  collection: string = LUMINFRAME_COLLECTION,
-  cursor?: string,
-  relay: string = DEFAULT_RELAY
-): Promise<{ dids: string[]; cursor?: string }> {
-  const params = new URLSearchParams({ collection, limit: '1000' })
-  if (cursor) params.set('cursor', cursor)
-  const res = await fetch(`${relay}/xrpc/com.atproto.sync.listReposByCollection?${params}`)
-  if (!res.ok) throw new Error(`listReposByCollection failed: ${res.status}`)
-  const data = await res.json()
-  const dids = Array.isArray(data.repos)
-    ? data.repos.map((r: { did: string }) => r.did).filter(Boolean)
-    : []
-  return { dids, cursor: data.cursor }
-}
-
-/** Run `task` over `items` with at most `limit` in flight; failures resolve to []. */
-export async function mapWithConcurrency<T>(
-  items: string[],
-  limit: number,
-  task: (item: string) => Promise<T[]>
-): Promise<T[]> {
-  const results: T[][] = []
-  let cursor = 0
-  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
-    while (cursor < items.length) {
-      const index = cursor++
-      try {
-        results[index] = await task(items[index])
-      } catch {
-        results[index] = []
-      }
-    }
-  })
-  await Promise.all(workers)
-  return results.flat()
-}
-
-/**
- * Every com.luminframe.image across the network, newest first. Enumerates the
- * DIDs that have the collection (capped so a huge network can't fan out
- * unbounded), fetches each repo's records with bounded concurrency, and sorts by
- * time. `maxRepos` bounds the fan-out; raising it (or a backend index) is the
- * scaling path as the lexicon grows.
- */
-export async function fetchNetworkImages(maxRepos = 200): Promise<LuminframeImageView[]> {
-  const { dids } = await listNetworkDids()
-  const views = await mapWithConcurrency(dids.slice(0, maxRepos), 8, fetchRepoImages)
-  return views.sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+export async function fetchNetworkImages(maxRepos = 200) {
+  const { records, incomplete } = await scanNetwork(LUMINFRAME_COLLECTION, maxRepos, fetchRepoImages)
+  return { images: records.sort((a, b) => b.createdAt.localeCompare(a.createdAt)), incomplete }
 }
 
 /**
@@ -254,7 +155,7 @@ export async function fetchNetworkImages(maxRepos = 200): Promise<LuminframeImag
  */
 export async function fetchImageByUri(uri: string): Promise<LuminframeImageView | null> {
   const parsed = parseAtUri(uri)
-  if (!parsed) return null
+  if (parsed?.collection !== LUMINFRAME_COLLECTION) return null
   const identity = await resolveIdentity(parsed.did)
   if (!identity.pds) return null
   const params = new URLSearchParams({
@@ -266,7 +167,7 @@ export async function fetchImageByUri(uri: string): Promise<LuminframeImageView 
     const res = await fetch(`${identity.pds}/xrpc/com.atproto.repo.getRecord?${params}`)
     if (!res.ok) return null
     const data = await res.json()
-    if (!data?.uri || !data?.value) return null
+    if (data?.uri !== uri || !data.value) return null
     return recordToView(data, parsed.did, identity.pds, identity.handle)
   } catch {
     return null
@@ -316,24 +217,14 @@ export async function fetchAncestry(image: LuminframeImageView): Promise<Luminfr
  * and filtering; there's no reverse index yet, so this shares the gallery's
  * scaling path (a backend index is how it grows past a client-side sweep).
  */
-export async function fetchRemixesOf(uri: string): Promise<LuminframeImageView[]> {
-  const all = await fetchNetworkImages()
-  return all.filter((view) => view.remixOf?.uri === uri)
+export async function fetchRemixesOf(uri: string) {
+  const { images, incomplete } = await fetchNetworkImages()
+  return { children: images.filter((view) => view.remixOf?.uri === uri), incomplete }
 }
 
-/** Every com.luminframe.image record in one repo, newest first, resolved to views. */
 export async function fetchRepoImages(did: string): Promise<LuminframeImageView[]> {
-  const identity = await resolveIdentity(did)
-  if (!identity.pds) return []
-  const params = new URLSearchParams({
-    repo: did,
-    collection: LUMINFRAME_COLLECTION,
-    limit: '100',
-    reverse: 'true', // newest first
-  })
-  const res = await fetch(`${identity.pds}/xrpc/com.atproto.repo.listRecords?${params}`)
-  if (!res.ok) return []
-  const data = await res.json()
-  const records: RawRecord[] = Array.isArray(data.records) ? data.records : []
-  return records.map((r) => recordToView(r, did, identity.pds!, identity.handle))
+  const { pds, handle } = await resolveIdentity(did)
+  if (!pds) throw new Error('Could not reach the author’s server.')
+  const records = await readRecordPages<RawRecord>(pds, did, LUMINFRAME_COLLECTION, true)
+  return records.map((record) => recordToView(record, did, pds, handle))
 }

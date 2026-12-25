@@ -1,4 +1,5 @@
-import { Agent, AppBskyFeedPost, RichText } from '@atproto/api'
+import { createOnce } from '@/infrastructure/atproto/createOnce'
+import type { Agent } from '@atproto/api'
 import {
   PublishPort,
   PublishImageInput,
@@ -17,10 +18,23 @@ import { appendAttribution } from './blueskyAttribution'
  * user's PDS, then create a record that references the returned blob CID.
  */
 export class BlueskyPublishAdapter implements PublishPort {
+  // A mention can resolve to a different account on retry. Reconcile an
+  // uncertain write using the exact post originally sent to this record key.
+  private readonly prepared = new WeakMap<PublishImageInput, ReturnType<typeof buildImagePostRecord>>()
+
   constructor(private readonly agent: Agent) {}
 
-  async publishImage(input: PublishImageInput): Promise<PublishResult> {
+  async publishImage(input: PublishImageInput, beforeWrite?: () => void): Promise<PublishResult> {
+    const record = this.prepared.get(input) ?? await this.prepare(input, beforeWrite)
+    this.prepared.set(input, record)
+    beforeWrite?.()
+    return createOnce(this.agent, 'app.bsky.feed.post', input.delivery.id, record)
+  }
+
+  private async prepare(input: PublishImageInput, beforeWrite?: () => void) {
+    const { AppBskyFeedPost, RichText } = await import('@atproto/api')
     // 1. Upload the encoded image to the user's PDS, yielding a blob ref.
+    beforeWrite?.()
     const upload = await this.agent.uploadBlob(input.bytes, {
       encoding: input.mimeType,
     })
@@ -31,6 +45,7 @@ export class BlueskyPublishAdapter implements PublishPort {
     //    just keep whatever was detected rather than block the publish.
     const caption = (input.caption ?? '').trim()
     const richText = new RichText({ text: caption })
+    beforeWrite?.()
     try {
       await richText.detectFacets(this.agent)
     } catch {
@@ -51,7 +66,7 @@ export class BlueskyPublishAdapter implements PublishPort {
       text,
       facets,
       aspectRatio: input.aspectRatio,
-      createdAt: new Date().toISOString(),
+      createdAt: input.delivery.createdAt,
     })
     const validation = AppBskyFeedPost.validateRecord(record)
     if (!validation.success) {
@@ -60,13 +75,6 @@ export class BlueskyPublishAdapter implements PublishPort {
       )
     }
 
-    // 5. Write the record to the user's repo. Omitting rkey lets the server
-    //    assign a TID.
-    const res = await this.agent.com.atproto.repo.createRecord({
-      repo: this.agent.assertDid,
-      collection: 'app.bsky.feed.post',
-      record,
-    })
-    return { uri: res.data.uri, cid: res.data.cid }
+    return record
   }
 }

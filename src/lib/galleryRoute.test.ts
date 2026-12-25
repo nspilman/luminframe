@@ -1,13 +1,11 @@
 import {
   tabFromPath,
   pathForTab,
-  isCreatePath,
-  isGalleryPath,
+  pageFromPath,
   editorRemixPath,
   editorApplyRecipePath,
   imagePagePath,
   parseImagePath,
-  isImagePath,
 } from './galleryRoute'
 
 describe('editorApplyRecipePath', () => {
@@ -35,16 +33,6 @@ describe('imagePagePath / parseImagePath', () => {
 
   it('returns null when the rkey segment is missing', () => {
     expect(parseImagePath('/image/did:plc:abc')).toBeNull()
-  })
-})
-
-describe('isImagePath', () => {
-  it('true for a full image path', () => {
-    expect(isImagePath('/image/did%3Aplc%3Aabc/3kxyz')).toBe(true)
-  })
-
-  it('false for the gallery', () => {
-    expect(isImagePath('/gallery')).toBe(false)
   })
 })
 
@@ -87,39 +75,27 @@ describe('pathForTab', () => {
   })
 })
 
-describe('isCreatePath', () => {
-  it('true for /create', () => {
-    expect(isCreatePath('/create')).toBe(true)
-  })
-
-  it('true with a trailing slash', () => {
-    expect(isCreatePath('/create/')).toBe(true)
-  })
-
-  it('false for the editor root', () => {
-    expect(isCreatePath('/')).toBe(false)
-  })
-
-  it('does not match a path that merely starts with the word create', () => {
-    expect(isCreatePath('/created-things')).toBe(false)
+describe('gallery return path', () => {
+  const uri = 'at://did:plc:abc/com.luminframe.image/photo'
+  it.each(['/', '/music'] as const)('keeps both reuse actions in %s', (mode) => {
+    expect(editorRemixPath(uri, mode)).toBe(`${mode}?remix=${encodeURIComponent(uri)}`)
+    expect(editorApplyRecipePath(uri, mode)).toBe(`${mode}?recipe=${encodeURIComponent(uri)}`)
   })
 })
 
-describe('isGalleryPath', () => {
-  it('true for /gallery', () => {
-    expect(isGalleryPath('/gallery')).toBe(true)
-  })
+describe('pageFromPath', () => {
+  it.each([
+    ['/', 'editor'], ['/music/', 'music'], ['/page/', 'viewer'],
+    ['/gallery/mine', 'gallery'], ['/gallery-of-fame', 'editor'],
+    ['/create/', 'create'], ['/created-things', 'editor'],
+    ['/image/did%3Aplc%3Aabc/3kxyz', 'image'],
+  ])('routes %s to %s', (path, page) => expect(pageFromPath(path)).toBe(page))
 
-  it('true for a gallery sub-path', () => {
-    expect(isGalleryPath('/gallery/mine')).toBe(true)
-  })
-
-  it('false for the editor root', () => {
-    // The check must not treat '/' as a gallery path, or the editor would hide.
-    expect(isGalleryPath('/')).toBe(false)
-  })
-
-  it('does not match a path that merely starts with the word gallery', () => {
-    expect(isGalleryPath('/gallery-of-fame')).toBe(false)
-  })
+  it.each(['/image/did/%ZZ', '/image/did/a%2Fb', '/image/broken'])(
+    'shows the missing image view for %s without throwing',
+    path => {
+      expect(pageFromPath(path)).toBe('image')
+      expect(parseImagePath(path)).toBeNull()
+    }
+  )
 })

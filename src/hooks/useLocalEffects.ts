@@ -31,7 +31,15 @@ export function useLocalEffects(): LocalEffectsState {
       for (const skip of skipped) {
         console.warn(`Skipping local effect ${skip.uri}:`, skip.reasons)
       }
-      setState({ entries, ready: true })
+      setState({
+        entries: entries.map((entry) => ({
+          ...entry,
+          effect: { ...entry.effect, name: entry.effect.name + ' (local)' },
+        })),
+        ready: true,
+      })
+    }).catch(() => {
+      if (active) setState({ entries: [], ready: true })
     })
     return () => {
       active = false

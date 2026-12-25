@@ -1,69 +1,79 @@
-# Image and Music: one workspace, two intentions
+# One project across Image and Music
 
-Image is the existing photo editor. Music opens the same photo and effect stack
-as an audiovisual composition, with its transport, audio connections, expanded
-surface, and named composition controls. Switching away stops audio and retains
-authored work. There is one renderer and one edit pipeline.
+A project has one photo and one stack. Switching to Image stops playback and retains
+the selected song. A new photo keeps the stack and changes the source attribution.
+Undo restores both together. New project clears the work after checking for unsaved edits.
+Image and Music are views of that same project. Switching views leaves the saved
+revision clean, and opening a project keeps the current view. Playback volume and
+reduced motion belong to the listener. New documents use neutral values in those
+legacy fields so older readers can still load them.
 
-A composition v1 is a legacy named document that holds the editor snapshot v4,
-including embedded photo assets. New Music records use composition v2: they hold
-the ordered effects, hidden state, parameters, sound connections, active draft,
-and a public plyr track ID and title, volume, continuous sensitivity, transient
-sensitivity, and reduced motion, but deliberately contain no image. Opening a v2
-record applies its reusable setup to the image already in the workspace. Image
-valued effect parameters cannot be saved in a v2 music record. Records contain no
-audio samples and never automatically start playback on restoration.
-Effect identifiers remain references: missing effects cause opening to fail before
-changing the workspace. Embedded shader definitions and migration between changed
-versions of custom shaders are not yet supported.
+## What each action keeps
 
-Local Save composition commits a complete music document to IndexedDB. Export
-backup produces the same song-and-effects document as JSON; it does not include
-the image. Import validates before saving and restoring a new copy with its own
-identity. Local data belongs to this browser/origin and may be evicted or cleared,
-so a portable backup matters. The limit is 32 MiB per document.
+| Action | Contents | Destination |
+| --- | --- | --- |
+| Save project | Source and secondary photos, lineage, hidden layers, pending edit and mappings, song reference and sensitivity | IndexedDB in this browser |
+| Save a copy | The same contents with a new identity | New IndexedDB record |
+| Export backup | The complete project as JSON | Local file |
+| Export look without photos | Effects, pending edit, mappings, song reference and sensitivity without photo references | Local preset file |
+| Download | Rendered image or native shader animation at resting values | Local file |
+| Publish image | Rendered result and the representable steps from the visible preview | Public destinations chosen in the dialog |
+| Share visualizer | Public unfiltered photo, visible preview with sound mappings, song reference and settings | Visualizer record and a page that references it |
 
-## AT Protocol boundary
+## Persistence and recovery
 
-`lexicons/com/luminframe/visualizer.json` defines the public record for a reusable
-visualizer work. **Publish to PDS** writes the name, song metadata, listening settings,
-and an image-free JSON palette containing the editor snapshot, effect parameters,
-and sound mappings. The rendered `com.luminframe.image` record remains unchanged.
-The PDS record contains a plyr locator and attribution, never audio bytes or a
-copy of the source image.
+The image-bearing v1 envelope holds an editor snapshot v4. The image-free v2
+envelope is a reusable look. Earlier v2 documents still need a photo and explicit
+consent to replace the current look. Image-valued parameters require a full backup.
+Imports start as unsaved copies. Project files can be up to 32 MiB.
 
-The lexicon is included in the existing `scripts/publish-lexicon.mjs` walk, so the
-authority account can register it alongside the other Luminframe schemas. Remote
-listing and reopening are intentionally a later read-side feature; local save and
-portable backup remain available if the network is unavailable.
+Rename and save updates the same project. Save a copy starts a new one.
+IndexedDB version 3 stores lightweight summaries beside documents in one
+transaction. An update checks the last saved timestamp in that same transaction.
+If another tab changed or removed the project, Save a copy gives this draft a
+new identity. Upgrades identify existing sign-in backups by their recovery data.
+Unreadable documents can still be exported raw.
 
-## Alexander-inspired review log
+During sign-in the tab remembers a separate backup ID and the return workspace.
+The backup records which saved version the draft came from and whether it has
+unsaved changes or a replacement photo. Older backups without that version
+reopen as unsaved copies.
+Canceled sign-ins and successful returns remove only that temporary backup.
+If the page closes, or an effect is missing, the backup stays in Projects. Retry
+the return or open the backup as an unsaved copy, export it or explicitly discard
+it. Dismissing the reminder leaves the backup intact. If backup storage fails,
+sign-in pauses and the editor stays open.
 
-1. Two entrances: Image and Music make the user's intention visible. One mounted
-   workspace preserves continuity; switching modes does not fork the photo.
-2. A composition has a name and a home: save/open belongs beside music controls,
-   separate from rendered-image publication. Store full authored state, including
-   the draft. Missing dependencies are visible, never silently erased. Music waits
-   for a deliberate Play action. Local storage has a portable escape route.
+Every photo ID must be unique, and every reference must resolve before decoding.
+Changing the edit or song during an open cancels the pending restore.
 
-Each step is reviewed through Alexander's principles, not attributed as a literal
-review by Christopher Alexander. Browser persistence and mode-switch verification passed for the local workflow;
-see PROGRESS.md for the evidence and limitations.
+Effects are references. A backup with a local shader needs that shader in the
+receiving browser. New projects, portable looks, visualizers and recovery backups record a
+fingerprint for every used effect when Web Crypto is available. A change to
+the shader, input definitions, defaults or motion rules stops the open before
+photo decoding and identifies the affected effects. The fingerprint detects
+changes but cannot reconstruct a previous version. Older documents still open
+after validation of the available definitions and saved parameters.
+Gallery recipes can be partially applied only with explicit consent. When a
+link includes both a photo and a look, they open together. One Undo restores
+the previous photo, attribution and applied layers. Playback waits for Play.
 
-3. Faithful reopening: typed parameters and gestures are checked before replacing
-   work. Image actions are labeled separately in Music. The native round trip
-   verifies the source and full authored state, and mode switching leaves the
-   applied stack intact. The public lexicon boundary remains explicit and inactive.
+## Public records
 
-4. Durable continuity: song selection belongs to the workspace; the disposable
-   playback session owns audio resources. Leaving Music stops playback but retains
-   the selected song and preferences. Saving also works with Sound off.
-5. Local repair: IndexedDB v2 stores summaries beside documents in one transaction.
-   Migration inspects records individually; unreadable documents remain available
-   for raw recovery export without blocking valid work. Backup imports get new IDs.
-6. Respect the present: restoring a document is canceled if an edit or a newer
-   source operation overtakes decoding. Malformed mapping targets are rejected at
-   the document boundary instead of silently changing which control receives sound.
-7. One public center: the visualizer record owns the song and its effect response as a
-   single image-free object. Image publication continues to describe pixels, so
-   the two records do not compete or imply that an audio work needs a poster.
+The visible stack folds in a pending edit once, omitting hidden steps.
+Public visualizers require shareable effects and a single photo. The editor
+re-encodes that photo to strip camera metadata, with a 4096 px longest edge
+and a 10 MB upload limit. The optional source blob is defined in
+`lexicons/com/luminframe/visualizer.json`. Existing visualizers with no source
+display a labeled sample. New records that reference a missing source fail visibly.
+
+A page points to a specific visualizer revision. A failed page write can retry
+against the same visualizer. Changing the author or authored work invalidates
+the receipt. The read-only viewer checks the referenced CID when supplied and
+owns a separate rendering context. Publishing the updated lexicon and deploying
+the compatible viewer are release steps.
+
+Song search and track lookup use plyr.fm XRPC. Numeric IDs in old saves use
+`legacyId`. Current PLC-based links resolve through the track AT URI.
+The player accepts public, ungated audio on the supported plyr.fm media hosts.
+No audio bytes are stored in a project or published by Luminframe.

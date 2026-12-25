@@ -1,3 +1,4 @@
+import { createOnce } from '@/infrastructure/atproto/createOnce'
 import { Agent } from '@atproto/api'
 import {
   PublishPort,
@@ -40,57 +41,44 @@ import { appendAttribution } from './blueskyAttribution'
  * the one length-bounded field, so the remaining validation is the PDS's own.
  */
 export class GrainPublishAdapter implements PublishPort {
+  // A receipt belongs to the exact captured input, never to a subsequent photo.
+  private readonly receipts = new WeakMap<PublishImageInput, { photo?: PublishResult; gallery?: PublishResult }>()
+
   constructor(private readonly agent: Agent) {}
 
-  async publishImage(input: PublishImageInput): Promise<PublishResult> {
-    const did = this.agent.assertDid
-    const createdAt = new Date().toISOString()
+  async publishImage(input: PublishImageInput, beforeWrite?: () => void): Promise<PublishResult> {
+    const { createdAt, id } = input.delivery
+    const receipts = this.receipts.get(input) ?? {}
+    this.receipts.set(input, receipts)
 
-    // 1. Upload the encoded image to the user's PDS, yielding a blob ref.
-    const upload = await this.agent.uploadBlob(input.bytes, {
-      encoding: input.mimeType,
-    })
-
-    // 2. Create the photo record that carries the blob.
-    const photo = await this.agent.com.atproto.repo.createRecord({
-      repo: did,
-      collection: 'social.grain.photo',
-      record: buildGrainPhotoRecord({
+    if (!receipts.photo) {
+      beforeWrite?.()
+      const upload = await this.agent.uploadBlob(input.bytes, { encoding: input.mimeType })
+      beforeWrite?.()
+      receipts.photo = await createOnce(this.agent, 'social.grain.photo', id, buildGrainPhotoRecord({
         blob: upload.data.blob,
         aspectRatio: input.aspectRatio,
         alt: input.alt,
         createdAt,
-      }),
-    })
-
-    // 3. Create the gallery. The caption becomes a short title plus a full
-    //    description carrying the attribution backlink (a #link facet over
-    //    "luminframe.com"), the same annotation Grain renders for descriptions.
-    const caption = (input.caption ?? '').trim()
-    const { text, facet } = appendAttribution(caption)
-    const gallery = await this.agent.com.atproto.repo.createRecord({
-      repo: did,
-      collection: 'social.grain.gallery',
-      record: buildGrainGalleryRecord({
+      }))
+    }
+    if (!receipts.gallery) {
+      beforeWrite?.()
+      const caption = (input.caption ?? '').trim()
+      const { text, facet } = appendAttribution(caption)
+      receipts.gallery = await createOnce(this.agent, 'social.grain.gallery', id, buildGrainGalleryRecord({
         title: deriveGalleryTitle(caption),
         description: text,
         facets: [facet],
         createdAt,
-      }),
-    })
-
-    // 4. Join the photo into the gallery. Both AT-URIs already exist, so this
-    //    record is what actually makes the photo appear on Grain.
-    await this.agent.com.atproto.repo.createRecord({
-      repo: did,
-      collection: 'social.grain.gallery.item',
-      record: buildGrainItemRecord({
-        gallery: gallery.data.uri,
-        item: photo.data.uri,
-        createdAt,
-      }),
-    })
-
-    return { uri: gallery.data.uri, cid: gallery.data.cid }
+      }))
+    }
+    beforeWrite?.()
+    await createOnce(this.agent, 'social.grain.gallery.item', id, buildGrainItemRecord({
+      gallery: receipts.gallery.uri,
+      item: receipts.photo.uri,
+      createdAt,
+    }))
+    return receipts.gallery
   }
 }

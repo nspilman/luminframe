@@ -1,22 +1,17 @@
-import { RenderLayout } from '@/domain/rendering/RenderLayout';
-'use client'
-
-import { forwardRef, useState, useEffect } from 'react'
+import { forwardRef, useEffect, useLayoutEffect, useState } from 'react'
+import type { RenderLayout } from '@/domain/rendering/RenderLayout'
 import { useDropzone } from 'react-dropzone'
 import { RenderCanvas } from './RenderCanvas'
-import { Upload, Download, Eye, EyeOff, Send, Sparkles, Shuffle, Images, ImagePlus, Maximize, Minimize } from 'lucide-react'
+import { Download, Eye, EyeOff, Send, ImagePlus, Maximize, Minimize } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { LoadingOverlay, Spinner } from '@/components/ui/spinner'
 import { Dimensions } from '@/domain/value-objects/Dimensions'
 import { PublishDialog } from './PublishDialog'
-import { SourcePickerDialog } from './SourcePickerDialog'
+import { PhotoStart } from './PhotoStart'
 import { Publisher } from '@/hooks/usePublish'
-import { useSurpriseMe } from '@/hooks/useSurpriseMe'
-import { urlToFile } from '@/lib/urlToFile'
-import { SAMPLE_IMAGE_URL } from '@/lib/sampleImage'
-
 
 interface CanvasWorkspaceProps {
+  active?: boolean
   dimensions: [number, number]
   mode?: 'image' | 'music'
   expanded?: boolean
@@ -25,12 +20,16 @@ interface CanvasWorkspaceProps {
   isLoadingImage: boolean
   /** The most recent image-load failure, as a sentence — null when none. */
   loadError?: string | null
+  resumePublish?: boolean
+  onResumed?: () => void
   isSignedIn: boolean
   publish: Publisher
   onDownload: () => void
+  currentRevision: () => number
   onImageDrop: (file: File) => void
   onCanvasResize?: (dimensions: Dimensions, layout?: RenderLayout) => void
-  viewOnly?: boolean
+  session?: import('@/hooks/useAtprotoSession').AtprotoSession
+  imageSlots?: boolean
 }
 
 /**
@@ -38,48 +37,80 @@ interface CanvasWorkspaceProps {
  * Handles the rendering area and save controls.
  */
 export const CanvasWorkspace = forwardRef<HTMLCanvasElement, CanvasWorkspaceProps>(
-  ({ dimensions, mode = 'image', expanded = false, hasImage, sourceUrl, isLoadingImage, loadError = null, isSignedIn, publish, onDownload, onImageDrop, onCanvasResize, viewOnly = false }, ref) => {
-    // Press-and-hold the compare button to swap the live render for the
-    // untouched source — a glance back at where the edit started.
+  (
+    {
+      active = true,
+      session,
+      imageSlots,
+      dimensions,
+      mode = 'image',
+      expanded = false,
+      hasImage,
+      sourceUrl,
+      isLoadingImage,
+      loadError = null,
+      resumePublish,
+      onResumed,
+      isSignedIn,
+      publish,
+      onDownload,
+      currentRevision,
+      onImageDrop,
+      onCanvasResize,
+    },
+    ref
+  ) => {
+    const [problem, setProblem] = useState('')
     const [fullscreen, setFullscreen] = useState(false)
-    const [fullscreenError, setFullscreenError] = useState('')
     const [isComparing, setIsComparing] = useState(false)
     const [publishOpen, setPublishOpen] = useState(false)
-    const [loadingSample, setLoadingSample] = useState(false)
-    const [pickerOpen, setPickerOpen] = useState(false)
+    useEffect(() => {
+      if (active && resumePublish && hasImage) {
+        setPublishOpen(true)
+        onResumed?.()
+      }
+    }, [active, resumePublish, hasImage, onResumed])
     const [downloading, setDownloading] = useState(false)
-    const { surprise, isFinding } = useSurpriseMe()
+    // A failed swap leaves the last good image usable. Keep the message
+    // away from its tools and retire it on the next request.
+    useEffect(() => {
+      setProblem(loadError ?? '')
+    }, [loadError, isLoadingImage, sourceUrl])
+
+    useLayoutEffect(() => setIsComparing(false), [sourceUrl])
+    useEffect(() => {
+      const stopComparing = () => setIsComparing(false)
+      window.addEventListener('blur', stopComparing)
+      return () => window.removeEventListener('blur', stopComparing)
+    }, [])
 
     // Download can be slow for an animated edit (it renders and encodes a video),
     // so show progress — and yield a frame first so the button paints its loading
     // state before the encode occupies the main thread.
     const handleDownloadClick = async () => {
+      const revision = currentRevision()
       setDownloading(true)
-      await new Promise((resolve) => setTimeout(resolve, 20))
       try {
+        await new Promise((resolve) => setTimeout(resolve, 20))
+        if (revision !== currentRevision()) {
+          setProblem('The edit changed. Download again to use the latest version.')
+          return
+        }
         await onDownload()
       } finally {
         setDownloading(false)
       }
     }
 
-    // Load the bundled sample through the same door a drop uses. urlToFile keeps
-    // it same-origin so the result stays exportable, just like a real upload.
-    const loadSample = async () => {
-      setLoadingSample(true)
-      const file = await urlToFile(SAMPLE_IMAGE_URL, 'sample')
-      if (file) onImageDrop(file)
-      setLoadingSample(false)
-    }
-
-    // Remix a random network creation; if the network has nothing yet, fall back
-    // to the bundled sample so the button never dead-ends.
-    const handleSurprise = async () => {
-      const found = await surprise()
-      if (!found) await loadSample()
-    }
-
-    const openPublish = () => {
+    const openPublish = async () => {
+      if (document.fullscreenElement) {
+        try {
+          await document.exitFullscreen()
+        } catch {
+          setProblem('Exit fullscreen before publishing.')
+          return
+        }
+      }
       // Clear any prior result so the dialog opens on the fresh form.
       publish.reset()
       setPublishOpen(true)
@@ -92,48 +123,53 @@ export const CanvasWorkspace = forwardRef<HTMLCanvasElement, CanvasWorkspaceProp
       maxFiles: 1,
       noClick: true,
       noKeyboard: true,
+      onDropRejected: () => setProblem('Choose one supported photo at a time.'),
       onDrop: (files) => {
         const file = files[0]
-        if (file) onImageDrop(file)
+        if (file) {
+          setProblem('')
+          onImageDrop(file)
+        }
       },
     })
 
+    const surface = () => rootRef.current?.closest<HTMLElement>('.lf-stage') ?? rootRef.current
     useEffect(() => {
-      const sync = () => setFullscreen(document.fullscreenElement === rootRef.current)
+      const sync = () => setFullscreen(document.fullscreenElement === surface())
       const escape = (event: KeyboardEvent) => {
-        if (event.key === 'Escape' && document.fullscreenElement === rootRef.current) void document.exitFullscreen().catch(() => {})
+        if (event.key === 'Escape' && document.fullscreenElement === surface())
+          void document.exitFullscreen().catch(() => {})
       }
       document.addEventListener('fullscreenchange', sync)
       document.addEventListener('keydown', escape)
-      return () => { document.removeEventListener('fullscreenchange', sync); document.removeEventListener('keydown', escape) }
+      return () => {
+        document.removeEventListener('fullscreenchange', sync)
+        document.removeEventListener('keydown', escape)
+      }
     }, [rootRef])
 
     const toggleFullscreen = async () => {
-      setFullscreenError('')
+      setProblem('')
       try {
-        if (document.fullscreenElement === rootRef.current) await document.exitFullscreen()
-        else if (rootRef.current?.requestFullscreen) await rootRef.current.requestFullscreen()
-        else setFullscreenError('Fullscreen is unavailable in this browser.')
+        const target = surface()
+        if (target && document.fullscreenElement === target) await document.exitFullscreen()
+        else if (target?.requestFullscreen) await target.requestFullscreen()
+        else setProblem('Fullscreen is unavailable in this browser.')
       } catch {
-        setFullscreenError('Could not enter fullscreen. Try opening this page in a separate browser window.')
+        setProblem('Could not enter fullscreen. Try opening this page in a separate browser window.')
       }
     }
 
     return (
-      <div
-        {...getRootProps()}
-        className="relative h-full rounded-xl border border-zinc-800/50 bg-black backdrop-blur-sm shadow-2xl overflow-hidden"
-      >
-        {!viewOnly && <input {...getInputProps()} />}
-        {viewOnly && sourceUrl && <img src={sourceUrl} alt="Visualizer source" className="absolute inset-0 z-0 h-full w-full object-contain" />}
-        <div className="absolute inset-0">
+      <div {...getRootProps()} className="lf-canvas relative h-full flex flex-col bg-black overflow-hidden">
+        <input {...getInputProps()} aria-hidden="true" />
+        <div className="relative flex-1 min-h-0">
           <RenderCanvas
             ref={ref}
             dimensions={dimensions}
             expanded={expanded}
             onCanvasResize={onCanvasResize}
             overlayUrl={isComparing ? sourceUrl : null}
-            transparent={viewOnly}
           />
         </div>
         {isDragActive && (
@@ -143,153 +179,97 @@ export const CanvasWorkspace = forwardRef<HTMLCanvasElement, CanvasWorkspaceProp
             </p>
           </div>
         )}
-        {!hasImage && !viewOnly ? (
-          <div className="absolute inset-0 flex items-center justify-center p-6">
-            {/* The product demos itself: the sample photo drifts through hues
-                behind the invitation — a look, live, before any button is
-                pressed. Decorative only, so it's hidden from AT and stands
-                still under reduced motion. */}
-            <img
-              src={SAMPLE_IMAGE_URL}
-              alt=""
-              aria-hidden
-              className="absolute inset-0 h-full w-full object-cover opacity-40 motion-safe:[animation:look-drift_16s_ease-in-out_infinite]"
-            />
-            <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/60 to-black/40" />
-            <div className="relative max-w-md space-y-6 text-center">
-              <div className="space-y-2">
-                <h2 className="text-2xl font-semibold text-white">{mode === 'music' ? 'Let a photo move with music' : 'Edit a photo with live looks'}</h2>
-                <p className="text-sm leading-relaxed text-zinc-300">
-                  {mode === 'music' ? 'Choose a photo, find a song, and connect sound to your effects. Save the whole composition to return to it later.' : 'Stack shader effects on any image in real time — then save it to your own repo on the AT Protocol, yours to keep, share, and remix.'}
-                </p>
-              </div>
-              <div className="flex flex-col items-center gap-3">
-                <button
-                  type="button"
-                  onClick={open}
-                  className="inline-flex items-center gap-2 rounded-lg bg-violet-600 px-5 py-2.5 text-sm font-medium text-white transition-colors hover:bg-violet-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400"
-                >
-                  <Upload className="h-4 w-4" />
-                  Drop a photo or choose one
-                </button>
-                <div className="flex flex-wrap items-center justify-center gap-2">
-                  <button
-                    type="button"
-                    onClick={loadSample}
-                    disabled={loadingSample || isFinding}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-600/80 bg-black/40 px-3.5 py-2 text-xs font-medium text-zinc-200 transition-colors hover:border-violet-400 hover:text-violet-200 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400"
-                  >
-                    <Sparkles className="h-3.5 w-3.5" />
-                    {loadingSample ? 'Loading sample…' : 'Try a sample'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleSurprise}
-                    disabled={loadingSample || isFinding}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-600/80 bg-black/40 px-3.5 py-2 text-xs font-medium text-zinc-200 transition-colors hover:border-violet-400 hover:text-violet-200 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400"
-                  >
-                    <Shuffle className="h-3.5 w-3.5" />
-                    {isFinding ? 'Finding one…' : 'Surprise me'}
-                  </button>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setPickerOpen(true)}
-                  disabled={loadingSample || isFinding}
-                  className="inline-flex items-center gap-1.5 text-xs text-zinc-400 transition-colors hover:text-violet-300 disabled:opacity-60 focus-visible:text-violet-300 focus-visible:outline-none"
-                >
-                  <Images className="h-3.5 w-3.5" />
-                  Browse public images
-                </button>
-              </div>
-            </div>
-          </div>
-        ) : !viewOnly ? (
-          <div className="absolute inset-x-4 top-4 flex flex-wrap justify-end gap-2">
-            {/* Try the stack you just built on a different photo. The canvas has
-                always taken a drop, but nothing said so once it was occupied —
-                this is that same door, made visible. */}
+        {!hasImage ? (
+          active && <PhotoStart
+            music={mode === 'music'}
+            open={open}
+            currentRevision={currentRevision}
+            load={onImageDrop}
+            notify={setProblem}
+          />
+        ) : (
+          <div className="lf-tools" role="group" aria-label="Photo tools">
             <Button
               onClick={open}
-              variant="secondary"
-              size="icon"
+              variant="ghost"
               aria-label="Swap photo, keeping your effects"
               title="Swap photo, keeping your effects"
-              className="bg-zinc-900/50 hover:bg-zinc-900/70"
             >
-              <ImagePlus className="h-4 w-4" />
+              <ImagePlus /> Swap
             </Button>
-            <Button onClick={toggleFullscreen} variant="secondary" aria-label={fullscreen ? 'Exit fullscreen' : 'Enter fullscreen'} title={fullscreen ? 'Exit fullscreen (Esc)' : 'Fullscreen'} className="bg-zinc-900/70 hover:bg-zinc-800">
-              {fullscreen ? <Minimize className="h-4 w-4 mr-2"/> : <Maximize className="h-4 w-4 mr-2"/>}
-              {fullscreen ? 'Exit fullscreen' : 'Fullscreen'}
-            </Button>
-            {/* Hold-to-peek at the untouched original: an icon is enough — the
-                action is momentary and the label was the widest thing here. */}
             <Button
+              onClick={toggleFullscreen}
+              variant="ghost"
+              aria-label={fullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+              title={fullscreen ? 'Exit fullscreen (Esc)' : 'Fullscreen'}
+            >
+              {fullscreen ? <Minimize /> : <Maximize />}
+              {fullscreen ? 'Exit' : 'Fullscreen'}
+            </Button>
+            <Button
+              onKeyDown={(e) => {
+                if ([' ', 'Enter'].includes(e.key)) {
+                  e.preventDefault()
+                  setIsComparing(true)
+                }
+              }}
+              onKeyUp={() => setIsComparing(false)}
+              onBlur={() => setIsComparing(false)}
               onPointerDown={() => setIsComparing(true)}
               onPointerUp={() => setIsComparing(false)}
               onPointerLeave={() => setIsComparing(false)}
               onPointerCancel={() => setIsComparing(false)}
-              variant="secondary"
-              size="icon"
+              variant="ghost"
               aria-label="Hold to compare with original"
               title="Hold to compare with original"
-              className="bg-zinc-900/50 hover:bg-zinc-900/70 select-none touch-none"
+              className="select-none touch-none"
             >
-              {isComparing ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+              {isComparing ? <EyeOff /> : <Eye />}
+              {isComparing ? 'Original' : 'Compare'}
             </Button>
-            {/* Icon-only on a phone — the label costs canvas the user came to
-                see; Save keeps its word because publishing is the headline act. */}
             <Button
               onClick={handleDownloadClick}
               disabled={downloading}
-              aria-label={mode === 'music' ? 'Export resting image' : 'Download'}
+              aria-label={mode === 'music' ? 'Download image without music' : 'Download'}
               title={mode === 'music' ? 'Export without sound modulation' : 'Download'}
-              className="bg-violet-600 hover:bg-violet-700 text-white"
+              className="bg-violet-600 hover:bg-violet-500 text-white"
             >
-              {downloading ? (
-                <>
-                  <Spinner size="sm" className="sm:mr-2" />
-                  <span className="hidden sm:inline">Rendering…</span>
-                </>
-              ) : (
-                <>
-                  <Download className="h-4 w-4 sm:mr-2" />
-                  <span className="hidden sm:inline">{mode === 'music' ? 'Export image' : 'Download'}</span>
-                </>
-              )}
+              {downloading ? <Spinner size="sm" /> : <Download />}
+              {downloading ? 'Rendering…' : 'Download'}
             </Button>
-            <Button
-              onClick={openPublish}
-              variant="secondary"
-              className="bg-zinc-900/50 hover:bg-zinc-900/70"
-            >
-              <Send className="w-4 h-4 mr-2" />
-              {mode === 'music' ? 'Publish image' : 'Save'}
+            <Button onClick={openPublish} variant="secondary" aria-label="Publish image">
+              <Send />
+              <span className="lf-publish-long">Publish image</span>
+              <span className="lf-publish-short">Publish</span>
             </Button>
-          </div>
-        ) : null}
-        {/* A failed load must say so where the image would have appeared —
-            the silent alternative reads as "nothing happened". Clears itself
-            when the next load starts. */}
-        {fullscreenError && <p role="alert" className="absolute bottom-4 left-4 right-4 z-20 rounded bg-zinc-900 p-3 text-sm text-white">{fullscreenError}</p>}
-        {loadError && !isLoadingImage && (
-          <div className="absolute inset-x-0 bottom-4 z-20 flex justify-center px-4">
-            <p role="alert" className="max-w-md rounded-lg border border-red-500/40 bg-red-950/80 px-4 py-2 text-center text-sm text-red-200 backdrop-blur-sm">
-              {loadError}
-            </p>
           </div>
         )}
-        {!viewOnly && <PublishDialog
-          open={publishOpen}
-          onClose={() => setPublishOpen(false)}
-          isSignedIn={isSignedIn}
-          phase={publish.phase}
-          outcomes={publish.outcomes}
-          error={publish.error}
-          onPublish={publish.publish}
-        />}
-        {!viewOnly && pickerOpen && <SourcePickerDialog onClose={() => setPickerOpen(false)} />}
+        {hasImage && mode === 'music' && (
+          <p className="text-center bg-zinc-950 text-xs pb-1 text-zinc-400">
+            Image exports omit music and sound movement.
+          </p>
+        )}
+        {problem && (
+          <div className="lf-notice" role="alert">
+            {problem}
+            <button onClick={() => setProblem('')}>Dismiss</button>
+          </div>
+        )}
+        {publishOpen && (
+          <PublishDialog
+            key={sourceUrl}
+            session={session}
+            imageSlots={imageSlots}
+            open={active}
+            onClose={() => setPublishOpen(false)}
+            isSignedIn={isSignedIn}
+            phase={publish.phase}
+            outcomes={publish.outcomes}
+            error={publish.error}
+            onPublish={publish.publish}
+            onRetryFailed={publish.retryFailed}
+          />
+        )}
         <LoadingOverlay show={isLoadingImage} label="Loading image…" />
       </div>
     )

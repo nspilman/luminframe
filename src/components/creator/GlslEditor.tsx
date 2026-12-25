@@ -8,6 +8,7 @@ type GlslEditorProps = {
   compileErrors: readonly BodyCompileError[]
   /** True between a change and its verdict — errors soften instead of flashing. */
   pending: boolean
+  unavailable?: boolean
 }
 
 /**
@@ -15,8 +16,8 @@ type GlslEditorProps = {
  * GPU compiler's complaints, the latter located on the author's own lines.
  * Plain monospace text — the errors below are the tooling.
  */
-export function GlslEditor({ body, onChange, grammarErrors, compileErrors, pending }: GlslEditorProps) {
-  const clean = grammarErrors.length === 0 && compileErrors.length === 0
+export function GlslEditor({ body, onChange, grammarErrors, compileErrors, pending, unavailable }: GlslEditorProps) {
+  const clean = !pending && !unavailable && grammarErrors.length === 0 && compileErrors.length === 0
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2">
       <label htmlFor="glsl-body" className="text-xs text-zinc-400">
@@ -38,6 +39,8 @@ export function GlslEditor({ body, onChange, grammarErrors, compileErrors, pendi
         aria-live="polite"
         className={`space-y-1 text-xs transition-opacity ${pending ? 'opacity-50' : ''}`}
       >
+        {pending && <p>Checking shader…</p>}
+        {unavailable && <p>WebGL is unavailable. The shader could not be tested here.</p>}
         {clean && <p className="text-emerald-400/80">Compiles clean.</p>}
         {grammarErrors.map((error, i) => (
           <p key={i} className="text-red-400">

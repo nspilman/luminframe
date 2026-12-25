@@ -14,7 +14,7 @@ test('GPU layout, real Chromatic response, legacy fallback, and export restorati
  await page.getByRole('button').click()
  await expect(page.locator('#results')).toContainText('Feedback uses expanded surface coordinates', {timeout:30000})
  const result=await page.locator('#results').innerText()
- expect(result).not.toMatch(/FAIL|Error/);expect(result.match(/PASS/g)).toHaveLength(11)
+ expect(result).not.toMatch(/FAIL|Error/);expect(result.match(/PASS/g)).toHaveLength(13)
 })
 
 test('native local analysis pipeline reports usable coverage',async({page})=>{
@@ -48,4 +48,10 @@ test('two sound mappings independently affect real GPU pixels and remove cleanly
 test('legacy composition storage migrates and isolates damaged records',async({page})=>{
  await page.goto('/tests/browser/composition-recovery.html');await page.getByRole('button').click()
  await expect(page.locator('#results')).toContainText('PASS v1 migration', {timeout:30000})
+})
+
+test('source and secondary photo formats survive a versioned backup', async ({ page }) => {
+  await page.goto('/tests/browser/assets.html')
+  await page.getByRole('button', { name: 'Run photo checks' }).click()
+  await expect(page.locator('#results')).toContainText('PASS BMP source', { timeout: 30000 })
 })

@@ -22,12 +22,13 @@ const validRecord = buildEffectRecord(
 describe('buildCustomEffectEntries', () => {
   it('turns a valid record into an entry keyed by its AT-URI', () => {
     const { entries, skipped } = buildCustomEffectEntries(
-      [{ uri: 'at://did:plc:x/com.luminframe.effect/invert', value: validRecord }],
+      [{ uri: 'at://did:plc:x/com.luminframe.effect/invert', cid: 'v1', value: validRecord }],
       () => ({ status: 'ok' })
     )
     expect(skipped).toEqual([])
     expect(entries).toHaveLength(1)
     expect(entries[0].key).toBe('at://did:plc:x/com.luminframe.effect/invert')
+    expect(entries[0].cid).toBe('v1')
     expect(entries[0].effect.name).toBe('Invert')
     expect(entries[0].description).toBe('Flip every color')
   })
@@ -45,11 +46,12 @@ describe('buildCustomEffectEntries', () => {
 
   it('skips an invalid record with its parse errors', () => {
     const { entries, skipped } = buildCustomEffectEntries(
-      [{ uri: 'at://bad', value: { name: 'X' } }],
+      [{ uri: 'at://bad', cid: 'broken-v2', value: { name: 'X' } }],
       () => ({ status: 'ok' })
     )
     expect(entries).toEqual([])
     expect(skipped[0].uri).toBe('at://bad')
+    expect(skipped[0].cid).toBe('broken-v2')
     expect(skipped[0].reasons.length).toBeGreaterThan(0)
   })
 

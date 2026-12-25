@@ -1,6 +1,5 @@
 import { ParameterRenderer } from '../types';
 import { ShaderInputDefinition } from '@/types/shader';
-import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 
 /**
@@ -21,10 +20,10 @@ export class TextRenderer implements ParameterRenderer<string> {
     onChange: (value: string) => void
   ) {
     return (
-      <div className="space-y-1.5">
-        <Label className="text-sm font-medium text-zinc-400">
+      <label className="block space-y-1.5">
+        <span className="text-sm font-medium text-zinc-400">
           {param.label}
-        </Label>
+        </span>
         <Textarea
           value={value ?? ''}
           onChange={(e) => onChange(e.target.value)}
@@ -32,7 +31,7 @@ export class TextRenderer implements ParameterRenderer<string> {
           rows={2}
           className="resize-y"
         />
-      </div>
+      </label>
     );
   }
 }

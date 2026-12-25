@@ -4,13 +4,13 @@ import { parseAtUri } from '@/infrastructure/atproto/luminframeFeed'
 
 type PublishedListPanelProps = {
   /** The signed-in user's published records (at:// keys) with display names. */
-  published: readonly { key: string; name: string }[]
+  published: readonly { key: string; cid?: string; name: string }[]
   /** Published records that failed the pipeline, with their reasons. */
-  skipped: readonly { uri: string; reasons: string[] }[]
+  skipped: readonly { uri: string; cid?: string; reasons: string[] }[]
   /** Seed a draft from a published record (slug = its rkey) and open it. */
   onEdit: (key: string) => void
   /** Delete the record; the caller refreshes the list afterwards. */
-  onDelete: (uri: string) => Promise<void>
+  onDelete: (uri: string, cid: string) => Promise<void>
 }
 
 /**
@@ -20,20 +20,23 @@ type PublishedListPanelProps = {
  * the picker.
  */
 export function PublishedListPanel({ published, skipped, onEdit, onDelete }: PublishedListPanelProps) {
-  const [confirming, setConfirming] = useState<string | null>(null)
+  const [confirming, setConfirming] = useState<{ uri: string; cid: string } | null>(null)
+  const [failed, setFailed] = useState<{ uri: string; cid: string } | null>(null)
   const [deleting, setDeleting] = useState<string | null>(null)
 
   if (published.length === 0 && skipped.length === 0) return null
 
-  const deleteButton = (uri: string, label: string) =>
-    confirming === uri ? (
+  const deleteButton = (uri: string, cid: string | undefined, label: string) =>
+    cid && confirming?.uri === uri && confirming.cid === cid ? (
       <button
         type="button"
-        disabled={deleting === uri}
+        disabled={!!deleting}
         onClick={async () => {
           setDeleting(uri)
           try {
-            await onDelete(uri)
+            await onDelete(uri, cid)
+          } catch {
+            setFailed({ uri, cid })
           } finally {
             setDeleting(null)
             setConfirming(null)
@@ -47,7 +50,12 @@ export function PublishedListPanel({ published, skipped, onEdit, onDelete }: Pub
     ) : (
       <button
         type="button"
-        onClick={() => setConfirming(uri)}
+        disabled={!cid || !!deleting}
+        title={!cid ? 'Refresh the page to verify this version before deleting.' : undefined}
+        onClick={() => {
+          setFailed(null)
+          if (cid) setConfirming({ uri, cid })
+        }}
         aria-label={`Delete ${label}`}
         className="shrink-0 rounded p-1.5 text-zinc-600 hover:text-red-400"
       >
@@ -58,6 +66,10 @@ export function PublishedListPanel({ published, skipped, onEdit, onDelete }: Pub
   return (
     <div className="space-y-2">
       <h3 className="text-sm font-medium text-zinc-400">Published</h3>
+      {failed && (published.some(e => e.key === failed.uri && e.cid === failed.cid) ||
+        skipped.some(e => e.uri === failed.uri && e.cid === failed.cid)) && (
+        <p role="alert" className="text-xs text-red-400">Could not confirm deletion. Review the refreshed list before trying again.</p>
+      )}
       <ol className="space-y-0.5">
         {published.map((entry) => (
           <li key={entry.key} className="group flex items-center gap-1">
@@ -75,7 +87,7 @@ export function PublishedListPanel({ published, skipped, onEdit, onDelete }: Pub
             >
               <Pencil className="h-3.5 w-3.5" />
             </button>
-            {deleteButton(entry.key, entry.name)}
+            {deleteButton(entry.key, entry.cid, entry.name)}
           </li>
         ))}
         {skipped.map((skip) => (
@@ -84,7 +96,7 @@ export function PublishedListPanel({ published, skipped, onEdit, onDelete }: Pub
               <span className="min-w-0 flex-1 truncate font-mono text-xs text-red-300/80">
                 {parseAtUri(skip.uri)?.rkey ?? skip.uri}
               </span>
-              {deleteButton(skip.uri, skip.uri)}
+              {deleteButton(skip.uri, skip.cid, skip.uri)}
             </div>
             <ul className="mt-1 space-y-0.5 text-[11px] text-red-400/80">
               {skip.reasons.map((reason) => (

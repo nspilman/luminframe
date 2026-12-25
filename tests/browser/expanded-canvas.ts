@@ -18,6 +18,11 @@ document.querySelector<HTMLButtonElement>('#run')!.onclick = async () => {
   const sample = async (x:number) => { const img=new Image();img.src=canvas.toDataURL();await img.decode();const c=document.createElement('canvas');c.width=canvas.width;c.height=canvas.height;const ctx=c.getContext('2d')!;ctx.drawImage(img,0,0);return ctx.getImageData(x,16,1,1).data }
   renderer.setSoundInput({sample:()=>({level:0,bass:0,mids:0,highs:0,accents:0}),active:()=>false,reducedMotion:()=>false})
   renderer.renderChain(source,[],[32,32])
+  // Request an export immediately, before the GPU has decoded the texture.
+  await renderer.exportAtSourceSize(async () => {
+    const pixel = await sample(16)
+    check(pixel[0]>240 && pixel[3]===255, 'Immediate capture waits for the loaded source pixels')
+  })
   check((await sample(8))[3]===0 && (await sample(16))[0]>240 && (await sample(47))[0]>240 && (await sample(52))[3]===0,'Photo stays 32 pixels wide inside 64-pixel canvas; gutters transparent')
   renderer.renderChain(source,[{effect,params:{opacity:1,shift:.25}}],[32,32])
   check((await sample(52))[0]>240 && (await sample(20))[3]===0,'Displacement crosses original photo edge without edge smearing')
@@ -48,6 +53,17 @@ document.querySelector<HTMLButtonElement>('#run')!.onclick = async () => {
   check(extents[0]===0 && extents.every((v,i)=>i===0 || v>extents[i-1]) && extents[4]<25,`Real Chromatic shader fringe grows monotonically with Amount: ${extents.join(', ')} px`)
 
   renderer.updateDimensions(new Dimensions(64,32),workspaceLayout(64,32,32,32))
+  // Change the edit while the encoder owns the buffer. It must reject the
+  // obsolete output and repaint the new preview at the display dimensions.
+  let stale = false
+  try {
+    await renderer.exportAtSourceSize(async () => {
+      renderer.renderChain(source,[{ effect, params: { opacity:1, shift:.25 } }],[32,32])
+    })
+  } catch (error) {
+    stale = error instanceof Error && error.message.includes('edit changed')
+  }
+  check(stale && canvas.width===64 && (await sample(52))[0]>240, 'An edit during export cancels the file and restores the new pixels')
   const helper=createShaderRecord({name:'Legacy helper',variables:[createShaderVariable('imageTexture').asImage('Image')],body:'vec4 sampleIt(sampler2D tex,vec2 uv){return texture2D(tex,uv);} void main(){gl_FragColor=sampleIt(imageTexture,vUv);}'})
   renderer.renderChain(source,[{effect:helper,params:{opacity:1}},{effect:copy,params:{opacity:1}}],[32,32])
   check((await sample(8))[3]===0 && (await sample(24))[0]>240 && (await sample(52))[3]===0,'Legacy helper sampler keeps photo-sized rendering through multiple passes')

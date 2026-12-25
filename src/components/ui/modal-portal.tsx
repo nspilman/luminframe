@@ -1,6 +1,8 @@
 import { ReactNode, useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 
+const focusable = 'button:enabled, a[href], input:enabled:not([type="hidden"]), select:enabled, textarea:enabled, [tabindex="0"]'
+
 interface ModalPortalProps {
   children: ReactNode
   /**
@@ -25,34 +27,60 @@ interface ModalPortalProps {
  * claimed it — and returns to the opener on close.
  */
 export function ModalPortal({ children, onDismiss }: ModalPortalProps): JSX.Element {
+  const opener = useRef(document.activeElement as HTMLElement | null)
   const containerRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     const prevOverflow = document.body.style.overflow
     document.body.style.overflow = 'hidden'
 
-    const opener = document.activeElement as HTMLElement | null
     // Child autoFocus runs during commit, before this effect — so if focus is
     // already inside the dialog, leave it; otherwise land on the first control.
     const root = containerRef.current
     if (root && !root.contains(document.activeElement)) {
-      root
-        .querySelector<HTMLElement>(
-          'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
-        )
-        ?.focus()
+      root.querySelector<HTMLElement>(focusable)?.focus()
     }
 
+    const trap = (e: KeyboardEvent) => {
+      if (
+        e.key !== 'Tab' ||
+        !root ||
+        Array.from(document.querySelectorAll('[data-modal-root]')).at(-1) !== root
+      )
+        return
+      const items = Array.from(
+        root.querySelectorAll<HTMLElement>(focusable)
+      ).filter((x) => x.getClientRects().length)
+      if (!items.length) {
+        e.preventDefault()
+        return
+      }
+      const first = items[0],
+        last = items[items.length - 1]
+      if (!root.contains(document.activeElement) || document.activeElement === (e.shiftKey ? first : last)) {
+        e.preventDefault()
+        ;(e.shiftKey ? last : first).focus()
+      }
+    }
+    document.addEventListener('keydown', trap)
     return () => {
+      document.removeEventListener('keydown', trap)
       document.body.style.overflow = prevOverflow
-      opener?.focus?.()
+      // StrictMode replays effects with the dialog still attached. Restoring
+      // focus then would steal it from the child's autoFocus field.
+      if (!root?.isConnected) opener.current?.focus()
     }
   }, [])
 
   useEffect(() => {
     if (!onDismiss) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onDismiss()
+      if (
+        !e.defaultPrevented &&
+        e.key === 'Escape' &&
+        Array.from(document.querySelectorAll('[data-modal-root]')).at(-1) === containerRef.current
+      )
+        onDismiss()
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
@@ -62,5 +90,10 @@ export function ModalPortal({ children, onDismiss }: ModalPortalProps): JSX.Elem
   // overlays inside are position:fixed, so it never affects layout. The cast
   // papers over @types/react 18.2's ReactPortal/ReactNode mismatch — portals
   // are valid JSX children at runtime.
-  return createPortal(<div ref={containerRef}>{children}</div>, document.body) as unknown as JSX.Element
+  return createPortal(
+    <div data-modal-root ref={containerRef}>
+      {children}
+    </div>,
+    document.body
+  ) as unknown as JSX.Element
 }

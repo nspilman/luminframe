@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useLocation, useSearchParams, NavLink } from 'react-router-dom'
 import { ImageOff, LogIn, AlertCircle } from 'lucide-react'
 import { Spinner } from './ui/spinner'
@@ -14,10 +14,11 @@ import { familiesOf, isEffectCategory, effectFamilies, EffectCategory } from '@/
 import { EffectChip } from './EffectChip'
 
 interface GalleryPageProps {
+  editorMode?: '/' | '/music'
   /** The signed-in user's DID, or null when signed out (gates the "mine" tab). */
   did: string | null
   /** Deletes one of the viewer's own records by AT-URI. */
-  onDeleteImage: (uri: string) => Promise<void>
+  onDeleteImage: (uri: string, cid: string) => Promise<void>
 }
 
 const TABS: { value: FeedTab; label: string }[] = [
@@ -108,13 +109,14 @@ function FilterRail({
     }`
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <button type="button" onClick={() => onSelect(null)} className={chip(active === null)}>
+      <button type="button" aria-pressed={active === null} onClick={() => onSelect(null)} className={chip(active === null)}>
         All
       </button>
       {families.map((family) => (
         <button
           key={family.id}
           type="button"
+          aria-pressed={active === family.id}
           onClick={() => onSelect(family.id)}
           className={chip(active === family.id)}
         >
@@ -130,7 +132,7 @@ function FilterRail({
  * one across the network ("Network"), read live from PDSes via luminframeFeed.
  * A public read: the Network tab works signed-out; Mine asks for sign-in.
  */
-export function GalleryPage({ did, onDeleteImage }: GalleryPageProps) {
+export function GalleryPage({ editorMode, did, onDeleteImage }: GalleryPageProps) {
   // The URL is the source of truth: the scope is the path, the open image is a
   // query param. Nothing about where you are lives in local state anymore.
   const tab = tabFromPath(useLocation().pathname)
@@ -139,12 +141,14 @@ export function GalleryPage({ did, onDeleteImage }: GalleryPageProps) {
 
   // Records deleted this session, hidden optimistically so the grid updates the
   // instant a delete succeeds without a refetch.
-  const [removed, setRemoved] = useState<ReadonlySet<string>>(() => new Set())
+  const [removed, setRemoved] = useState<ReadonlyMap<string, string>>(() => new Map())
   const images = useMemo(
-    () => feed.images.filter((i) => !removed.has(i.uri)),
+    () => feed.images.filter((i) => removed.get(i.uri) !== i.cid),
     [feed.images, removed]
   )
-  const openImage = useOpenImage(searchParams.get(IMAGE_PARAM), images)
+  const requested = searchParams.get(IMAGE_PARAM)
+  const deleted = !!requested && removed.has(requested) && !images.some(i => i.uri === requested)
+  const { image: openImage, loading, retry } = useOpenImage(deleted ? null : requested, images)
 
   // An open image is a shareable address, so it carries that image's share card
   // rather than the gallery's. Closed, the gallery speaks for itself. (Non-JS
@@ -213,11 +217,15 @@ export function GalleryPage({ did, onDeleteImage }: GalleryPageProps) {
 
   // Delete propagates errors to the lightbox (which shows them); only on success
   // do we hide the record and close the viewer.
-  const handleDelete = async (uri: string) => {
-    await onDeleteImage(uri)
-    setRemoved((prev) => new Set(prev).add(uri))
-    closeLightbox()
+  const handleDelete = async ({ uri, cid }: LuminframeImageView) => {
+    await onDeleteImage(uri, cid)
+    setRemoved((prev) => new Map(prev).set(uri, cid))
   }
+
+  // A slow delete may settle after the viewer moved to another image.
+  useEffect(() => {
+    if (deleted) closeLightbox()
+  }, [deleted])
 
   return (
     <div className="flex-1 overflow-y-auto p-4 md:p-8">
@@ -240,9 +248,27 @@ export function GalleryPage({ did, onDeleteImage }: GalleryPageProps) {
           </div>
         </div>
 
+        {requested && !deleted && !openImage && (
+          <p role="status" className="text-sm text-zinc-300">
+            {loading ? 'Loading image…' : (
+              <>
+                Couldn’t load this image.{' '}
+                <button type="button" onClick={retry} className="text-violet-300 underline">Retry</button>
+              </>
+            )}{' '}
+            <button type="button" onClick={closeLightbox} className="text-violet-300 underline">Dismiss</button>
+          </p>
+        )}
+
+        {feed.incomplete && (
+          <p className="py-2 text-sm text-zinc-300">
+            Some public images could not be checked.{' '}
+            <button type="button" onClick={feed.retry} className="text-violet-300 underline">Retry</button>
+          </p>
+        )}
         {feed.status === 'loading' && (
           <div className="flex justify-center py-24">
-            <Spinner />
+            <Spinner /><span role="status" className="sr-only">Loading gallery…</span>
           </div>
         )}
 
@@ -254,11 +280,11 @@ export function GalleryPage({ did, onDeleteImage }: GalleryPageProps) {
 
         {feed.status === 'error' && (
           <CenterState icon={<AlertCircle className="h-8 w-8 text-red-400/70" />}>
-            Couldn’t load the gallery. {feed.error}
+            Couldn’t load the gallery. <button type="button" onClick={feed.retry} className="text-violet-300 underline">Retry</button>
           </CenterState>
         )}
 
-        {feed.status === 'loaded' && images.length === 0 && (
+        {feed.status === 'loaded' && !feed.incomplete && images.length === 0 && (
           <CenterState icon={<ImageOff className="h-8 w-8" />}>
             {tab === 'mine'
               ? 'You haven’t saved any Luminframe images yet. Edit a photo and Publish → My PDS.'
@@ -298,10 +324,12 @@ export function GalleryPage({ did, onDeleteImage }: GalleryPageProps) {
 
       {openImage && (
         <ImageLightbox
+          key={JSON.stringify([openImage.uri, openImage.cid, did])}
+          editorMode={editorMode}
           image={openImage}
           onClose={closeLightbox}
           canDelete={!!did && openImage.did === did}
-          onDelete={() => handleDelete(openImage.uri)}
+          onDelete={() => handleDelete(openImage)}
         />
       )}
     </div>

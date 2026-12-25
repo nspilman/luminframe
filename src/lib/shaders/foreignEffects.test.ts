@@ -57,3 +57,10 @@ describe('resolveForeignEffects', () => {
   })
 })
 
+it('can fetch a missing effect again once its server recovers', async () => {
+  const key = 'at://did:plc:other/com.luminframe.effect/retry'
+  await resolveForeignEffects([key], {}, async () => null)
+  const { unresolved } = await resolveForeignEffects([key], {}, async (uri) => ({ uri, value: validValue }))
+  expect(unresolved).toEqual([])
+  expect(registryWithForeign({})[key].name).toBe('Warm Grain')
+})

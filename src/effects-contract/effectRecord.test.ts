@@ -231,6 +231,22 @@ describe('env 2 params', () => {
     ).toEqual({ type: 'vec2', name: 'p', label: 'P', default: [0.5, 0.5], min: [0, 0], max: [1, 1], step: [0.01, 0.01] })
   })
 
+  it.each([
+    [{ min: [1, 0] }, 'X: min must be less than max'],
+    [{ max: [1, -1] }, 'Y: min must be less than max'],
+    [{ step: [-1, 1] }, 'X: step must be greater than 0'],
+    [{ step: [1, 0] }, 'Y: step must be greater than 0'],
+    [{ default: [-1, 1] }, 'X: default outside [min, max]'],
+    [{ default: [0.5, 2] }, 'Y: default outside [min, max]'],
+  ])('rejects a broken vector track %j', (patch, error) => {
+    const result = parseEffectRecord(env2([{
+      type: 'vec2', name: 'p', label: 'P', default: [0.5, 0.5],
+      min: [0, 0], max: [1, 1], step: [0.01, 0.01], ...patch,
+    }]))
+    if (result.ok) throw Error('Expected an invalid vector')
+    expect(result.errors).toContain('param "p" ' + error)
+  })
+
   it('partial vec2 bounds → bounds error', () => {
     const result = parseEffectRecord(env2([{ type: 'vec2', name: 'p', label: 'P', default: [0, 0], min: [0, 0] }]))
     if (result.ok) throw new Error('expected parse to fail')

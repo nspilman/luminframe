@@ -7,6 +7,8 @@ import { RecipeStep } from '@/types/recipe'
  * bytes + metadata, adapters decide how to get them into a given network.
  */
 export interface PublishImageInput {
+  /** One identity for the complete operation, including retries and optional shares. */
+  delivery: { id: string; createdAt: string }
   /** Encoded image bytes, already sized and stripped, ready to upload. */
   bytes: Uint8Array
   /** MIME type of the bytes, e.g. `image/jpeg`. */
@@ -41,15 +43,14 @@ export interface PublishImageInput {
 }
 
 export interface PublishResult {
+  videoSaved?: boolean
   /** AT URI of the created record. */
   uri: string
   cid: string
 }
 
-/**
- * A destination an image can be published to. Today this is Bluesky; Grain (and
- * anything else) slots in as another adapter behind the same method.
- */
+/** Check authorization before every upload or record. Keep receipts for writes
+ * already sent, even when the next check throws. */
 export interface PublishPort {
-  publishImage(input: PublishImageInput): Promise<PublishResult>
+  publishImage(input: PublishImageInput, beforeWrite?: () => void): Promise<PublishResult>
 }

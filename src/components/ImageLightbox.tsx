@@ -5,6 +5,7 @@ import { ImageDetail } from './ImageDetail'
 import { ModalPortal } from './ui/modal-portal'
 
 interface ImageLightboxProps {
+  editorMode?: '/' | '/music'
   image: LuminframeImageView
   onClose: () => void
   /** Whether the viewer owns this record and may delete it. */
@@ -20,7 +21,7 @@ interface ImageLightboxProps {
  * "Open image page." Closes on backdrop click or the X; Escape, scroll lock,
  * and focus handling live in ModalPortal, shared by every dialog.
  */
-export function ImageLightbox({ image, onClose, canDelete, onDelete }: ImageLightboxProps) {
+export function ImageLightbox({ editorMode, image, onClose, canDelete, onDelete }: ImageLightboxProps) {
   return (
     <ModalPortal onDismiss={onClose}>
     <div
@@ -40,8 +41,9 @@ export function ImageLightbox({ image, onClose, canDelete, onDelete }: ImageLigh
       </button>
 
       {/* Stop propagation so clicks inside the panel don't close it. */}
-      <div onClick={(e) => e.stopPropagation()} className="max-h-full w-full max-w-6xl">
+      <div onClick={(e) => e.stopPropagation()} className="max-h-full w-full max-w-6xl overflow-y-auto">
         <ImageDetail
+          editorMode={editorMode}
           image={image}
           canDelete={canDelete}
           onDelete={onDelete}

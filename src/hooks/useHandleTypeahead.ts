@@ -40,6 +40,7 @@ export function useHandleTypeahead(query: string, limit = 6): { suggestions: Act
     }
 
     let active = true
+    setSuggestions([])
     setLoading(true)
     const timer = setTimeout(async () => {
       try {

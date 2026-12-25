@@ -1,6 +1,7 @@
 import {
   defFromDraft,
   draftKey,
+  draftEffectKey,
   parseDraftKey,
   loadDrafts,
   saveDraft,
@@ -100,3 +101,52 @@ describe('remixSlug', () => {
       expect(EFFECT_SLUG_PATTERN.test(remixSlug(name, []))).toBe(true)
   })
 })
+
+it('preserves both drafts if the new slug collides and changes a free slug atomically', () => {
+  const a = draft({ id: 'a' }),
+    b = draft({ id: 'b', slug: 'warmth' })
+  saveDraft(a)
+  saveDraft(b)
+  expect(saveDraft({ ...a, slug: 'warmth' })).toBe(false)
+  expect(loadDrafts()).toEqual([b, a])
+  expect(saveDraft({ ...a, slug: 'cold' })).toBe(true)
+  expect(loadDrafts().map((d) => d.slug)).toEqual(['cold', 'warmth'])
+})
+it('reports storage failure without deleting the original on rename', () => {
+  const a = draft({ id: 'a' })
+  saveDraft(a)
+  const mock = jest.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => {
+    throw Error('quota')
+  })
+  expect(saveDraft({ ...a, slug: 'new' })).toBe(false)
+  mock.mockRestore()
+  expect(loadDrafts()).toEqual([a])
+})
+
+it('keeps legacy keys until the executable changes, without duplicating the draft', () => {
+  const first = draft({ id: 'stable' })
+  saveDraft(first)
+  expect(draftEffectKey(loadDrafts()[0])).toBe('draft://stable')
+  saveDraft({ ...first, slug: 'renamed' })
+  expect(draftEffectKey(loadDrafts()[0])).toBe('draft://stable')
+  const next = { ...first, body: 'void main() { gl_FragColor = vec4(1.0); }' }
+  saveDraft(next)
+  const revised = draftEffectKey(loadDrafts()[0])
+  expect(revised).not.toBe('draft://stable')
+  expect(parseDraftKey(revised)).toBe('stable')
+  saveDraft({ ...next, name: 'Another name' })
+  expect(draftEffectKey(loadDrafts()[0])).toBe(revised)
+  saveDraft({ ...next, params: [] })
+  expect(draftEffectKey(loadDrafts()[0])).not.toBe(revised)
+  expect(loadDrafts()).toHaveLength(1)
+})
+
+it.each(['{bad', '{"version":999,"drafts":[]}', '{"version":1,"drafts":[null]}'])(
+  'leaves unreadable storage untouched when the editor starts fresh (%s)', raw => {
+    localStorage.setItem(STORAGE_KEY, raw)
+    expect(loadDrafts()).toEqual([])
+    expect(saveDraft(draft())).toBe(false)
+    expect(deleteDraft('invert')).toBe(false)
+    expect(localStorage.getItem(STORAGE_KEY)).toBe(raw)
+  }
+)

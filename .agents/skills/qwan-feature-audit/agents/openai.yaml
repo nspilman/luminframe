@@ -1,0 +1,4 @@
+interface:
+  display_name: "QWAN Feature Audit"
+  short_description: "Trace feature boundaries, fix coupling and verify UX"
+  default_prompt: "Use $qwan-feature-audit to map this project’s features, fix unwanted coupling, and repeat the architecture and UX checks until the affected workflows hold together."

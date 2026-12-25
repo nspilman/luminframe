@@ -1,14 +1,13 @@
-import { useEffect, useMemo } from 'react'
+import { useEffect, useMemo, useSyncExternalStore } from 'react'
 import { ApplicationContext } from '@/application/ApplicationContext'
 import { EffectRegistry } from '@/types/shader'
-import { useCustomEffects, CustomEffectEntry } from './useCustomEffects'
+import { useCustomEffects, CustomEffectEntry, type CustomEffectsState } from './useCustomEffects'
 import { useDraftEffects } from './useDraftEffects'
 import { useLocalEffects } from './useLocalEffects'
 import { useFollowedCollections } from './useFollowedCollections'
 import { useForeignEffects } from './useForeignEffects'
 import { useNetworkEffects, NetworkEffectsState } from './useNetworkEffects'
 import { useOfficialEffects } from './useOfficialEffects'
-import { canonicalEffectKey } from '@/lib/shaders/effectKeys'
 
 /**
  * The one place the effect registry is assembled: builtins, the signed-in
@@ -27,16 +26,14 @@ import { canonicalEffectKey } from '@/lib/shaders/effectKeys'
  * published effect and its in-progress twin show side by side — visible, not
  * deduped, since the bodies may genuinely differ mid-edit.
  *
- * `ready` is false only while either source is still loading. Signed out with
- * no dev directory, it is immediately true: the registry is just the
- * builtins, fully known.
+ * `ready` covers local and personal sources. The caller also waits for
+ * `officialStatus` when restoring an existing edit.
  *
- * Mirroring is registration-only: signing out empties the React registry (the
- * picker stops offering custom effects) but leaves stale entries registered in
- * the repository. That is deliberate slack, not a leak — an applied custom
- * effect still on the pipeline keeps rendering until the pipeline drops it.
+ * The catalog is discoverable. An open edit can additionally retain a
+ * definition across refreshes, deletes and account changes.
  */
 export interface EffectRegistryState {
+  catalog: EffectRegistry
   registry: EffectRegistry
   custom: CustomEffectEntry[]
   /**
@@ -53,7 +50,7 @@ export interface EffectRegistryState {
   officialStatus: 'idle' | 'snapshot' | 'loaded' | 'failed'
   ready: boolean
   /** Published records that failed the pipeline — the creator's fix list. */
-  publishedSkipped: Array<{ uri: string; reasons: string[] }>
+  publishedSkipped: CustomEffectsState['skipped']
   /** Re-fetch the published effects (after a publish or delete). */
   refreshPublished: () => void
 }
@@ -63,11 +60,7 @@ export function useEffectRegistry(did: string | null): EffectRegistryState {
   const { entries: local, ready: localReady } = useLocalEffects()
   const drafts = useDraftEffects()
 
-  const localCanonical = useMemo(
-    () => local.map((entry) => ({ ...entry, key: canonicalEffectKey(entry.key) })),
-    [local]
-  )
-  const custom = useMemo(() => [...localCanonical, ...drafts, ...published], [localCanonical, drafts, published])
+  const custom = useMemo(() => [...local, ...drafts, ...published], [local, drafts, published])
   const foreign = useForeignEffects()
   const network = useNetworkEffects()
   const official = useOfficialEffects()
@@ -84,7 +77,7 @@ export function useEffectRegistry(did: string | null): EffectRegistryState {
     () => followed.collections.flatMap((c) => c.entries),
     [followed.collections]
   )
-  const effectsByKey = useMemo(
+  const catalog = useMemo(
     () =>
       Object.fromEntries(
         [...official.entries, ...followedEntries, ...foreign, ...network.entries, ...custom].map((e) => [e.key, e.effect])
@@ -92,16 +85,16 @@ export function useEffectRegistry(did: string | null): EffectRegistryState {
     [custom, foreign, network.entries, official.entries, followedEntries]
   )
 
-  useEffect(() => {
-    ApplicationContext.getInstance().registerCustomEffects(effectsByKey)
-  }, [effectsByKey])
+  const context = ApplicationContext.getInstance()
+  const retained = useSyncExternalStore(context.subscribeToRetainedEffects, context.getRetainedEffects)
+  const registry = useMemo(() => ({ ...catalog, ...retained }), [catalog, retained])
 
-  // No bundled base to spread under: the library IS the canon-loaded official
-  // entries, merged in effectsByKey with everything else.
-  const registry = effectsByKey
+  useEffect(() => {
+    context.registerCustomEffects(catalog)
+  }, [context, catalog])
 
   return useMemo(
-    () => ({ registry, custom, network, officialStatus: official.status, ready: status !== 'loading' && localReady, publishedSkipped, refreshPublished }),
-    [registry, custom, network, official.status, status, localReady, publishedSkipped, refreshPublished]
+    () => ({ registry, catalog, custom, network, officialStatus: official.status, ready: status !== 'loading' && localReady, publishedSkipped, refreshPublished }),
+    [registry, catalog, custom, network, official.status, status, localReady, publishedSkipped, refreshPublished]
   )
 }

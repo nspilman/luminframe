@@ -42,7 +42,10 @@ export function thumbnailDimensions(source: Dimensions, maxEdge: number): Dimens
  */
 export async function renderEffectThumbnails(
   source: Image,
-  effects: Record<EffectKey, ShaderEffect>
+  effects: Record<EffectKey, ShaderEffect>,
+  stack: readonly import('@/domain/models/EditPipeline').AppliedEffect[] = [],
+  keys: EffectKey[] = Object.keys(effects),
+  cancelled: () => boolean = () => false
 ): Promise<Record<EffectKey, string>> {
   const dims = thumbnailDimensions(source.getDimensions(), MAX_EDGE)
   const canvas = document.createElement('canvas')
@@ -54,17 +57,10 @@ export async function renderEffectThumbnails(
   for (const [key, effect] of Object.entries(effects)) repository.register(key, effect)
   const renderEdit = new RenderEditUseCase(repository, adapter)
 
-  // Tearing down the offscreen adapter clears its texture cache, which disposes
-  // every cached Image — including the source. A blob-less clone makes that
-  // dispose a no-op, so we never revoke the live editor's source URL.
-  const safeSource = new Image(source.id, source.getDimensions(), { url: source.data.url })
   const resolution = dims.toArray()
-
-  // Each thumbnail is one effect at its defaults on the source: the same engine
-  // door the live editor uses, with an empty committed pipeline and the effect
-  // as the lone draft pass.
-  const pipeline = EditPipeline.empty().withSource(safeSource)
-  const keys: EffectKey[] = Object.keys(effects)
+  const pipeline = EditPipeline.empty().withSource(source).withEffects(
+    stack.filter(e => !e.hidden && effects[e.type]).map(({ type, params }) => ({ type, params }))
+  )
   // The repository resolves every key here because every key was registered
   // above — it is the one resolver.
   const renderPass = (type: EffectKey) =>
@@ -75,7 +71,7 @@ export async function renderEffectThumbnails(
           type,
           params: {
             ...repository.getShader(type).defaultValues,
-            imageTexture: safeSource,
+            imageTexture: source,
             resolution,
           },
         },
@@ -91,7 +87,9 @@ export async function renderEffectThumbnails(
     await primeTexture(adapter, () => renderPass(keys[0]))
 
     const thumbnails: Record<EffectKey, string> = {}
-    for (const type of keys) {
+    for (const [index, type] of keys.entries()) {
+      if (index > 0 && index % 3 === 0) await new Promise<void>((resolve) => setTimeout(resolve, 0))
+      if (cancelled()) break
       renderPass(type)
       thumbnails[type] = canvas.toDataURL('image/png')
     }
@@ -106,10 +104,7 @@ export async function renderEffectThumbnails(
  * once it's ready (or after a timeout). Reading the canvas before this would
  * capture blank frames, since the texture hasn't been uploaded to the GPU yet.
  */
-function primeTexture(
-  adapter: ThreeJSRenderingAdapter,
-  firstRender: () => void
-): Promise<void> {
+function primeTexture(adapter: ThreeJSRenderingAdapter, firstRender: () => void): Promise<void> {
   return new Promise((resolve) => {
     let settled = false
     const done = () => {

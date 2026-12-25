@@ -1,75 +1,94 @@
-import { useCallback, useState } from 'react'
-import type { Composition } from '@/domain/composition/Composition'
-import type { SerializedSession } from '@/lib/editorSession'
-import type { AtprotoSession } from './useAtprotoSession'
-import { isMissingScopeError, isSessionExpiredError } from '@/infrastructure/atproto/authErrors'
+import { useLayoutEffect, useMemo, useState, useRef } from 'react'
+import { LuminframePagePublishAdapter } from '@/infrastructure/adapters/LuminframePagePublishAdapter'
 import { LuminframeVisualizerPublishAdapter } from '@/infrastructure/adapters/LuminframeVisualizerPublishAdapter'
-import { toLuminframeUrl } from '@/lib/publishUrls'
-import { browserOnlyEffectKey, browserOnlySlug } from '@/lib/shaders/publishability'
-import { canonicalEffectKey } from '@/lib/shaders/effectKeys'
+import { LUMINFRAME_VISUALIZER_COLLECTION } from '@/infrastructure/adapters/luminframeVisualizerRecords'
+import { createVisualizerJournal } from '@/infrastructure/atproto/visualizerDelivery'
+import { toVisualizerPageUrl } from '@/lib/publishUrls'
+import type { AtprotoSession } from './useAtprotoSession'
+import type { Projects } from './useProjects'
+import { browserOnlyEffectKey } from '@/lib/shaders/publishability'
+import { toMusicSession } from '@/domain/composition/MusicArrangement'
+import { isMissingScopeError, isSessionExpiredError } from '@/infrastructure/atproto/authErrors'
 
-export type MusicPublishPhase = 'idle' | 'publishing' | 'success' | 'error'
-export interface MusicPublisher {
-  phase: MusicPublishPhase
-  uri: string | null
-  cid: string | null
-  url: string | null
-  error: string | null
-  publish: (input: { name: string; editor: SerializedSession; music: Composition['music'] }) => Promise<void>
-  reset: () => void
-}
+type Receipt = { revision: string; url?: string }
+export function useMusicPublish(
+  session: AtprotoSession,
+  work: Pick<Projects, 'revision' | 'captureVisualizer'>,
+  active = true
+) {
+  const [receipt, setReceipt] = useState<Receipt>()
+  const [journal] = useState(createVisualizerJournal)
+  const running = useRef(false)
+  const revision = JSON.stringify([session.did, work.revision])
+  const current = receipt?.revision === revision ? receipt : undefined
+  // Changing sessions (even for the same DID), editing or leaving ends this authorization.
+  const context = useMemo(() => ({ revision, agent: session.agent, active }), [revision, session.agent, active])
+  const latest = useRef<typeof context | null>(null)
+  useLayoutEffect(() => {
+    latest.current = context.active ? context : null
+    return () => { latest.current = null }
+  }, [context])
 
-type MusicPublishState = Pick<MusicPublisher, 'phase' | 'uri' | 'cid' | 'url' | 'error'>
-const IDLE: MusicPublishState = { phase: 'idle', uri: null, cid: null, url: null, error: null }
-
-/** Owns the one-write PDS lifecycle for an image-free Music composition. */
-export function useMusicPublish(session: AtprotoSession): MusicPublisher {
-  const [state, setState] = useState(IDLE)
-  const publish = useCallback(async (input: { name: string; editor: SerializedSession; music: Composition['music'] }) => {
-    if (!session.agent) {
-      setState({ ...IDLE, phase: 'error', error: 'Sign in first to publish this music composition.' })
-      return
+  async function deliver() {
+    const { agent, did } = session
+    if (!agent || !did || agent.assertDid !== did) throw Error('Sign in to share a visualizer.')
+    const beforeWrite = () => {
+      if (latest.current !== context || agent.assertDid !== did)
+        throw Error('The piece or account changed. Review it before sharing.')
     }
-    // A dev local-effects entry may be the authoring copy of a built-in shader
-    // (for example local://chromatic-aberration). Normalize that copy before
-    // validating and writing the recipe; custom local effects still remain
-    // local and are correctly rejected below.
-    const editor = {
-      ...input.editor,
-      selectedShader: input.editor.selectedShader
-        ? canonicalEffectKey(input.editor.selectedShader)
-        : input.editor.selectedShader,
-      effects: input.editor.effects.map((effect) => ({
-        ...effect,
-        type: canonicalEffectKey(effect.type),
-      })),
-    }
-    const publishInput = { ...input, editor }
-    console.info('[music publish] effect keys', {
-      raw: input.editor.effects.map((effect) => effect.type),
-      canonical: editor.effects.map((effect) => effect.type),
+    beforeWrite()
+    const c = await work.captureVisualizer()
+    if (!c.music.trackId) throw Error('Choose a song first.')
+    const sourceImage = c.editor.images.find((i) => i.id === c.editor.sourceId)
+    if (!sourceImage) throw Error('Choose a photo first.')
+    if (browserOnlyEffectKey(c.editor.effects.map((e) => e.type)))
+      throw Error('Publish local shaders before sharing this visualizer.')
+    const { attempt, input } = await journal.reserve(did, {
+      name: c.name, editor: toMusicSession(c.editor), music: c.music, sourceImage,
     })
-    const browserOnly = browserOnlyEffectKey(editor.effects.map((effect) => effect.type))
-    if (browserOnly) {
-      setState({ ...IDLE, phase: 'error', error: `“${browserOnlySlug(browserOnly)}” is a local effect. Publish it from the Shader Editor first, then publish this music composition.` })
-      return
-    }
-    setState({ ...IDLE, phase: 'publishing' })
+    beforeWrite()
+
+    let durable = journal.remember(attempt)
     try {
-      const result = await new LuminframeVisualizerPublishAdapter(session.agent).publishMusic(publishInput)
-      setState({ phase: 'success', uri: result.uri, cid: result.cid, url: toLuminframeUrl(result.uri), error: null })
-    } catch (err) {
-      console.error('Music composition save failed:', err)
-      if (isMissingScopeError(err)) {
-        setState({ ...IDLE, phase: 'error', error: 'Your sign-in predates music publishing. Sign out, then sign in again to grant the visualizer write permission.' })
-      } else if (isSessionExpiredError(err)) {
-        session.clearSession()
-        setState({ ...IDLE, phase: 'error', error: 'Your session expired. Please sign in again.' })
-      } else {
-        setState({ ...IDLE, phase: 'error', error: 'Could not publish this music composition. Please try again.' })
+      if (!attempt.visualizerCid) {
+        const result = await new LuminframeVisualizerPublishAdapter(agent).publishMusic(input, attempt, beforeWrite)
+        attempt.visualizerCid = result.cid
+        durable = journal.remember(attempt)
       }
+      setReceipt({ revision })
+      beforeWrite()
+      const visualizer = {
+        uri: `at://${did}/${LUMINFRAME_VISUALIZER_COLLECTION}/${attempt.rkey}`,
+        cid: attempt.visualizerCid,
+      }
+      const page = await new LuminframePagePublishAdapter(agent).publishPage({ name: c.name, visualizer }, attempt)
+      const url = toVisualizerPageUrl(page.uri)
+      if (!url) throw Error('Invalid page address.')
+      journal.remember(attempt, true)
+      setReceipt({ revision, url })
+    } catch (e) {
+      if (latest.current !== context)
+        throw Error('Sharing paused because the piece or account changed. Reopen the original to finish sharing it.')
+      if (isSessionExpiredError(e)) {
+        session.clearSession()
+        throw Error('Your session expired. Sign in again.')
+      }
+      if (isMissingScopeError(e)) throw Error('Sign out and sign back in to grant publishing access.')
+      const message = attempt.visualizerCid
+        ? 'The visualizer was published. Retry to finish the page.'
+        : 'Could not confirm the visualizer. Check your connection and image size.'
+      throw Error(durable ? message : message + ' Keep this tab open to retry.')
     }
-  }, [session.agent, session.clearSession])
-  const reset = useCallback(() => setState(IDLE), [])
-  return { ...state, publish, reset }
+  }
+
+  async function publish() {
+    if (current?.url || running.current) return
+    running.current = true
+    try {
+      await deliver()
+    } finally {
+      running.current = false
+    }
+  }
+  return { publish, url: current?.url, retry: !!current && !current.url }
 }

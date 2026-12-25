@@ -30,6 +30,11 @@ export interface SoundRenderInput {
 }
 
 export interface RenderingPort {
+  /** Changes only when the source, layers or surface are replaced. */
+  readonly editRevision?: number;
+  waitForInputs?(): Promise<void>;
+  clearEdit?(): void;
+  setPreviewActive?(active: boolean): void;
   /** Live numeric modulation; omitted by offscreen/static renderers. */
   setSoundInput?(input: SoundRenderInput | null): void;
   /**

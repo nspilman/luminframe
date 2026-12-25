@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useCallback } from 'react'
+import { useGalleryRead } from './useGalleryRead'
 import {
   fetchAncestry,
   fetchRemixesOf,
@@ -11,6 +12,7 @@ export interface Lineage {
   ancestors: LuminframeImageView[]
   /** The direct remixes of this image, newest first. */
   children: LuminframeImageView[]
+  incomplete?: boolean
 }
 
 const EMPTY: Lineage = { status: 'loading', ancestors: [], children: [] }
@@ -22,29 +24,19 @@ const EMPTY: Lineage = { status: 'loading', ancestors: [], children: [] }
  * page's work, not the lightbox's. Re-runs when the image identity changes and
  * drops a result that arrives after the page moved on.
  */
-export function useLineage(image: LuminframeImageView | null): Lineage {
-  const [lineage, setLineage] = useState<Lineage>(EMPTY)
-
-  useEffect(() => {
-    if (!image) {
-      setLineage(EMPTY)
-      return
+export function useLineage(image: LuminframeImageView | null) {
+  const read = useCallback(async (): Promise<Lineage> => {
+    if (!image) return EMPTY
+    const [ancestors, { children, incomplete }] = await Promise.all([
+      fetchAncestry(image),
+      fetchRemixesOf(image.uri).catch(() => ({ children: [], incomplete: true })),
+    ])
+    return {
+      status: 'loaded', ancestors, children,
+      incomplete: incomplete || !!(ancestors[0] ?? image).remixOf,
     }
-    let active = true
-    setLineage({ status: 'loading', ancestors: [], children: [] })
-
-    Promise.all([fetchAncestry(image), fetchRemixesOf(image.uri)])
-      .then(([ancestors, children]) => {
-        if (active) setLineage({ status: 'loaded', ancestors, children })
-      })
-      .catch(() => {
-        if (active) setLineage({ status: 'error', ancestors: [], children: [] })
-      })
-
-    return () => {
-      active = false
-    }
-  }, [image?.uri])
-
-  return lineage
+  }, [image?.uri, image?.cid, image?.remixOf?.uri, image?.remixOf?.cid])
+  const { value, error, retry } = useGalleryRead(image ? read : null)
+  const lineage: Lineage = error !== undefined ? { ...EMPTY, status: 'error' } : value ?? EMPTY
+  return { ...lineage, retry }
 }

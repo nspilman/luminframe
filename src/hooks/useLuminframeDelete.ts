@@ -1,28 +1,36 @@
-import { useCallback } from 'react'
-import { AtprotoSession } from './useAtprotoSession'
-import { parseAtUri } from '@/infrastructure/atproto/luminframeFeed'
+import { useCallback, useLayoutEffect, useRef } from 'react'
+import type { AtprotoSession } from './useAtprotoSession'
+import type { EFFECT_COLLECTION } from '@/effects-contract'
+import { parseAtUri, type LUMINFRAME_COLLECTION } from '@/infrastructure/atproto/luminframeFeed'
 
-/**
- * Returns a function that deletes one of the signed-in user's own records by
- * AT-URI — the retract half of ownership (you can already write to your PDS;
- * this lets you take it back). Generic over collections: the gallery deletes
- * com.luminframe.image records with it, the Effect Creator com.luminframe.effect.
- *
- * The write always targets the agent's own repo (`assertDid`), so it can only
- * ever delete the caller's records; the collection + rkey come from the URI.
- */
-export function useLuminframeDelete(agent: AtprotoSession['agent']) {
-  return useCallback(
-    async (uri: string): Promise<void> => {
-      if (!agent) throw new Error('Sign in to delete.')
-      const parsed = parseAtUri(uri)
-      if (!parsed) throw new Error('Malformed record URI.')
+/** A confirmation authorizes one displayed version of one record in this account. */
+export function useLuminframeDelete(
+  agent: AtprotoSession['agent'],
+  collection: typeof LUMINFRAME_COLLECTION | typeof EFFECT_COLLECTION
+) {
+  const current = useRef(agent)
+  useLayoutEffect(() => {
+    current.current = agent
+    return () => { current.current = null }
+  }, [agent])
+
+  return useCallback(async (uri: string, cid: string | undefined): Promise<void> => {
+    if (!agent || current.current !== agent) throw Error('Check your account and sign in again to delete.')
+    const parsed = parseAtUri(uri)
+    if (!parsed || parsed.did !== agent.assertDid || parsed.collection !== collection)
+      throw Error('This record does not belong to the current account or collection.')
+    if (typeof cid !== 'string' || !cid.trim()) throw Error('Reload to verify the record before deleting.')
+    try {
       await agent.com.atproto.repo.deleteRecord({
-        repo: agent.assertDid,
-        collection: parsed.collection,
+        repo: parsed.did,
+        collection,
         rkey: parsed.rkey,
+        swapRecord: cid,
       })
-    },
-    [agent]
-  )
+    } catch (error) {
+      if (error && typeof error === 'object' && 'error' in error && error.error === 'InvalidSwap')
+        throw Error('This record changed. Reload and review it before deleting.')
+      throw Error('Could not confirm deletion. Reload to check the record before trying again.')
+    }
+  }, [agent, collection])
 }

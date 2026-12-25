@@ -16,16 +16,6 @@ export class ColorRenderer implements ParameterRenderer<Color> {
     value: Color,
     onChange: (value: Color) => void
   ) {
-    return (
-      <div className="space-y-2">
-        <label className="text-sm font-medium text-zinc-400">
-          {param.label}
-        </label>
-        <ColorPicker
-          color={value}
-          setColor={onChange}
-        />
-      </div>
-    );
+    return <ColorPicker label={param.label} color={value} setColor={onChange} />;
   }
 }

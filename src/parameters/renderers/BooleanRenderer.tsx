@@ -1,6 +1,5 @@
 import { ParameterRenderer } from '../types';
 import { ShaderInputDefinition } from '@/types/shader';
-import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 
 /**
@@ -17,16 +16,16 @@ export class BooleanRenderer implements ParameterRenderer<boolean> {
     onChange: (value: boolean) => void
   ) {
     return (
-      <div className="flex items-center justify-between">
-        <Label className="text-sm font-medium text-zinc-400">
+      <label className="flex cursor-pointer items-center justify-between gap-2">
+        <span className="text-sm font-medium text-zinc-400">
           {param.label}
-        </Label>
+        </span>
         <Switch
           checked={value}
           onCheckedChange={onChange}
           className="data-[state=checked]:bg-violet-600"
         />
-      </div>
+      </label>
     );
   }
 }

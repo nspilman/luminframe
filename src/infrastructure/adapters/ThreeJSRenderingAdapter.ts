@@ -50,6 +50,17 @@ export class ThreeJSRenderingAdapter implements RenderingPort {
   private debugPixels = new Uint8Array(4);
   private soundInput: SoundRenderInput | null = null;
   private capturing = false;
+  private revision = 0;
+  get editRevision() { return this.revision; }
+
+  async waitForInputs(): Promise<void> {
+    const revision = this.revision;
+    if (!this.lastChainParams) throw Error('There is no edit to capture.');
+    if (this.capturing) throw Error('An export is already in progress.');
+    await this.textureAdapter.waitForInputs();
+    if (this.revision !== revision) throw Error('The edit changed during export.');
+    if (this.renderer?.getContext().isContextLost?.()) throw Error('The rendering context was lost.');
+  }
   private surfacePrograms = new WeakMap<ShaderEffect, EffectSurfaceProgram>();
   private previewLayout: RenderLayout = IMAGE_LAYOUT;
   private pendingDisplay?: {dimensions:Dimensions; layout:RenderLayout};
@@ -59,7 +70,7 @@ export class ThreeJSRenderingAdapter implements RenderingPort {
   setSoundInput(input: SoundRenderInput | null): void {
     this.soundInput = input;
     soundDebug.event('renderer-input', { attached: !!input, initialized: !!this.renderer, passes: this.lastChainParams?.passes.length });
-    if (this.renderer && this.lastChainParams) this.drawChain();
+    if (this.renderer && this.lastChainParams && !this.capturing) this.drawChain();
     this.syncAnimation();
   }
 
@@ -89,6 +100,7 @@ export class ThreeJSRenderingAdapter implements RenderingPort {
   // The animation clock. When the current chain has a time-dependent effect, a
   // requestAnimationFrame loop re-draws it each frame with an advancing `time`
   // uniform; static chains draw once and the loop stays off, so the GPU idles.
+  private previewActive = true;
   private animationFrameId: number | null = null;
   private clockStartMs: number | null = null;
   // When set, the `time` uniform is pinned to this value instead of the wall
@@ -111,10 +123,7 @@ export class ThreeJSRenderingAdapter implements RenderingPort {
     // source (and any second input) upload asynchronously; the first draw with
     // an unloaded texture is blank, and this fills it in when the pixels land.
     this.textureAdapter.setOnTextureLoad(() => {
-      if (this.lastChainParams) {
-        const { source, passes, sourceSize } = this.lastChainParams;
-        this.renderChain(source, passes, sourceSize);
-      }
+      if (!this.capturing) this.drawChain();
     });
 
     if (canvas) {
@@ -336,9 +345,40 @@ export class ThreeJSRenderingAdapter implements RenderingPort {
   ): void {
     // Remember the chain so a late-arriving texture (or the animation loop) can
     // replay it. See the texture-load callback wired in the constructor.
+    const live = new Set([source.id]);
+    for (const pass of passes) {
+      for (const value of Object.values(pass.params)) if (value instanceof Image) live.add(value.id);
+    }
+    this.textureAdapter.retain(live);
+    const prior = this.lastChainParams;
+    if (prior?.source !== source || prior.passes.length !== passes.length || passes.some((pass, i) => {
+      const old = prior.passes[i];
+      return pass.effect !== old.effect || pass.params !== old.params || pass.sound !== old.sound;
+    })) this.revision++;
     this.lastChainParams = { source, passes, sourceSize };
+    // An async encoder owns the temporary drawing buffer until its final read.
+    // Its finally block redraws the latest edit at the latest display size.
+    if (this.capturing) return;
+    if (prior?.source !== source) this.resetFeedback();
     this.drawChain();
     this.syncAnimation();
+  }
+
+  setPreviewActive(active: boolean): void {
+    this.previewActive = active;
+    this.syncAnimation();
+  }
+
+  clearEdit(): void {
+    this.revision++;
+    this.stopAnimation();
+    this.lastChainParams = null;
+    this.textureAdapter.clearCache();
+    this.resetFeedback();
+    this.soundOffsets = [];
+    this.passMaterials.forEach(entry => entry.material.dispose());
+    this.passMaterials = [];
+    this.renderer?.clear();
   }
 
   /**
@@ -553,7 +593,7 @@ export class ThreeJSRenderingAdapter implements RenderingPort {
    * chain leaves the loop off so the GPU isn't redrawing an unchanging frame.
    */
   private syncAnimation(): void {
-    const needsLoop = !this.capturing && !!this.lastChainParams && (
+    const needsLoop = this.previewActive && !this.capturing && !!this.lastChainParams && (
       chainIsAnimated(this.lastChainParams.passes) ||
       this.soundOffsets.some(offsets => Object.values(offsets ?? {}).some(offset => !!offset.value) && !this.soundInput) ||
       this.lastChainParams.passes.some((pass, i) => Object.keys(this.soundOffsets[i] ?? {}).some(target => !soundRoutes(pass.sound).some(route => route.enabled && (route.target ?? 'opacity') === target))) ||
@@ -699,7 +739,7 @@ export class ThreeJSRenderingAdapter implements RenderingPort {
    * the display buffer. The result matches the source's real pixels (capped at
    * the GPU's max texture size so an oversized photo can't fail the render).
    *
-   * With no chain to replay (no image loaded) it falls back to the current canvas.
+   * The edit and all its image inputs must still be available before capture.
    */
   async exportCanvas(format: ImageFormat): Promise<Blob> {
     return this.exportAtSourceSize((canvas) => this.encodeCanvas(canvas, format));
@@ -719,9 +759,7 @@ export class ThreeJSRenderingAdapter implements RenderingPort {
 
     const canvas = this.renderer.domElement;
     const params = this.lastChainParams;
-    if (!params) {
-      return body(canvas);
-    }
+    if (!params) throw Error('There is no edit to capture.');
 
     const [nativeWidth, nativeHeight] = this.exportBufferSize(params.source);
     return this.withRenderSize(nativeWidth, nativeHeight, () => {
@@ -742,9 +780,12 @@ export class ThreeJSRenderingAdapter implements RenderingPort {
     height: number,
     body: () => T | Promise<T>
   ): Promise<T> {
-    const displayDimensions = this.currentDimensions;
-    const displayLayout = this.previewLayout;
-    const wasAnimating = this.animationFrameId !== null;
+    const revision = this.revision;
+    const renderer = this.renderer;
+    await this.waitForInputs();
+    if (!renderer || this.revision !== revision) throw Error('The edit changed during export.');
+    if (this.capturing) throw Error('An export is already in progress.');
+    this.pendingDisplay = { dimensions: this.currentDimensions, layout: this.previewLayout };
     const liveFeedback = this.feedbackTexture;
     const liveClock = this.clockStartMs;
     this.feedbackTexture = null;
@@ -752,20 +793,27 @@ export class ThreeJSRenderingAdapter implements RenderingPort {
     this.stopAnimation();
     try {
       this.currentDimensions = new Dimensions(width, height);
-      this.renderer!.setSize(width, height, false);
-      return await body();
+      renderer.setSize(width, height, false);
+      const result = await body();
+      if (this.revision !== revision) throw Error('The edit changed during export.');
+      if (renderer.getContext().isContextLost?.()) throw Error('The rendering context was lost.');
+      return result;
     } finally {
-      this.resetFeedback();
-      this.feedbackTexture = liveFeedback;
-      this.capturing = false;
-      this.clockStartMs = liveClock;
-      const restore = this.pendingDisplay ?? {dimensions:displayDimensions,layout:displayLayout};
-      this.pendingDisplay = undefined;
-      this.currentDimensions = restore.dimensions;
-      this.previewLayout = restore.layout;
-      this.renderer!.setSize(restore.dimensions.width, restore.dimensions.height, false);
-      this.drawChain();
-      if (wasAnimating) this.syncAnimation();
+      if (this.revision !== revision) liveFeedback?.dispose();
+      // Rebinding to another canvas transfers ownership to the new renderer.
+      if (this.renderer === renderer) {
+        this.resetFeedback();
+        this.feedbackTexture = this.revision === revision ? liveFeedback : null;
+        this.capturing = false;
+        this.clockStartMs = this.revision === revision ? liveClock : null;
+        const restore = this.pendingDisplay;
+        this.pendingDisplay = undefined;
+        this.currentDimensions = restore.dimensions;
+        this.previewLayout = restore.layout;
+        renderer.setSize(restore.dimensions.width, restore.dimensions.height, false);
+        this.drawChain();
+        this.syncAnimation();
+      }
     }
   }
 
@@ -876,6 +924,13 @@ export class ThreeJSRenderingAdapter implements RenderingPort {
    * Clean up Three.js resources
    */
   dispose(): void {
+    this.revision++;
+    this.capturing = false;
+    if (this.pendingDisplay) {
+      this.currentDimensions = this.pendingDisplay.dimensions;
+      this.previewLayout = this.pendingDisplay.layout;
+      this.pendingDisplay = undefined;
+    }
     // Stop the animation loop before tearing down the renderer it draws into.
     this.stopAnimation();
 

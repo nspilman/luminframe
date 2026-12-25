@@ -1,5 +1,5 @@
 import type { Composition } from './Composition'
-import type { SerializedSession } from '@/lib/editorSession'
+import type { SerializedSession } from './SerializedSession'
 import { readComposition } from './Composition'
 
 /** The reusable part of an editor session. It carries no source pixels. */

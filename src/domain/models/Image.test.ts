@@ -174,9 +174,9 @@ describe('Image', () => {
         }
       } as any;
 
-      await expect(Image.fromUrl('https://example.com/missing.jpg'))
+      await expect(Image.fromUrl('data:image/png;base64,PRIVATE'))
         .rejects
-        .toThrow('Failed to load image from');
+        .toThrow(/^Could not read this image\. Check the file or try a different copy\.$/);
 
       global.Image = originalImage;
     });

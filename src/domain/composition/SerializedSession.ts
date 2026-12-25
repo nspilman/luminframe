@@ -1,0 +1,49 @@
+import type { SoundRouting } from '@/domain/audio/SoundBinding'
+import type { EffectKey } from '@/types/shader'
+
+export type SerializedValue =
+  | { t: 'str'; v: string }
+  | { t: 'num'; v: number }
+  | { t: 'bool'; v: boolean }
+  | { t: 'null' }
+  | { t: 'numArr'; v: number[] }
+  | { t: 'f32'; v: number[] }
+  | { t: 'color'; v: [number, number, number] }
+  | { t: 'imageRef'; id: string }
+
+export type SerializedVars = Record<string, SerializedValue>
+
+export interface SerializedImage {
+  id: string
+  /** A data URL — self-contained pixels that survive a reload. */
+  url: string
+}
+
+interface SerializedEffect {
+  type: EffectKey
+  params: SerializedVars
+  hidden?: boolean
+  sound?: SoundRouting
+}
+
+export interface SerializedSession {
+  /** Fingerprints for the exact definitions used by a project, including hidden layers and drafts. */
+  effectVersions?: Record<EffectKey, string>
+  remixOf?: import('@/types/atproto').StrongRef
+  version: number
+  /** The photo being edited, by id into `images`. */
+  sourceId: string
+  /** The selected effect, or null when none is chosen (the pristine landing). */
+  selectedShader: EffectKey | null
+  draftSound?: SoundRouting
+  editingIndex?: number | null
+  draft: SerializedVars
+  effects: SerializedEffect[]
+  images: SerializedImage[]
+}
+
+export function sessionEffectKeys(session: SerializedSession): EffectKey[] {
+  const keys = new Set(session.effects.map((step) => step.type))
+  if (session.selectedShader) keys.add(session.selectedShader)
+  return [...keys]
+}

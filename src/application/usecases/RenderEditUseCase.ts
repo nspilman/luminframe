@@ -50,7 +50,7 @@ export class RenderEditUseCase {
     // door every render walks through, keeps canvas, download, and save
     // showing the same picture.
     const passes: RenderPass[] = [
-      ...pipeline.effects.filter((effect) => !effect.hidden).map((effect) => ({
+      ...pipeline.visibleEffects.map((effect) => ({
         effect: this.shaders.getShader(effect.type),
         params: effect.params,
         ...(effect.sound ? { sound: effect.sound } : {}),

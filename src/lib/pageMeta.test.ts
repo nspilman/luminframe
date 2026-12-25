@@ -150,3 +150,9 @@ describe('staticPageMeta', () => {
     expect(staticPageMeta('/', 'https://luminframe.com/').title).toContain('edit photos')
   })
 })
+
+it('keeps route and edge metadata aligned for trailing slashes and malformed links', () => {
+  expect(imageTargetFromUrl('/image/did/%E0%A4', '')).toBeNull()
+  expect(staticPageMeta('/music/', 'https://luminframe.com/music/').title).toMatch(/^Music/)
+  expect(staticPageMeta('/page/', 'https://luminframe.com/page/').title).toMatch(/^Visualizer/)
+})

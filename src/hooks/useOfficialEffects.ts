@@ -35,6 +35,7 @@ export const OFFICIAL_SNAPSHOT_KEY = 'luminframe.officialEffects'
 export interface OfficialEffectsState {
   /** idle → snapshot (serving the cached copy) → loaded; 'failed' only with no snapshot to fall back on. */
   status: 'idle' | 'snapshot' | 'loaded' | 'failed'
+  refreshFailed?: boolean
   entries: CustomEffectEntry[]
 }
 
@@ -88,38 +89,58 @@ function setState(next: OfficialEffectsState): void {
 
 function getState(): OfficialEffectsState {
   if (state === null) {
+    state = { status: 'idle', entries: [] }
     const snapshot = readSnapshot()
-    state = snapshot
-      ? { status: 'snapshot', entries: rekeyOfficialEntries(buildCustomEffectEntries(snapshot).entries) }
-      : { status: 'idle', entries: [] }
+    if (snapshot && snapshot.every((r) => typeof r?.uri === 'string')) {
+      const { entries } = buildCustomEffectEntries(snapshot)
+      if (entries.length || !snapshot.length) state = { status: 'snapshot', entries: rekeyOfficialEntries(entries) }
+    }
   }
   return state
 }
 
-function ensureFetched(): void {
+export function refreshOfficialEffects(): void {
   if (fetchStarted) return
   fetchStarted = true
   fetchFeaturedEffectRecords()
     .then((records) => {
+      const { entries } = buildCustomEffectEntries(records)
+      if (entries.length !== records.length) {
+        // A first visit can still use valid definitions. Never replace a
+        // complete snapshot with a partially compiled set.
+        const cached = getState()
+        setState(cached.status === 'snapshot'
+          ? { ...cached, refreshFailed: true }
+          : { status: 'failed', entries: rekeyOfficialEntries(entries) })
+        fetchStarted = false
+        return
+      }
       writeSnapshot(records)
-      setState({ status: 'loaded', entries: rekeyOfficialEntries(buildCustomEffectEntries(records).entries) })
+      setState({ status: 'loaded', entries: rekeyOfficialEntries(entries) })
     })
     .catch(() => {
       // Offline or canon unreachable: the snapshot (already showing) is the
       // working library. 'failed' is only the no-snapshot first visit.
+      fetchStarted = false
       const current = getState()
-      if (current.status !== 'snapshot') setState({ status: 'failed', entries: [] })
+      setState(current.status === 'snapshot'
+        ? { ...current, refreshFailed: true }
+        : { ...current, status: 'failed' })
     })
 }
 
 function subscribe(listener: () => void): () => void {
+  if (!listeners.size) window.addEventListener('online', refreshOfficialEffects)
   listeners.add(listener)
-  return () => listeners.delete(listener)
+  return () => {
+    listeners.delete(listener)
+    if (!listeners.size) window.removeEventListener('online', refreshOfficialEffects)
+  }
 }
 
 export function useOfficialEffects(): OfficialEffectsState {
   const snapshot = useSyncExternalStore(subscribe, getState)
-  useEffect(ensureFetched, [])
+  useEffect(refreshOfficialEffects, [])
   return snapshot
 }
 

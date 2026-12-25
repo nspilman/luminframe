@@ -15,6 +15,9 @@ import { EffectKey } from '@/types/shader'
  */
 
 export interface StoredDraft {
+  id?: string
+  /** Only an executable change needs its own key in an existing edit. */
+  revision?: string
   slug: string
   name: string
   description?: string
@@ -40,8 +43,13 @@ export function draftKey(slug: string): EffectKey {
   return `draft://${slug}`
 }
 
+export function draftEffectKey(draft: StoredDraft): EffectKey {
+  const key = draftKey(draft.id ?? draft.slug)
+  return draft.revision ? `${key}@${draft.revision}` : key
+}
+
 export function parseDraftKey(key: EffectKey): string | null {
-  return key.startsWith('draft://') ? key.slice('draft://'.length) : null
+  return key.startsWith('draft://') ? key.slice('draft://'.length).split('@')[0] : null
 }
 
 /**
@@ -73,51 +81,67 @@ const VERSION = 1
 /** Fired on every save/delete — the one signal registry hooks listen for. */
 export const DRAFTS_CHANGED_EVENT = 'luminframe.effectDrafts.changed'
 
-interface DraftsEnvelope {
-  version: number
-  drafts: StoredDraft[]
-}
-
-/**
- * Read all drafts. A version mismatch discards the store rather than
- * rehydrating a shape this build no longer understands (the editorSession
- * precedent); malformed storage reads as empty.
- */
-export function loadDrafts(): StoredDraft[] {
+/** A missing store can be initialized. An unreadable or newer one must survive unchanged. */
+function readDrafts(): StoredDraft[] | null {
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
-    if (!raw) return []
-    const parsed: unknown = JSON.parse(raw)
-    if (
-      typeof parsed !== 'object' ||
-      parsed === null ||
-      (parsed as DraftsEnvelope).version !== VERSION ||
-      !Array.isArray((parsed as DraftsEnvelope).drafts)
-    ) {
-      return []
-    }
-    return (parsed as DraftsEnvelope).drafts
+    if (raw === null) return []
+    const parsed = JSON.parse(raw)
+    if (parsed?.version !== VERSION || !Array.isArray(parsed.drafts)) return null
+    const drafts: StoredDraft[] = parsed.drafts
+    return drafts.every(d => d && typeof d.slug === 'string' && typeof d.name === 'string' &&
+      typeof d.body === 'string' && Array.isArray(d.params) && d.params.every(p => p && typeof p.type === 'string'))
+      ? drafts : null
   } catch {
-    return []
+    return null
   }
 }
 
-function persist(drafts: StoredDraft[]): void {
+export function loadDrafts(): StoredDraft[] {
+  return readDrafts() ?? []
+}
+
+export class DraftConflict extends Error {}
+
+function persist(drafts: StoredDraft[]): boolean {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({ version: VERSION, drafts }))
   } catch {
-    // Quota or unavailability — the in-memory draft is still live; the next
-    // successful save catches up.
+    return false
   }
   window.dispatchEvent(new Event(DRAFTS_CHANGED_EVENT))
+  return true
 }
 
-/** Insert or replace the draft with this slug. */
-export function saveDraft(draft: StoredDraft): void {
-  const rest = loadDrafts().filter((d) => d.slug !== draft.slug)
-  persist([draft, ...rest])
+/** Legacy drafts use the original slug as their permanent ID. Rename is one atomic write. */
+export function saveDraft(draft: StoredDraft, expected?: StoredDraft | null): boolean {
+  const drafts = readDrafts()
+  if (!drafts) return false
+  const id = draft.id ?? draft.slug
+  const previous = drafts.find((d) => (d.id ?? d.slug) === id)
+  // The executable revision alone misses renames and changes to descriptive text.
+  if (expected !== undefined && JSON.stringify(previous ?? null) !== JSON.stringify(expected))
+    throw new DraftConflict('This draft changed or was removed in another tab.')
+  if (!draft.slug || drafts.some((d) => d.slug === draft.slug && (d.id ?? d.slug) !== id)) return false
+  const changed = previous && (
+    previous.body !== draft.body ||
+    previous.animatedBy !== draft.animatedBy ||
+    JSON.stringify(previous.params) !== JSON.stringify(draft.params)
+  )
+  // Trying or publishing an unchanged shader must not invalidate another open tab.
+  if (previous && !changed && previous.slug === draft.slug && previous.name === draft.name &&
+      previous.description === draft.description) return true
+  // Replace the saved draft, never accumulate copies. The open edit owns
+  // any earlier versions it needs until its layers and undo release them.
+  const revision = changed ? crypto.randomUUID() : previous?.revision
+  const saved = revision ? { ...draft, revision } : draft
+  return persist([saved, ...drafts.filter((d) => (d.id ?? d.slug) !== id)])
 }
 
-export function deleteDraft(slug: string): void {
-  persist(loadDrafts().filter((d) => d.slug !== slug))
+export function deleteDraft(slug: string, expected?: StoredDraft): boolean {
+  const drafts = readDrafts()
+  if (!drafts) return false
+  const target = drafts.find(d => d.slug === slug)
+  if (!target || (expected && JSON.stringify(target) !== JSON.stringify(expected))) return false
+  return persist(drafts.filter(d => d !== target))
 }

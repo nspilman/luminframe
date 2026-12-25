@@ -35,12 +35,16 @@ const DRAFT_PREVIEW_KEY = 'draft-preview'
 export interface EffectPreview {
   canvasRef: (el: HTMLCanvasElement | null) => void
   image: Image | null
+  error: string | null
   loadSample: () => Promise<void>
   loadFile: (file: File) => Promise<void>
-  showEffect: (effect: ShaderEffect, values: ShaderInputVars) => void
+  showEffect: (effect: ShaderEffect | null, values: ShaderInputVars) => void
 }
 
-export function useEffectPreview(): EffectPreview {
+export function useEffectPreview(sourceUrl?: string | null, active = true): EffectPreview {
+  const generation = useRef(0)
+  const [renderError, setRenderError] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
   const [image, setImage] = useState<Image | null>(null)
   const canvasElRef = useRef<HTMLCanvasElement | null>(null)
   const adapterRef = useRef<ThreeJSRenderingAdapter | null>(null)
@@ -65,11 +69,10 @@ export function useEffectPreview(): EffectPreview {
     canvasElRef.current = el
   }, [])
 
-  // Dispose on unmount only. Disposal also revokes the test image's blob URL
-  // (the adapter's texture cache owns it by then), which is correct: the
-  // image is this surface's own.
+  // The creator owns the images. This hook owns the rendering surface.
   useEffect(() => {
     return () => {
+      generation.current++
       adapterRef.current?.dispose()
       adapterRef.current = null
       repoRef.current = null
@@ -77,25 +80,32 @@ export function useEffectPreview(): EffectPreview {
     }
   }, [])
 
-  const loadFile = useCallback(
-    async (file: File) => {
+  // Reserve the request before fetching. A slow initial image must never
+  // displace a file the author chose in the meantime.
+  const load = useCallback(async (source: File | string) => {
+    const ticket = ++generation.current
+    setError(null)
+    const sample = () => urlToFile(SAMPLE_IMAGE_URL, 'sample')
+    try {
+      let file = typeof source === 'string'
+        ? await urlToFile(source, source === SAMPLE_IMAGE_URL ? 'sample' : 'current')
+        : source
+      if (!file && source !== SAMPLE_IMAGE_URL && ticket === generation.current) file = await sample()
+      if (ticket !== generation.current) return
+      if (!file) throw new Error('Missing preview image')
       const next = await loadFromFile(file)
-      setImage((prev) => {
-        // The old image belongs to this surface alone; release it. The
-        // adapter's cached texture for it is replaced on the next render.
-        prev?.dispose()
-        return next
-      })
-    },
-    [loadFromFile]
-  )
+      if (generation.current === ticket) setImage(next)
+      else next.dispose()
+    } catch {
+      if (ticket === generation.current) setError('Could not load that preview. Try another image.')
+    }
+  }, [loadFromFile])
+  const loadSample = useCallback(() => load(SAMPLE_IMAGE_URL), [load])
+  useEffect(() => { void load(sourceUrl || SAMPLE_IMAGE_URL) }, [load, sourceUrl])
 
-  const loadSample = useCallback(async () => {
-    const file = await urlToFile(SAMPLE_IMAGE_URL, 'sample')
-    if (file) await loadFile(file) // a failed fetch just doesn't load — urlToFile's contract
-  }, [loadFile])
+  useEffect(() => { adapterRef.current?.setPreviewActive(active) }, [active])
 
-  const showEffect = useCallback((effect: ShaderEffect, values: ShaderInputVars) => {
+  const render = useCallback((effect: ShaderEffect, values: ShaderInputVars) => {
     const renderEdit = engine()
     if (!renderEdit || !image || !repoRef.current || !adapterRef.current) return
     // Size the buffer to the image so the render is pixel-true to it.
@@ -114,5 +124,16 @@ export function useEffectPreview(): EffectPreview {
     )
   }, [engine, image])
 
-  return { canvasRef, image, loadSample, loadFile, showEffect }
+  const showEffect = useCallback((effect: ShaderEffect | null, values: ShaderInputVars) => {
+    if (!active) return
+    try {
+      if (effect) render(effect, values)
+      else adapterRef.current?.clearEdit()
+      setRenderError(null)
+    } catch {
+      setRenderError('Preview unavailable. Your shader edits are still here.')
+    }
+  }, [active, render])
+
+  return { canvasRef, image, error: error ?? renderError, loadSample, loadFile: load, showEffect }
 }

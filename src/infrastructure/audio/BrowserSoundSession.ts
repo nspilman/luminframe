@@ -1,8 +1,9 @@
+import { isTrackId, trackQuery } from '@/domain/audio/TrackId';
 import { transientSensitivity } from './onsets/settings';
 import { ageOfLastHit, hitEnvelope } from '@/domain/audio/HitTimeline';
 import { soundDebug } from '@/infrastructure/diagnostics/SoundDebug';
 import { SoundAnalysis, zeroRaw, zeroSignals, clamp01, SOUND_CALIBRATION } from '@/domain/audio/SoundAnalysis';
-import { SoundSessionPort, initialSoundSnapshot, clampPlaybackPosition } from '@/application/ports/SoundSessionPort';
+import { ListeningScope, SettingOrigin, SoundSessionPort, initialSoundSnapshot, clampPlaybackPosition } from '@/application/ports/SoundSessionPort';
 declare const __PLYR_API_BASE__: string;
 const PREFERENCES_KEY = 'luminframe.sound.preferences.v1';
 const VOLUME_SMOOTHING_SECONDS = 0.03;
@@ -35,8 +36,11 @@ export class BrowserSoundSession implements SoundSessionPort {
     private waves = [new Float32Array(2048), new Float32Array(2048)];
     private spectra = [new Float32Array(1024), new Float32Array(1024)];
     private onPageHide = () => this.dispose();
-    constructor() {
+    private readonly defaults: Pick<typeof this.state, 'volume' | 'sensitivity' | 'hitSensitivity'>;
+    constructor(private readonly scope: ListeningScope = 'editor') {
         this.restorePreferences();
+        const { volume, sensitivity, hitSensitivity } = this.state;
+        this.defaults = { volume, sensitivity, hitSensitivity };
         window.addEventListener('pagehide', this.onPageHide);
     }
     private restorePreferences() {
@@ -54,13 +58,12 @@ export class BrowserSoundSession implements SoundSessionPort {
             // Unavailable or malformed local storage must never prevent listening.
         }
     }
-    private savePreferences() {
+    // Changing volume after opening a project must never persist that project's calibration.
+    private remember(key: keyof typeof this.defaults, origin: SettingOrigin = 'control') {
+        if (this.scope === 'viewer' || origin === 'project') return;
+        this.defaults[key] = this.state[key];
         try {
-            localStorage.setItem(PREFERENCES_KEY, JSON.stringify({
-                volume: this.state.volume,
-                sensitivity: this.state.sensitivity,
-                hitSensitivity: this.state.hitSensitivity,
-            }));
+            localStorage.setItem(PREFERENCES_KEY, JSON.stringify(this.defaults));
         } catch {
             // Private or quota-limited storage: retain settings for this session.
         }
@@ -101,12 +104,12 @@ export class BrowserSoundSession implements SoundSessionPort {
                 this.state.validity = 'suspended';
         };
     }
-    setHitSensitivity(value: number) {
+    setHitSensitivity(value: number, origin?: SettingOrigin) {
         if (this.disposed) return;
         const next = transientSensitivity(value);
         if (next === this.state.hitSensitivity) return;
         this.state.hitSensitivity = next;
-        this.savePreferences();
+        this.remember('hitSensitivity', origin);
         clearTimeout(this.hitSensitivityTimer);
         if (!this.media?.src) return;
         this.hitRequest?.abort();
@@ -197,6 +200,10 @@ export class BrowserSoundSession implements SoundSessionPort {
             return;
         this.releaseMedia();
         this.reset();
+        // A released media element can only be retried via a fresh lookup.
+        this.state.trackUrl = '';
+        this.state.title = '';
+        this.state.artist = '';
         this.state.status = 'error';
         this.state.error = error instanceof Error ? error.message : 'Could not play this track.';
     }
@@ -215,7 +222,7 @@ export class BrowserSoundSession implements SoundSessionPort {
         this.searchRequest = new AbortController();
         this.state.searching = true;
         try {
-            const response = await fetch(`${API}/search/?q=${encodeURIComponent(query)}&type=tracks`, {
+            const response = await fetch(`${API}/xrpc/fm.plyr.unspecced.search?q=${encodeURIComponent(query)}&types=track`, {
                 signal: this.searchRequest.signal
             });
             if (!response.ok)
@@ -223,9 +230,13 @@ export class BrowserSoundSession implements SoundSessionPort {
             const data = await response.json();
             if (this.disposed || generation !== this.searchGeneration)
                 return;
-            this.state.results = (Array.isArray(data.results) ? data.results : []).filter((v: any) => v.type === 'track' && v.id != null).slice(0, 24).map((v: any) => ({
-                id: String(v.id), title: String(v.title || 'Untitled'), artist: String(v.artist_display_name || v.artist_handle || 'Unknown artist')
-            }));
+            const results = data.data ?? data.results;
+            this.state.results = (Array.isArray(results) ? results : []).flatMap((item: any) => {
+                const id = isTrackId(item?.id) ? item.id : String(item?.legacy_id ?? item?.id);
+                if (item?.type !== 'track' || !isTrackId(id)) return [];
+                const artist = item.owner?.display_name || item.owner?.handle || item.artist_display_name || item.artist_handle;
+                return [{id, title: String(item.title || 'Untitled'), artist: String(artist || 'Unknown artist')}];
+            }).slice(0,24);
             this.state.searchMessage = this.state.results.length ? '' : 'No tracks found. Try another search.';
         }
         catch (error) {
@@ -257,7 +268,7 @@ export class BrowserSoundSession implements SoundSessionPort {
             if (this.disposed || generation !== this.state.generation)
                 return;
             this.request = new AbortController();
-            const response = await fetch(`${API}/tracks/${encodeURIComponent(String(id))}`, {
+            const response = await fetch(`${API}/xrpc/fm.plyr.unspecced.getTrack?${trackQuery(String(id))}`, {
                 signal: this.request.signal
             });
             if (!response.ok)
@@ -265,7 +276,10 @@ export class BrowserSoundSession implements SoundSessionPort {
             const data = await response.json();
             if (this.disposed || generation !== this.state.generation)
                 return;
-            if (data.gated || data.support_gate || (data.visibility && data.visibility !== 'public') || !data.file_id)
+            const source = data.media?.origins?.find((origin: any) =>
+                typeof origin?.url === 'string' && /^https:\/\/(audio|media)\.plyr\.fm\//.test(origin.url)
+            )?.url;
+            if (data.access?.visibility !== 'public' || data.access.gate || !source)
                 throw new Error('This track is restricted. Choose a public song.');
             const media = new Audio();
             for (const event of ['loadstart', 'loadedmetadata', 'canplay', 'playing', 'pause', 'waiting', 'stalled', 'ended', 'error', 'seeking', 'seeked']) {
@@ -320,10 +334,7 @@ export class BrowserSoundSession implements SoundSessionPort {
             this.mediaNode = this.context!.createMediaElementSource(media);
             this.mediaNode.connect(this.output!);
             this.mediaNode.connect(this.stereo!);
-            this.state.title = String(data.title || 'Untitled');
-            this.state.artist = String((typeof data.artist === 'string' ? data.artist : data.artist?.display_name || data.artist?.handle) || data.artist_display_name || 'Unknown artist');
-            this.state.trackUrl = `https://plyr.fm/track/${encodeURIComponent(String(id))}`;
-            media.src = `${API}/audio/${encodeURIComponent(data.file_id)}`;
+            media.src = source;
             this.analyzeHits(media);
             this.playRequested = true;
             await media.play();
@@ -331,11 +342,16 @@ export class BrowserSoundSession implements SoundSessionPort {
                 media.pause();
                 return;
             }
+            // Metadata alone cannot confirm a track. Publish identity only once playback starts.
+            this.state.title = String(data.metadata?.title || 'Untitled');
+            this.state.artist = String(data.metadata?.artist_name || data.artist?.profile?.display_name || data.artist?.profile?.handle || 'Unknown artist');
+            this.state.trackUrl = 'https://plyr.fm/track/' + encodeURIComponent(String(id));
             this.state.status = 'playing';
             this.state.playing = true;
         }
         catch (error) {
-            this.failure(error, generation);
+            if (transport === this.transportGeneration)
+                this.failure(error, generation);
         }
     }
     pause() {
@@ -404,11 +420,11 @@ export class BrowserSoundSession implements SoundSessionPort {
         if (this.output && this.context) {
             this.output.gain.setTargetAtTime(this.state.volume, this.context.currentTime, VOLUME_SMOOTHING_SECONDS);
         }
-        this.savePreferences();
+        this.remember('volume');
     }
-    setSensitivity(value: number) {
+    setSensitivity(value: number, origin?: SettingOrigin) {
         this.state.sensitivity = Number.isFinite(value) ? Math.max(.25, Math.min(4, value)) : 1;
-        this.savePreferences();
+        this.remember('sensitivity', origin);
     }
     sample() {
         const wall = performance.now();

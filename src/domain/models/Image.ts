@@ -91,7 +91,8 @@ export class Image {
       };
 
       img.onerror = () => {
-        reject(new Error(`Failed to load image from ${url}`));
+        // A saved image URL can contain the entire private photo.
+        reject(new Error('Could not read this image. Check the file or try a different copy.'));
       };
 
       img.crossOrigin = 'anonymous';
@@ -100,9 +101,7 @@ export class Image {
   }
 
   /**
-   * Dispose of the image and clean up resources. Called by the texture cache
-   * when it evicts this image (see TextureAdapter), so the blob URL we created
-   * is revoked rather than leaked.
+   * Release the URL when the owning document drops its final reference.
    */
   dispose(): void {
     // Only revoke blob URLs (ones we created)

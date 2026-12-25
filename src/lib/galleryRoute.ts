@@ -19,34 +19,37 @@
  * silently send a link to the wrong place.
  */
 
-import { FeedTab } from '@/hooks/useLuminframeFeed'
+export type FeedTab = 'mine' | 'network'
+export type EditorPath = '/' | '/music'
 
 export const GALLERY_ROOT = '/gallery'
 const MINE_PATH = '/gallery/mine'
 
-/** The gallery scope a path addresses. Anything under /gallery that isn't /mine is network. */
+export const CREATE_ROOT = '/create'
+const IMAGE_PAGE_PREFIX = '/image'
+
+const normalize = (pathname: string) => pathname.replace(/\/+$/, '') || '/'
+
+/** Shared by the workspace, links and edge metadata. A bad image link stays
+ * on the image page so it can offer a way back to the gallery. */
+export function pageFromPath(pathname: string) {
+  const path = normalize(pathname)
+  if (path === '/music') return 'music'
+  const under = (root: string) => path === root || path.startsWith(root + '/')
+  if (under(GALLERY_ROOT)) return 'gallery'
+  if (under(CREATE_ROOT)) return 'create'
+  if (under(IMAGE_PAGE_PREFIX)) return 'image'
+  if (under('/page')) return 'viewer'
+  return 'editor'
+}
+
 export function tabFromPath(pathname: string): FeedTab {
-  return pathname.replace(/\/$/, '') === MINE_PATH ? 'mine' : 'network'
+  return normalize(pathname) === MINE_PATH ? 'mine' : 'network'
 }
 
 /** The canonical path for a scope — network's home is bare /gallery. */
 export function pathForTab(tab: FeedTab): string {
   return tab === 'mine' ? MINE_PATH : GALLERY_ROOT
-}
-
-/** True when a path addresses the gallery (either scope). */
-export function isGalleryPath(pathname: string): boolean {
-  const p = pathname.replace(/\/$/, '')
-  return p === GALLERY_ROOT || p.startsWith(GALLERY_ROOT + '/')
-}
-
-/** The Effect Creator's home: where custom shader effects are authored. */
-export const CREATE_ROOT = '/create'
-
-/** True when a path addresses the Effect Creator. */
-export function isCreatePath(pathname: string): boolean {
-  const p = pathname.replace(/\/$/, '')
-  return p === CREATE_ROOT || p.startsWith(CREATE_ROOT + '/')
 }
 
 /** The search-param key under which the open image's AT-URI travels. */
@@ -77,19 +80,13 @@ export function galleryPathForFamily(family: string): string {
 export const REMIX_PARAM = 'remix'
 
 /** The editor address that loads a given image (by AT-URI) as the working source. */
-export function editorRemixPath(uri: string): string {
-  return `/?${REMIX_PARAM}=${encodeURIComponent(uri)}`
+export function editorRemixPath(uri: string, mode: EditorPath = '/'): string {
+  return `${mode}?${REMIX_PARAM}=${encodeURIComponent(uri)}`
 }
 
 /**
  * The search-param key that asks the creator to open someone's published effect
  * as a new draft — forking a shader rather than an image.
- *
- * Deliberately NOT `remix`, even though it is the same verb: the editor is
- * mounted at every address (it is only hidden off its own route), so its
- * REMIX_PARAM listener is live on /create too. Two listeners on one key race,
- * and whichever resolves first deletes the param out from under the other.
- * Distinct keys are what keep each instruction addressed to one room.
  */
 export const REMIX_EFFECT_PARAM = 'remixEffect'
 
@@ -105,11 +102,9 @@ export function creatorRemixEffectPath(uri: string): string {
 export const RECIPE_PARAM = 'recipe'
 
 /** The editor address that applies a given record's recipe to the working image. */
-export function editorApplyRecipePath(uri: string): string {
-  return `/?${RECIPE_PARAM}=${encodeURIComponent(uri)}`
+export function editorApplyRecipePath(uri: string, mode: EditorPath = '/'): string {
+  return `${mode}?${RECIPE_PARAM}=${encodeURIComponent(uri)}`
 }
-
-const IMAGE_PAGE_PREFIX = '/image'
 
 /** The canonical page for one image, keyed by its author DID and record key. */
 export function imagePagePath(did: string, rkey: string): string {
@@ -118,12 +113,14 @@ export function imagePagePath(did: string, rkey: string): string {
 
 /** The did + rkey addressed by an image-page path, or null if it isn't one. */
 export function parseImagePath(pathname: string): { did: string; rkey: string } | null {
-  const match = pathname.replace(/\/$/, '').match(/^\/image\/([^/]+)\/([^/]+)$/)
+  const match = normalize(pathname).match(/^\/image\/([^/]+)\/([^/]+)$/)
   if (!match) return null
-  return { did: decodeURIComponent(match[1]), rkey: decodeURIComponent(match[2]) }
-}
-
-/** True when a path addresses an image page. */
-export function isImagePath(pathname: string): boolean {
-  return parseImagePath(pathname) !== null
+  try {
+    const did = decodeURIComponent(match[1])
+    const rkey = decodeURIComponent(match[2])
+    if (did.includes('/') || rkey.includes('/')) return null
+    return { did, rkey }
+  } catch {
+    return null
+  }
 }

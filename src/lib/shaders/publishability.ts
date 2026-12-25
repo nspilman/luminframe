@@ -1,6 +1,5 @@
 import { Image } from '@/domain/models/Image'
 import { ShaderEffect, ShaderInputVars } from '@/types/shader'
-import { canonicalEffectKey } from './effectKeys'
 
 /**
  * What a published recipe can and cannot carry — the two honesty checks
@@ -22,10 +21,7 @@ import { canonicalEffectKey } from './effectKeys'
  * what keeps it from happening again.
  */
 export function browserOnlyEffectKey(keys: readonly string[]): string | null {
-  return keys.find((k) => {
-    const canonical = canonicalEffectKey(k)
-    return (canonical.startsWith('draft://') || canonical.startsWith('local://'))
-  }) ?? null
+  return keys.find((key) => key.startsWith('draft://') || key.startsWith('local://')) ?? null
 }
 
 /** The slug half of a draft:// or local:// key, for naming it in a message. */

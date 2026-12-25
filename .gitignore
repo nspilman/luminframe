@@ -9,3 +9,8 @@ coverage/
 # Local browser verification artifacts
 /test-results/
 /playwright-report/
+
+# Keep local credentials out of Git
+.env
+.env.*
+!.env.example

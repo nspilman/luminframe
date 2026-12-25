@@ -1,3 +1,5 @@
+import type { SerializedSession, SerializedImage, SerializedValue, SerializedVars } from '@/domain/composition/SerializedSession'
+export type { SerializedSession } from '@/domain/composition/SerializedSession'
 import { SoundBinding, SoundRouting, readSoundRouting } from '@/domain/audio/SoundBinding'
 import { Image } from '@/domain/models/Image'
 import { Color } from '@/domain/value-objects/Color'
@@ -27,44 +29,6 @@ const STORAGE_KEY = 'luminframe:editor-session'
 // rehydrating a broken one.
 // v4 adds per-effect sound connections and identifies an in-place draft.
 const VERSION = 4
-
-type SerializedValue =
-  | { t: 'str'; v: string }
-  | { t: 'num'; v: number }
-  | { t: 'bool'; v: boolean }
-  | { t: 'null' }
-  | { t: 'numArr'; v: number[] }
-  | { t: 'f32'; v: number[] }
-  | { t: 'color'; v: [number, number, number] }
-  | { t: 'imageRef'; id: string }
-
-type SerializedVars = Record<string, SerializedValue>
-
-interface SerializedImage {
-  id: string
-  /** A data URL — self-contained pixels that survive a reload. */
-  url: string
-}
-
-interface SerializedEffect {
-  type: EffectKey
-  params: SerializedVars
-  hidden?: boolean
-  sound?: SoundRouting
-}
-
-export interface SerializedSession {
-  version: number
-  /** The photo being edited, by id into `images`. */
-  sourceId: string
-  /** The selected effect, or null when none is chosen (the pristine landing). */
-  selectedShader: EffectKey | null
-  draftSound?: SoundRouting
-  editingIndex?: number | null
-  draft: SerializedVars
-  effects: SerializedEffect[]
-  images: SerializedImage[]
-}
 
 /** The live editor state we snapshot and restore. */
 export interface EditorSessionState {
@@ -170,7 +134,12 @@ export async function serializeSession(state: EditorSessionState): Promise<Seria
     draft: serializeVars(state.draftVars),
     draftSound: readSoundRouting(state.draftSound),
     editingIndex: state.editingIndex ?? null,
-    effects: state.effects.map((e) => ({ type: e.type, params: serializeVars(e.params), hidden: e.hidden, sound: readSoundRouting(e.sound) })),
+    effects: state.effects.map((e) => ({
+      type: e.type,
+      params: serializeVars(e.params),
+      hidden: e.hidden,
+      sound: readSoundRouting(e.sound),
+    })),
     images,
   }
 }
@@ -180,7 +149,10 @@ export async function serializeSession(state: EditorSessionState): Promise<Seria
  * photo is nothing to restore, and the caller's catch already treats a failed
  * restore as "start clean".
  */
-export async function deserializeSession(s: SerializedSession, fallbackSource?: Image): Promise<EditorSessionState> {
+export async function deserializeSession(
+  s: SerializedSession,
+  fallbackSource?: Image
+): Promise<EditorSessionState> {
   const imagesById = new Map<string, Image>()
   await Promise.all(
     s.images.map(async (si) => {
@@ -196,8 +168,16 @@ export async function deserializeSession(s: SerializedSession, fallbackSource?: 
     selectedShader: s.selectedShader,
     draftVars: deserializeVars(s.draft, imagesById),
     draftSound: readSoundRouting(s.draftSound),
-    editingIndex: Number.isInteger(s.editingIndex) && s.editingIndex! >= 0 && s.editingIndex! < s.effects.length ? s.editingIndex : null,
-    effects: s.effects.map((e) => ({ type: e.type, params: deserializeVars(e.params, imagesById), hidden: e.hidden, sound: readSoundRouting(e.sound) })),
+    editingIndex:
+      Number.isInteger(s.editingIndex) && s.editingIndex! >= 0 && s.editingIndex! < s.effects.length
+        ? s.editingIndex
+        : null,
+    effects: s.effects.map((e) => ({
+      type: e.type,
+      params: deserializeVars(e.params, imagesById),
+      hidden: e.hidden,
+      sound: readSoundRouting(e.sound),
+    })),
   }
 }
 

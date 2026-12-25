@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useRef, useState } from 'react'
 import { fetchNetworkEffectRecords } from '@/infrastructure/atproto/effectRecords'
-import { parseAtUri, resolveIdentity } from '@/infrastructure/atproto/luminframeFeed'
+import { parseAtUri, resolveIdentity } from '@/infrastructure/atproto/publicNetwork'
 import { buildCustomEffectEntries, CustomEffectEntry } from './useCustomEffects'
 
 /**
@@ -22,15 +22,15 @@ export interface NetworkEffectsState {
   entries: CustomEffectEntry[]
   /** Handle by author DID, for crediting each effect. Missing if it wouldn't resolve. */
   handles: Record<string, string>
-  /** Repos beyond the fan-out cap, left unread. Zero unless the network outgrew it. */
-  unreadRepos: number
-  /** Begin loading. A no-op once loading has started. */
+  /** At least one author was unavailable or outside the discovery window. */
+  incomplete: boolean
+  /** Begin loading. Concurrent requests are coalesced. */
   load: () => void
 }
 
 type Loaded = Omit<NetworkEffectsState, 'load'>
 
-const IDLE: Loaded = { status: 'idle', entries: [], handles: {}, unreadRepos: 0 }
+const IDLE: Loaded = { status: 'idle', entries: [], handles: {}, incomplete: false }
 
 /**
  * Handles for the authors who actually produced an effect — resolveIdentity is
@@ -45,9 +45,6 @@ export async function handlesFor(entries: readonly CustomEffectEntry[]): Promise
 
 export function useNetworkEffects(): NetworkEffectsState {
   const [state, setState] = useState<Loaded>(IDLE)
-  // The once-only latch. A ref rather than a read of `status` inside a state
-  // updater: the fan-out is one request per author, and an updater React is
-  // free to call more than once is no place to start it from.
   const startedRef = useRef(false)
 
   const load = useCallback(() => {
@@ -55,16 +52,14 @@ export function useNetworkEffects(): NetworkEffectsState {
     startedRef.current = true
     setState((prev) => ({ ...prev, status: 'loading' }))
     fetchNetworkEffectRecords()
-      .then(async ({ records, unreadRepos }) => {
+      .then(async ({ records, incomplete }) => {
         const { entries } = buildCustomEffectEntries(records)
-        setState({ status: 'loaded', entries, handles: await handlesFor(entries), unreadRepos })
+        setState({ status: 'loaded', entries, handles: await handlesFor(entries), incomplete })
       })
       .catch(() => {
-        // The relay or a PDS is unreachable. Land on an empty loaded state —
-        // "nobody to show right now" reads the same to the user as an empty
-        // network, and leaves the section closable rather than stuck loading.
-        setState({ ...IDLE, status: 'loaded' })
+        setState((prev) => ({ ...prev, status: 'loaded', incomplete: true }))
       })
+      .finally(() => { startedRef.current = false })
   }, [])
 
   return useMemo(() => ({ ...state, load }), [state, load])

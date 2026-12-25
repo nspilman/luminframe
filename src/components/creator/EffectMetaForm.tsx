@@ -17,7 +17,7 @@ type EffectMetaFormProps = {
   publishedSlugs: readonly string[]
 }
 
-const NONE = 'none'
+const NONE = '(none)'
 
 /**
  * The effect's identity: what it's called, the record key it will publish
@@ -28,7 +28,7 @@ const NONE = 'none'
 export function EffectMetaForm({ draft, onChange, publishedSlugs }: EffectMetaFormProps) {
   const slugInvalid = !EFFECT_SLUG_PATTERN.test(draft.slug)
   const slugPublished = publishedSlugs.includes(draft.slug)
-  const rangeParams = draft.params.filter((p) => p.type === 'range')
+  const gates = [...new Set(draft.params.filter((p) => p.type === 'range' && p.name).map((p) => p.name))]
 
   return (
     <div className="space-y-3">
@@ -80,21 +80,24 @@ export function EffectMetaForm({ draft, onChange, publishedSlugs }: EffectMetaFo
         />
       </div>
       <div>
-        <label className="mb-1 block text-xs text-zinc-400">
+        <label htmlFor="effect-gate" className="mb-1 block text-xs text-zinc-400">
           Animated by — the range param that gates motion (0 = still)
         </label>
         <Select
           value={draft.animatedBy ?? NONE}
           onValueChange={(v) => onChange({ animatedBy: v === NONE ? undefined : v })}
         >
-          <SelectTrigger>
+          <SelectTrigger id="effect-gate">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
             <SelectItem value={NONE}>none — body alone decides</SelectItem>
-            {rangeParams.map((p) => (
-              <SelectItem key={p.name} value={p.name}>
-                {p.name}
+            {draft.animatedBy && !gates.includes(draft.animatedBy) && (
+              <SelectItem disabled value={draft.animatedBy}>{draft.animatedBy} (missing)</SelectItem>
+            )}
+            {gates.map((name) => (
+              <SelectItem key={name} value={name}>
+                {name}
               </SelectItem>
             ))}
           </SelectContent>
