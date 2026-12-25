@@ -1,4 +1,5 @@
-import { Agent } from '@atproto/api'
+import type { Agent } from '@atproto/api'
+import { createOnce } from '@/infrastructure/atproto/createOnce'
 import type { BlobRef } from '@atproto/api'
 import type { Composition } from '@/domain/composition/Composition'
 import type { SerializedSession } from '@/lib/editorSession'
@@ -40,7 +41,10 @@ async function publicPhoto(url: string): Promise<Blob> {
 export class LuminframeVisualizerPublishAdapter {
   constructor(private readonly agent: Agent) {}
 
-  async publishMusic(input: PublishVisualizerInput): Promise<PublishVisualizerResult> {
+  async publishMusic(
+    input: PublishVisualizerInput,
+    attempt: { rkey: string; createdAt: string }
+  ): Promise<PublishVisualizerResult> {
     let source: BlobRef | undefined
     if (input.sourceImage?.url) {
       const blob = await publicPhoto(input.sourceImage.url)
@@ -49,11 +53,7 @@ export class LuminframeVisualizerPublishAdapter {
       })
       source = upload.data.blob
     }
-    const result = await this.agent.com.atproto.repo.createRecord({
-      repo: this.agent.assertDid,
-      collection: LUMINFRAME_VISUALIZER_COLLECTION,
-      record: buildLuminframeVisualizerRecord({ ...input, source, createdAt: new Date().toISOString() }),
-    })
-    return { uri: result.data.uri, cid: result.data.cid }
+    const record = buildLuminframeVisualizerRecord({ ...input, source, createdAt: attempt.createdAt })
+    return createOnce(this.agent, LUMINFRAME_VISUALIZER_COLLECTION, attempt.rkey, record)
   }
 }

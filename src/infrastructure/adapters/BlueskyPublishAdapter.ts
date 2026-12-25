@@ -1,3 +1,4 @@
+import { createOnce } from '@/infrastructure/atproto/createOnce'
 import { Agent, AppBskyFeedPost, RichText } from '@atproto/api'
 import {
   PublishPort,
@@ -51,7 +52,7 @@ export class BlueskyPublishAdapter implements PublishPort {
       text,
       facets,
       aspectRatio: input.aspectRatio,
-      createdAt: new Date().toISOString(),
+      createdAt: input.delivery.createdAt,
     })
     const validation = AppBskyFeedPost.validateRecord(record)
     if (!validation.success) {
@@ -60,13 +61,6 @@ export class BlueskyPublishAdapter implements PublishPort {
       )
     }
 
-    // 5. Write the record to the user's repo. Omitting rkey lets the server
-    //    assign a TID.
-    const res = await this.agent.com.atproto.repo.createRecord({
-      repo: this.agent.assertDid,
-      collection: 'app.bsky.feed.post',
-      record,
-    })
-    return { uri: res.data.uri, cid: res.data.cid }
+    return createOnce(this.agent, 'app.bsky.feed.post', input.delivery.id, record)
   }
 }

@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom'
 import { GitBranch, ChevronRight, ImageOff } from 'lucide-react'
 import { LuminframeImageView } from '@/infrastructure/atproto/luminframeFeed'
 import { imagePagePath } from '@/lib/galleryRoute'
-import { Lineage } from '@/hooks/useLineage'
+import type { useLineage } from '@/hooks/useLineage'
 import { Spinner } from './ui/spinner'
 
 /** A small square image + author, linking to that image's own page. */
@@ -43,8 +43,7 @@ const SECTION_LABEL = 'text-[11px] uppercase tracking-wide text-zinc-600'
  * canonical page even a lonely image gets the panel — "No remixes yet" is a gentle
  * invitation, not an error.
  */
-export function LineagePanel({ lineage }: { lineage: Lineage }) {
-  if (lineage.status === 'error') return null
+export function LineagePanel({ lineage }: { lineage: ReturnType<typeof useLineage> }) {
 
   if (lineage.status === 'loading') {
     return (
@@ -63,6 +62,12 @@ export function LineagePanel({ lineage }: { lineage: Lineage }) {
         Lineage
       </h3>
 
+      {(lineage.status === 'error' || lineage.incomplete) && (
+        <p className="text-xs text-zinc-300">
+          Some related images could not be checked.{' '}
+          <button type="button" onClick={lineage.retry} className="text-violet-300 underline">Retry</button>
+        </p>
+      )}
       {ancestors.length > 0 && (
         <div className="space-y-2">
           <p className={SECTION_LABEL}>Descended from</p>
@@ -90,6 +95,8 @@ export function LineagePanel({ lineage }: { lineage: Lineage }) {
               <LineageThumb key={child.uri} image={child} />
             ))}
           </div>
+        ) : lineage.incomplete || lineage.status === 'error' ? (
+          <p className="text-xs text-zinc-400">No remixes found in the available images.</p>
         ) : (
           <p className="text-xs text-zinc-500">No remixes yet — open this in the editor to make the first.</p>
         )}

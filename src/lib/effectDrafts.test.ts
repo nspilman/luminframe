@@ -1,6 +1,7 @@
 import {
   defFromDraft,
   draftKey,
+  draftEffectKey,
   parseDraftKey,
   loadDrafts,
   saveDraft,
@@ -120,4 +121,22 @@ it('reports storage failure without deleting the original on rename', () => {
   expect(saveDraft({ ...a, slug: 'new' })).toBe(false)
   mock.mockRestore()
   expect(loadDrafts()).toEqual([a])
+})
+
+it('keeps legacy keys until the executable changes, without duplicating the draft', () => {
+  const first = draft({ id: 'stable' })
+  saveDraft(first)
+  expect(draftEffectKey(loadDrafts()[0])).toBe('draft://stable')
+  saveDraft({ ...first, slug: 'renamed' })
+  expect(draftEffectKey(loadDrafts()[0])).toBe('draft://stable')
+  const next = { ...first, body: 'void main() { gl_FragColor = vec4(1.0); }' }
+  saveDraft(next)
+  const revised = draftEffectKey(loadDrafts()[0])
+  expect(revised).not.toBe('draft://stable')
+  expect(parseDraftKey(revised)).toBe('stable')
+  saveDraft({ ...next, name: 'Another name' })
+  expect(draftEffectKey(loadDrafts()[0])).toBe(revised)
+  saveDraft({ ...next, params: [] })
+  expect(draftEffectKey(loadDrafts()[0])).not.toBe(revised)
+  expect(loadDrafts()).toHaveLength(1)
 })

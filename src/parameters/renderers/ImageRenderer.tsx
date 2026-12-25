@@ -25,6 +25,11 @@ export class ImageRenderer implements ParameterRenderer<Image | null> {
           onChange={onChange}
           hasImage={value instanceof Image}
         />
+        {value instanceof Image && (
+          <button type="button" onClick={() => onChange(null)} className="text-sm text-zinc-300 underline">
+            Remove {param.label}
+          </button>
+        )}
       </div>
     );
   }

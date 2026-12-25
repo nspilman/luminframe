@@ -57,28 +57,10 @@ export async function renderEffectThumbnails(
   for (const [key, effect] of Object.entries(effects)) repository.register(key, effect)
   const renderEdit = new RenderEditUseCase(repository, adapter)
 
-  // Tearing down the offscreen adapter clears its texture cache, which disposes
-  // every cached Image — including the source. A blob-less clone makes that
-  // dispose a no-op, so we never revoke the live editor's source URL.
-  const safeSource = new Image(source.id, source.getDimensions(), { url: source.data.url })
   const resolution = dims.toArray()
-
-  // Sample the next layer over the visible stack without owning its blob URLs.
   const pipeline = stack
     .filter((e) => !e.hidden && effects[e.type])
-    .reduce(
-      (p, e) =>
-        p.append(
-          e.type,
-          Object.fromEntries(
-            Object.entries(e.params).map(([k, v]) => [
-              k,
-              v instanceof Image ? new Image(v.id, v.getDimensions(), { url: v.data.url }) : v,
-            ])
-          )
-        ),
-      EditPipeline.empty().withSource(safeSource)
-    )
+    .reduce((p, e) => p.append(e.type, e.params), EditPipeline.empty().withSource(source))
   // The repository resolves every key here because every key was registered
   // above — it is the one resolver.
   const renderPass = (type: EffectKey) =>
@@ -89,7 +71,7 @@ export async function renderEffectThumbnails(
           type,
           params: {
             ...repository.getShader(type).defaultValues,
-            imageTexture: safeSource,
+            imageTexture: source,
             resolution,
           },
         },

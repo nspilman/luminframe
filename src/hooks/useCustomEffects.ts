@@ -23,7 +23,7 @@ export interface CustomEffectEntry {
 }
 
 export interface CustomEffectsState {
-  status: 'idle' | 'loading' | 'loaded'
+  status: 'idle' | 'loading' | 'loaded' | 'failed'
   entries: CustomEffectEntry[]
   /** Records that failed the pipeline, with their named reasons — the author's fix list. */
   skipped: Array<{ uri: string; reasons: string[] }>
@@ -68,7 +68,7 @@ export function buildCustomEffectEntries(
 const EMPTY: CustomEffectsState = { status: 'idle', entries: [], skipped: [] }
 
 export function useCustomEffects(did: string | null): CustomEffectsState & { refresh: () => void } {
-  const [state, setState] = useState<CustomEffectsState>(EMPTY)
+  const [state, setState] = useState<CustomEffectsState & { owner?: string }>(EMPTY)
   // Bumping re-runs the fetch with the same did — how a publish or delete
   // makes the published list catch up without a reload.
   const [generation, setGeneration] = useState(0)
@@ -80,19 +80,25 @@ export function useCustomEffects(did: string | null): CustomEffectsState & { ref
       return
     }
     let active = true
-    setState({ status: 'loading', entries: [], skipped: [] })
+    setState((prev) => ({ ...(prev.owner === did ? prev : EMPTY), owner: did, status: 'loading' }))
     fetchRepoEffectRecords(did).then((records) => {
       if (!active) return
       const { entries, skipped } = buildCustomEffectEntries(records)
       for (const skip of skipped) {
         console.warn(`Skipping effect record ${skip.uri}:`, skip.reasons)
       }
-      setState({ status: 'loaded', entries, skipped })
+      setState({ status: 'loaded', entries, skipped, owner: did })
+    }).catch(() => {
+      if (active) setState((prev) => ({ ...prev, status: 'failed' }))
     })
     return () => {
       active = false
     }
   }, [did, generation])
 
-  return useMemo(() => ({ ...state, refresh }), [state, refresh])
+  return useMemo(() => {
+    if (!did) return { ...EMPTY, refresh }
+    if (state.owner !== did) return { ...EMPTY, status: 'loading' as const, refresh }
+    return { ...state, refresh }
+  }, [state, did, refresh])
 }

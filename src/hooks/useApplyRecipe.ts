@@ -1,5 +1,5 @@
 import { fetchImageByUri } from '@/infrastructure/atproto/luminframeFeed'
-import { hydrateRecipe, HydratedStep } from '@/lib/shaders/hydrateRecipe'
+import { readRecipe, HydratedStep } from '@/lib/shaders/hydrateRecipe'
 import { registryWithForeign, resolveForeignEffects } from '@/lib/shaders/foreignEffects'
 import { EffectRegistry } from '@/types/shader'
 import { RECIPE_PARAM } from '@/lib/galleryRoute'
@@ -35,14 +35,11 @@ export function useApplyRecipe(
         registry
       )
       const all = registryWithForeign(registry)
-      return {
-        steps: hydrateRecipe(view.recipe, all),
-        missing: view.recipe.filter((s) => !all[s.type]).map((s) => s.type),
-      }
+      return readRecipe(view.recipe, all)
     },
     ({ steps, missing }) => {
       if (!steps.length) {
-        notify('No usable steps. Try this look again in Gallery.')
+        notify('No usable steps. Check these effects or settings: ' + missing.join(', ') + '.')
         return
       }
       if (

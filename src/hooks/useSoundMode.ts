@@ -1,7 +1,8 @@
 import { trackIdFromUrl } from '@/domain/audio/TrackId'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createSoundSession } from '@/application/createSoundSession'
 import {
+  ListeningScope,
   SoundSessionPort,
   SoundSnapshot,
   SoundSelection,
@@ -9,66 +10,70 @@ import {
   initialSoundSelection,
   soundSelection,
 } from '@/application/ports/SoundSessionPort'
-import { zeroSignals, zeroRaw } from '@/domain/audio/SoundAnalysis'
+import { zeroSignals } from '@/domain/audio/SoundAnalysis'
 
-/** Musical selection belongs to the editor lifetime; playback resources are disposable. */
-export function useSoundMode(active: boolean) {
+function paused(selection: SoundSelection): SoundSnapshot {
+  return { ...initialSoundSnapshot(), ...selection, status: selection.trackUrl ? 'paused' : 'idle' }
+}
+
+type RestoredMusic = Pick<SoundSelection, 'title' | 'artist' | 'sensitivity' | 'hitSensitivity'> & {
+  trackId?: string
+  /** Older documents include a listener volume. Only the local listener sets playback level. */
+  volume?: number
+}
+
+function applyCalibration(session: SoundSessionPort, music: RestoredMusic) {
+  session.setSensitivity(music.sensitivity, 'project')
+  session.setHitSensitivity(music.hitSensitivity, 'project')
+}
+
+/** Song identity survives transport replacement. A pending request only affects transport status. */
+export function useSoundMode(active: boolean, scope: ListeningScope = 'editor') {
   const ref = useRef<SoundSessionPort | null>(null)
   const retained = useRef<SoundSelection | null>(null)
   const [snapshot, setSnapshot] = useState(initialSoundSnapshot)
-  const idle = (s: SoundSnapshot): SoundSnapshot => ({
-    ...s,
-    playing: false,
-    status: s.trackUrl ? 'paused' : 'idle',
-    signals: zeroSignals(),
-    raw: zeroRaw(),
-    validity: 'unavailable',
-    hitAnalysis: '',
-    analysisCoverage: 'unavailable',
-  })
-  const snapshotForSelection = (selection: SoundSelection): SoundSnapshot => ({
-    ...initialSoundSnapshot(),
-    ...selection,
-    status: selection.trackUrl ? 'paused' : 'idle',
-  })
-  const read = (): SoundSnapshot => {
+  const read = useCallback((): SoundSnapshot => {
     const current = ref.current?.snapshot()
-    if (!current) return retained.current ? snapshotForSelection(retained.current) : initialSoundSnapshot()
+    if (!current) return paused(retained.current ?? initialSoundSelection())
+
+    // The driver clears its media during lookup or after a failed start. Keep the
+    // previous selection available for Save, Share and Play, including on error.
     const previous = retained.current
-    const selection = current.trackUrl ? soundSelection(current) : (previous ?? soundSelection(current))
-    const next =
-      selection.trackUrl && !current.trackUrl
-        ? {
-            ...current,
-            ...selection,
-            status: current.status === 'idle' ? ('paused' as const) : current.status,
-          }
-        : current
-    retained.current = selection
-    return next
-  }
-  const publish = () => setSnapshot(read())
+    if (!current.trackUrl && previous?.trackUrl) {
+      return {
+        ...current,
+        trackUrl: previous.trackUrl,
+        title: previous.title,
+        artist: previous.artist,
+        status: current.status === 'idle' ? 'paused' : current.status,
+      }
+    }
+    return current
+  }, [])
+  const publish = useCallback(() => {
+    const next = read()
+    retained.current = soundSelection(next)
+    setSnapshot(next)
+  }, [read])
+
   useEffect(() => {
     if (!active) {
-      setSnapshot(retained.current ? snapshotForSelection(retained.current) : initialSoundSnapshot())
+      setSnapshot(read())
       return
     }
-    const current = createSoundSession()
+    const current = createSoundSession(scope)
     ref.current = current
-    if (retained.current) {
-      current.setVolume(retained.current.volume)
-      current.setSensitivity(retained.current.sensitivity)
-      current.setHitSensitivity(retained.current.hitSensitivity)
-    }
+    if (retained.current) applyCalibration(current, retained.current)
     publish()
     const timer = window.setInterval(publish, 100)
     return () => {
       window.clearInterval(timer)
-      retained.current = soundSelection(idle(read()))
+      retained.current = soundSelection(read())
       current.dispose()
-      if (ref.current === current) ref.current = null
+      ref.current = null
     }
-  }, [active])
+  }, [active, scope, publish, read])
+
   const session = useMemo<SoundSessionPort>(() => {
     const preference = (key: 'volume' | 'sensitivity' | 'hitSensitivity', v: number) => {
       const value = Number.isFinite(v)
@@ -86,13 +91,9 @@ export function useSoundMode(active: boolean) {
     const playTrack = async (id: string | number) => {
       const current = ref.current
       if (!current) throw new Error('Turn Sound on to play music.')
-      retained.current = {
-        ...soundSelection(read()),
-        trackUrl: `https://plyr.fm/track/${id}`,
-        title: '',
-        artist: '',
-      }
-      await current.playTrack(id)
+      const playback = current.playTrack(id)
+      publish()
+      await playback
       if (ref.current === current) publish()
     }
     return {
@@ -113,13 +114,13 @@ export function useSoundMode(active: boolean) {
         if (!current.snapshot().trackUrl && id) await playTrack(id)
         else {
           await current.resume()
-          publish()
+          if (ref.current === current) publish()
         }
       },
       stop: () => {
         ref.current?.stop()
         retained.current = { ...soundSelection(read()), trackUrl: '', title: '', artist: '' }
-        setSnapshot(snapshotForSelection(retained.current))
+        setSnapshot(paused(retained.current))
       },
       setVolume: (v) => preference('volume', v),
       setSensitivity: (v) => preference('sensitivity', v),
@@ -128,26 +129,25 @@ export function useSoundMode(active: boolean) {
       snapshot: read,
       dispose: () => ref.current?.dispose(),
     }
-  }, [])
-  const restoreSelection = (music: {
-    trackId?: string
-    title: string
-    artist: string
-    volume: number
-    sensitivity: number
-    hitSensitivity: number
-  }) => {
-    session.stop()
-    session.setVolume(music.volume)
-    session.setSensitivity(music.sensitivity)
-    session.setHitSensitivity(music.hitSensitivity)
+  }, [publish, read])
+
+  const restoreSelection = useCallback((music: RestoredMusic) => {
+    const volume = read().volume
+    const current = ref.current
+    if (current) {
+      current.stop()
+      applyCalibration(current, music)
+    }
     retained.current = {
-      ...soundSelection(read()),
+      volume,
+      sensitivity: music.sensitivity,
+      hitSensitivity: music.hitSensitivity,
       title: music.title,
       artist: music.artist,
       trackUrl: music.trackId ? `https://plyr.fm/track/${music.trackId}` : '',
     }
-    setSnapshot(snapshotForSelection(retained.current))
-  }
+    setSnapshot(paused(retained.current))
+  }, [read])
+
   return { snapshot, session, restoreSelection }
 }

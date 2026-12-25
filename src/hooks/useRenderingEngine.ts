@@ -20,7 +20,7 @@ import { AnimationEncoding } from '@/lib/encodeAnimation'
  * renderEdit(pipeline, draft, resolution);
  * ```
  */
-export function useRenderingEngine(context?: ApplicationContext) {
+export function useRenderingEngine(context?: ApplicationContext, active = true) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const contextRef = useRef<ApplicationContext | undefined>(context)
   const [isInitialized, setIsInitialized] = useState(false)
@@ -34,6 +34,13 @@ export function useRenderingEngine(context?: ApplicationContext) {
     attached.current = canvasRef.current
     setIsInitialized(true)
   })
+
+  useEffect(() => {
+    if (!isInitialized) return
+    const adapter = contextRef.current?.getRenderingAdapter()
+    adapter?.setPreviewActive?.(active)
+    return () => adapter?.setPreviewActive?.(false)
+  }, [active, isInitialized])
 
   // Update canvas dimensions
   const updateDimensions = useCallback((dimensions: Dimensions, layout?: RenderLayout) => {
@@ -53,13 +60,14 @@ export function useRenderingEngine(context?: ApplicationContext) {
   const renderEdit = useCallback(
     (pipeline: EditPipeline, drafts: readonly DraftEffect[], sourceSize: [number, number]) => {
       if (!contextRef.current || !isInitialized) {
-        console.warn('Rendering engine not initialized yet')
-        return
+        return false
       }
       try {
         contextRef.current.getRenderEditUseCase().execute(pipeline, drafts, sourceSize)
+        return true
       } catch (error) {
         console.error('Failed to render edit:', error)
+        return false
       }
     },
     [isInitialized]
@@ -114,6 +122,15 @@ export function useRenderingEngine(context?: ApplicationContext) {
     []
   )
 
+  const retainEffects = useCallback((keys: Iterable<string>) => {
+    const owner = contextRef.current ?? ApplicationContext.getInstance()
+    owner.retainEffects(keys)
+  }, [])
+
+  const clearEdit = useCallback(() => {
+    contextRef.current?.getRenderingAdapter().clearEdit?.()
+  }, [])
+
   // No unmount cleanup: the ApplicationContext is a singleton, deliberately
   // reused across component re-mounts rather than disposed here.
 
@@ -126,5 +143,7 @@ export function useRenderingEngine(context?: ApplicationContext) {
     exportAtSourceSize,
     updateDimensions,
     isInitialized,
+    retainEffects,
+    clearEdit,
   }
 }

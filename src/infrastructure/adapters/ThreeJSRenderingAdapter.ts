@@ -89,6 +89,7 @@ export class ThreeJSRenderingAdapter implements RenderingPort {
   // The animation clock. When the current chain has a time-dependent effect, a
   // requestAnimationFrame loop re-draws it each frame with an advancing `time`
   // uniform; static chains draw once and the loop stays off, so the GPU idles.
+  private previewActive = true;
   private animationFrameId: number | null = null;
   private clockStartMs: number | null = null;
   // When set, the `time` uniform is pinned to this value instead of the wall
@@ -336,9 +337,31 @@ export class ThreeJSRenderingAdapter implements RenderingPort {
   ): void {
     // Remember the chain so a late-arriving texture (or the animation loop) can
     // replay it. See the texture-load callback wired in the constructor.
+    const live = new Set([source.id]);
+    for (const pass of passes) {
+      for (const value of Object.values(pass.params)) if (value instanceof Image) live.add(value.id);
+    }
+    this.textureAdapter.retain(live);
+    if (this.lastChainParams?.source !== source) this.resetFeedback();
     this.lastChainParams = { source, passes, sourceSize };
     this.drawChain();
     this.syncAnimation();
+  }
+
+  setPreviewActive(active: boolean): void {
+    this.previewActive = active;
+    this.syncAnimation();
+  }
+
+  clearEdit(): void {
+    this.stopAnimation();
+    this.lastChainParams = null;
+    this.textureAdapter.clearCache();
+    this.resetFeedback();
+    this.soundOffsets = [];
+    this.passMaterials.forEach(entry => entry.material.dispose());
+    this.passMaterials = [];
+    this.renderer?.clear();
   }
 
   /**
@@ -553,7 +576,7 @@ export class ThreeJSRenderingAdapter implements RenderingPort {
    * chain leaves the loop off so the GPU isn't redrawing an unchanging frame.
    */
   private syncAnimation(): void {
-    const needsLoop = !this.capturing && !!this.lastChainParams && (
+    const needsLoop = this.previewActive && !this.capturing && !!this.lastChainParams && (
       chainIsAnimated(this.lastChainParams.passes) ||
       this.soundOffsets.some(offsets => Object.values(offsets ?? {}).some(offset => !!offset.value) && !this.soundInput) ||
       this.lastChainParams.passes.some((pass, i) => Object.keys(this.soundOffsets[i] ?? {}).some(target => !soundRoutes(pass.sound).some(route => route.enabled && (route.target ?? 'opacity') === target))) ||

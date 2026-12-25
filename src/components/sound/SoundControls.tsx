@@ -73,7 +73,7 @@ export function SoundPlayer({
           <>
             <button
               className="lf-sound-play"
-              disabled={!s.trackUrl || ['loading', 'error', 'idle'].includes(s.status)}
+              disabled={!s.trackUrl || ['loading', 'idle'].includes(s.status)}
               aria-label={s.playing ? 'Pause music' : 'Play music'}
               onClick={() => (s.playing ? session.pause() : session.resume())}
             >
@@ -160,7 +160,7 @@ export function SoundPlayer({
                   key={track.id}
                   onClick={async () => {
                     await session.playTrack(track.id)
-                    if (session.snapshot().playing) setSearchOpen(false)
+                    if (session.snapshot().playing) closeSearch()
                   }}
                 >
                   <Play size={12} />
@@ -172,7 +172,13 @@ export function SoundPlayer({
               ))}
             </div>
           )}
-          <p>Choose a song, then turn on movement beside a slider.</p>
+          {s.error ? (
+            <p className="lf-sound-error" role="alert">
+              {s.error} {s.trackUrl && 'Your previous song is still selected.'}
+            </p>
+          ) : (
+            <p>Choose a song, then turn on movement beside a slider.</p>
+          )}
         </div>
       )}
       {enabled && (
@@ -240,7 +246,7 @@ export function SoundPlayer({
                       aria-label="Sound sensitivity"
                       type="range"
                       min="0.25"
-                      max="3"
+                      max="4"
                       step="0.05"
                       value={s.sensitivity}
                       onChange={(e) => session.setSensitivity(Number(e.target.value))}
@@ -255,7 +261,7 @@ export function SoundPlayer({
                   checked={reducedMotion}
                   onChange={(e) => onReducedMotion(e.target.checked)}
                 />{' '}
-                Reduced motion
+                Reduced motion{viewOnly ? ' for this viewing' : ''}
               </label>
               {!viewOnly && (
                 <>
@@ -292,7 +298,7 @@ export function SoundPlayer({
           available.
         </p>
       )}
-      {enabled && s.error && (
+      {enabled && !searchOpen && s.error && (
         <p className="lf-sound-error" role="alert">
           {s.error}
         </p>

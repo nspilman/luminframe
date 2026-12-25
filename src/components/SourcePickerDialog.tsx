@@ -79,6 +79,12 @@ export function SourcePickerDialog({ onClose }: { onClose: () => void }) {
           </div>
 
           <div className="min-h-0 flex-1 overflow-y-auto p-4">
+            {feed.incomplete && (
+              <p className="py-2 text-sm text-zinc-300">
+                Some public images could not be checked.{' '}
+                <button type="button" onClick={feed.retry} className="text-violet-300 underline">Retry</button>
+              </p>
+            )}
             {feed.status === 'loading' && (
               <div className="flex justify-center py-16">
                 <Spinner />
@@ -86,10 +92,10 @@ export function SourcePickerDialog({ onClose }: { onClose: () => void }) {
             )}
             {feed.status === 'error' && (
               <p className="py-16 text-center text-sm text-zinc-500">
-                Couldn’t load public images. {feed.error}
+                Couldn’t load public images. <button type="button" onClick={feed.retry} className="text-violet-300 underline">Retry</button>
               </p>
             )}
-            {feed.status === 'loaded' && feed.images.length === 0 && (
+            {feed.status === 'loaded' && !feed.incomplete && feed.images.length === 0 && (
               <p className="py-16 text-center text-sm text-zinc-500">No public images to start from yet.</p>
             )}
             {feed.status === 'loaded' && feed.images.length > 0 && (

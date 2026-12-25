@@ -105,8 +105,8 @@ export function creatorRemixEffectPath(uri: string): string {
 export const RECIPE_PARAM = 'recipe'
 
 /** The editor address that applies a given record's recipe to the working image. */
-export function editorApplyRecipePath(uri: string): string {
-  return `/?${RECIPE_PARAM}=${encodeURIComponent(uri)}`
+export function editorApplyRecipePath(uri: string, mode: '/' | '/music' = '/'): string {
+  return `${mode}?${RECIPE_PARAM}=${encodeURIComponent(uri)}`
 }
 
 const IMAGE_PAGE_PREFIX = '/image'

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { buildEffectRecord } from '@/effects-contract'
-import { DRAFTS_CHANGED_EVENT, defFromDraft, draftKey, loadDrafts, StoredDraft } from '@/lib/effectDrafts'
+import { DRAFTS_CHANGED_EVENT, defFromDraft, draftEffectKey, loadDrafts, StoredDraft } from '@/lib/effectDrafts'
 import { CustomEffectEntry, buildCustomEffectEntries } from './useCustomEffects'
 
 /**
@@ -25,7 +25,7 @@ export function useDraftEffects(): CustomEffectEntry[] {
 
   const toRecord = useCallback(
     (d: StoredDraft) => ({
-      uri: draftKey(d.id ?? d.slug),
+      uri: draftEffectKey(d),
       value: buildEffectRecord(defFromDraft(d), d.updatedAt),
     }),
     []

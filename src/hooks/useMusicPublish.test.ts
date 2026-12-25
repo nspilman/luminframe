@@ -5,7 +5,25 @@ import { LuminframeVisualizerPublishAdapter } from '@/infrastructure/adapters/Lu
 import type { Projects } from './useProjects'
 import type { AtprotoSession } from './useAtprotoSession'
 
-afterEach(() => jest.restoreAllMocks())
+import { webcrypto } from 'node:crypto'
+import { TextEncoder } from 'node:util'
+import { readRecordByUri } from '@/infrastructure/atproto/repoRecords'
+
+jest.mock('@/infrastructure/atproto/repoRecords', () => ({ readRecordByUri: jest.fn() }))
+
+const did = 'did:plc:test'
+const agent = { assertDid: did }
+const journal = 'luminframe:pending-visualizers:v1'
+
+beforeAll(() => {
+  Object.defineProperty(crypto, 'subtle', { configurable: true, value: webcrypto.subtle })
+  Object.defineProperty(global, 'TextEncoder', { configurable: true, value: TextEncoder })
+})
+
+afterEach(() => {
+  localStorage.clear()
+  jest.restoreAllMocks()
+})
 test('sharing uses the source and visible preview, retries only the failed page and invalidates stale links', async () => {
   const visualizer = jest
     .spyOn(LuminframeVisualizerPublishAdapter.prototype, 'publishMusic')
@@ -19,10 +37,10 @@ test('sharing uses the source and visible preview, retries only the failed page 
   const { result, rerender } = renderHook(
     (revision: string) =>
       useMusicPublish(
-        { agent: {}, did: 'did:plc:test' } as AtprotoSession,
+        { agent, did } as AtprotoSession,
         {
           revision,
-          capture: async () => ({
+          captureVisualizer: async () => ({
             name: revision,
             editor: {
               sourceId: src.id,
@@ -56,5 +74,114 @@ test('sharing uses the source and visible preview, retries only the failed page 
   await act(async () => {
     await result.current.publish()
   })
-  expect(page).toHaveBeenLastCalledWith({ name: 'B', visualizer: { uri: 'at://b', cid: 'b' } })
+  const address = visualizer.mock.calls[1][1]
+  expect(page).toHaveBeenLastCalledWith(
+    { name: 'B', visualizer: { uri: `at://${did}/com.luminframe.visualizer/${address.rkey}`, cid: 'b' } },
+    address
+  )
+})
+
+function fixture(options: { photo?: string; revision?: string; name?: string; trackId?: string } = {}) {
+  const id = options.revision ?? 'first'
+  return {
+    revision: id,
+    captureVisualizer: async () => ({
+      name: options.name ?? 'Private title',
+      editor: {
+        version: 4, sourceId: id, images: [{ id, url: options.photo ?? 'data:image/png;base64,AAAA' }],
+        effects: [], selectedShader: null, draft: {},
+      },
+      music: { title: 'Song', artist: 'Artist', trackId: options.trackId ?? '83', sensitivity: 1, hitSensitivity: 1 },
+    }),
+  } as unknown as Projects
+}
+
+test('remount with different project and asset IDs resumes the original page without exposing private data', async () => {
+  const visualizer = jest.spyOn(LuminframeVisualizerPublishAdapter.prototype, 'publishMusic')
+    .mockResolvedValue({ uri: 'at://visualizer', cid: 'previous' })
+  const page = jest.spyOn(LuminframePagePublishAdapter.prototype, 'publishPage')
+    .mockRejectedValueOnce(Error('offline'))
+    .mockResolvedValue({ uri: 'at://page', cid: 'ok' })
+  const session = { agent, did } as AtprotoSession
+  const first = renderHook(() => useMusicPublish(session, fixture()))
+  await act(async () => { await expect(first.result.current.publish()).rejects.toThrow(/Retry/) })
+  first.unmount()
+  const raw = localStorage.getItem(journal)!
+  expect(raw).not.toMatch(/data:image|AAAA|Private title|did:plc:test|Song|Artist/)
+  expect(Object.keys(JSON.parse(raw)[0]).sort()).toEqual(['createdAt', 'digest', 'rkey', 'visualizerCid'])
+  const reopened = renderHook(() => useMusicPublish(session, fixture({ revision: 'new-id' })))
+  await act(async () => { await reopened.result.current.publish() })
+  expect(visualizer).toHaveBeenCalledTimes(1)
+  expect(page.mock.calls[1]).toEqual(page.mock.calls[0])
+  expect(reopened.result.current.url).toContain('/page?')
+  expect(localStorage.getItem(journal)).toBeNull()
+})
+
+test.each([
+  { account: 'did:plc:other' },
+  { photo: 'data:image/png;base64,BBBB' },
+  { trackId: '42' },
+  { name: 'Different name' },
+])('pending receipt does not cross account or public projection: %s', async (change) => {
+  const visualizer = jest.spyOn(LuminframeVisualizerPublishAdapter.prototype, 'publishMusic')
+    .mockResolvedValue({ uri: 'at://visualizer', cid: 'v' })
+  jest.spyOn(LuminframePagePublishAdapter.prototype, 'publishPage')
+    .mockRejectedValueOnce(Error('offline'))
+    .mockResolvedValue({ uri: 'at://page', cid: 'ok' })
+  const first = renderHook(() => useMusicPublish({ agent, did } as AtprotoSession, fixture()))
+  await act(async () => { await expect(first.result.current.publish()).rejects.toThrow(/Retry/) })
+  first.unmount()
+  const account = 'account' in change ? change.account : did
+  const next = renderHook(() => useMusicPublish(
+    { agent: { assertDid: account }, did: account } as AtprotoSession,
+    fixture('account' in change ? {} : change)
+  ))
+  await act(async () => { await next.result.current.publish() })
+  expect(visualizer).toHaveBeenCalledTimes(2)
+  expect(visualizer.mock.calls[1][1].rkey).not.toBe(visualizer.mock.calls[0][1].rkey)
+})
+
+test('an unconfirmed first write retries the same record and ignores concurrent double clicks', async () => {
+  const visualizer = jest.spyOn(LuminframeVisualizerPublishAdapter.prototype, 'publishMusic')
+    .mockRejectedValueOnce(Error('lost response'))
+    .mockResolvedValue({ uri: 'at://visualizer', cid: 'v' })
+  jest.spyOn(LuminframePagePublishAdapter.prototype, 'publishPage').mockResolvedValue({ uri: 'at://page', cid: 'ok' })
+  const mount = () => renderHook(() => useMusicPublish({ agent, did } as AtprotoSession, fixture()))
+  const first = mount()
+  await act(async () => { await expect(first.result.current.publish()).rejects.toThrow(/confirm/) })
+  first.unmount()
+  const next = mount()
+  await act(async () => { await Promise.all([next.result.current.publish(), next.result.current.publish()]) })
+  expect(visualizer).toHaveBeenCalledTimes(2)
+  expect(visualizer.mock.calls[1][1]).toMatchObject(visualizer.mock.calls[0][1])
+})
+
+test('page write with lost response recovers an identical public record', async () => {
+  const createRecord = jest.fn().mockRejectedValue(Error('lost response'))
+  const session = { agent: { assertDid: did, com: { atproto: { repo: { createRecord } } } }, did } as unknown as AtprotoSession
+  jest.spyOn(LuminframeVisualizerPublishAdapter.prototype, 'publishMusic').mockResolvedValue({ uri: 'at://visualizer', cid: 'v' })
+  ;(readRecordByUri as jest.Mock).mockImplementationOnce(async (uri) => ({
+    uri, cid: 'p', value: createRecord.mock.calls[0][0].record,
+  }))
+  const { result } = renderHook(() => useMusicPublish(session, fixture()))
+  await act(async () => { await result.current.publish() })
+  const { rkey, record } = createRecord.mock.calls[0][0]
+  expect(record.visualizer.uri).toBe(`at://${did}/com.luminframe.visualizer/${rkey}`)
+  expect(decodeURIComponent(result.current.url!)).toContain(`at://${did}/com.luminframe.page/${rkey}`)
+  expect(createRecord).toHaveBeenCalledTimes(1)
+  expect(localStorage.getItem(journal)).toBeNull()
+})
+
+test('a storage failure keeps in-tab retry and warns before leaving', async () => {
+  jest.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw Error('Storage unavailable') })
+  const visualizer = jest.spyOn(LuminframeVisualizerPublishAdapter.prototype, 'publishMusic')
+    .mockResolvedValue({ uri: 'at://visualizer', cid: 'v' })
+  const page = jest.spyOn(LuminframePagePublishAdapter.prototype, 'publishPage')
+    .mockRejectedValueOnce(Error('offline'))
+    .mockResolvedValue({ uri: 'at://page', cid: 'ok' })
+  const { result } = renderHook(() => useMusicPublish({ agent, did } as AtprotoSession, fixture()))
+  await act(async () => { await expect(result.current.publish()).rejects.toThrow(/tab open/) })
+  await act(async () => { await result.current.publish() })
+  expect(visualizer).toHaveBeenCalledTimes(1)
+  expect(page.mock.calls[1]).toEqual(page.mock.calls[0])
 })

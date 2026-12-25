@@ -45,7 +45,7 @@ export class TextureAdapter {
         const img = tex.image as { width?: number; height?: number } | undefined;
         console.log(`[texture] loaded ${img?.width ?? '?'}x${img?.height ?? '?'} for image ${image.id}`);
         // Trigger re-render callback
-        if (this.onTextureLoadCallback) {
+        if (this.textureCache.get(image.id)?.texture === tex && this.onTextureLoadCallback) {
           this.onTextureLoadCallback();
         }
       },
@@ -88,9 +88,13 @@ export class TextureAdapter {
     const handle = this.textureCache.get(id);
     if (handle) {
       handle.texture.dispose();
-      handle.source.dispose();
       this.textureCache.delete(id);
     }
+  }
+
+  /** Keep only textures the current surface can draw. Undo can upload a borrowed image again. */
+  retain(ids: ReadonlySet<string>): void {
+    for (const id of this.textureCache.keys()) if (!ids.has(id)) this.disposeTexture(id);
   }
 
   /**
@@ -99,7 +103,6 @@ export class TextureAdapter {
   clearCache(): void {
     this.textureCache.forEach(handle => {
       handle.texture.dispose();
-      handle.source.dispose();
     });
     this.textureCache.clear();
   }

@@ -1,12 +1,13 @@
 import { isTrackId } from '../audio/TrackId'
 import { isValidSoundRouting } from '@/domain/audio/SoundBinding'
-import type { SerializedSession } from '@/lib/editorSession'
+import { sessionEffectKeys, type SerializedSession } from './SerializedSession'
 
 export const COMPOSITION_TYPE = 'com.luminframe.composition'
 export const MAX_COMPOSITION_BYTES = 32 * 1024 * 1024
 export interface Composition {
   $type: typeof COMPOSITION_TYPE
   version: 1 | 2
+  /** The workspace is only persisted for sign-in recovery. Older backups also included it. */
   mode?: 'image' | 'music'
   resume?: {
     project: { name: string; id: string; createdAt: string }
@@ -46,8 +47,11 @@ export function readComposition(value: unknown): Composition {
     typeof c.name !== 'string' ||
     !c.name.trim() ||
     c.name.length > 100 ||
+    typeof c.createdAt !== 'string' ||
+    typeof c.updatedAt !== 'string' ||
     !Number.isFinite(Date.parse(c.createdAt)) ||
-    !Number.isFinite(Date.parse(c.updatedAt))
+    !Number.isFinite(Date.parse(c.updatedAt)) ||
+    (c.mode !== undefined && c.mode !== 'image' && c.mode !== 'music')
   )
     fail()
   const e = c.editor,
@@ -62,18 +66,58 @@ export function readComposition(value: unknown): Composition {
     e.effects.length > 100 ||
     !e.draft ||
     typeof e.draft !== 'object' ||
-    (!musicOnly && !e.images.some((i) => i.id === e.sourceId)) ||
     (musicOnly && (e.images.length !== 0 || e.sourceId !== '')) ||
-    e.images.some(
-      (i) =>
-        typeof i.id !== 'string' ||
-        typeof i.url !== 'string' ||
-        !/^data:image\/(png|jpeg|webp|gif|avif);base64,/.test(i.url)
+    e.effects.some(
+      (s) => !s || typeof s.type !== 'string' || !s.type || (s.hidden !== undefined && typeof s.hidden !== 'boolean')
     ) ||
-    e.effects.some((s) => typeof s.type !== 'string' || !s.params || typeof s.params !== 'object') ||
     !(e.selectedShader === null || typeof e.selectedShader === 'string')
   )
     fail()
+  // A legacy document can omit the map. A versioned document must cover the entire edit.
+  const versions = e.effectVersions
+  if (versions !== undefined) {
+    const keys = sessionEffectKeys(e)
+    if (
+      !versions ||
+      typeof versions !== 'object' ||
+      Array.isArray(versions) ||
+      Object.keys(versions).length !== keys.length ||
+      keys.some((key) => !Object.hasOwn(versions, key) ||
+        typeof versions[key] !== 'string' || !/^v1:sha256:[a-f0-9]{64}$/.test(versions[key]))
+    )
+      fail()
+  }
+  // Resolve each reference to exactly one asset before any asynchronous decoding.
+  const ids = new Set<string>()
+  for (const image of e.images) {
+    if (
+      !image ||
+      typeof image.id !== 'string' ||
+      !image.id.trim() ||
+      ids.has(image.id) ||
+      typeof image.url !== 'string' ||
+      !/^data:image\/(png|jpeg|webp|gif|avif);base64,/.test(image.url)
+    )
+      fail()
+    ids.add(image.id)
+  }
+  if (!musicOnly && !ids.has(e.sourceId)) fail()
+  if (c.resume !== undefined) {
+    const original = c.resume?.project
+    if (
+      musicOnly ||
+      !original ||
+      typeof original.name !== 'string' ||
+      original.name.length > 100 ||
+      typeof original.id !== 'string' ||
+      original.id === c.id ||
+      typeof original.createdAt !== 'string' ||
+      (original.id && !Number.isFinite(Date.parse(original.createdAt))) ||
+      typeof c.resume.route !== 'string' ||
+      (c.resume.action !== undefined && !['share', 'image'].includes(c.resume.action))
+    )
+      fail()
+  }
   if (
     e.editingIndex != null &&
     (!Number.isInteger(e.editingIndex) ||
@@ -114,7 +158,7 @@ export function readComposition(value: unknown): Composition {
       if (v.t === 'num') return typeof v.v === 'number' && Number.isFinite(v.v)
       if (v.t === 'bool') return typeof v.v === 'boolean'
       if (v.t === 'str') return typeof v.v === 'string' && v.v.length <= 100000
-      if (v.t === 'imageRef') return e.images.some((i) => i.id === v.id)
+      if (v.t === 'imageRef') return ids.has(v.id)
       if (['color', 'numArr', 'f32'].includes(v.t))
         return (
           Array.isArray(v.v) &&
@@ -129,13 +173,6 @@ export function readComposition(value: unknown): Composition {
     !validVars(e.draft) ||
     !isValidSoundRouting(e.draftSound) ||
     e.effects.some((step) => !validVars(step.params) || !isValidSoundRouting(step.sound))
-  )
-    fail()
-  if (
-    musicOnly &&
-    [...Object.values(e.draft), ...e.effects.flatMap((step) => Object.values(step.params))].some(
-      (v: any) => v?.t === 'imageRef'
-    )
   )
     fail()
   return c

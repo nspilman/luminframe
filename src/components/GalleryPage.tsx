@@ -14,6 +14,7 @@ import { familiesOf, isEffectCategory, effectFamilies, EffectCategory } from '@/
 import { EffectChip } from './EffectChip'
 
 interface GalleryPageProps {
+  editorMode?: '/' | '/music'
   /** The signed-in user's DID, or null when signed out (gates the "mine" tab). */
   did: string | null
   /** Deletes one of the viewer's own records by AT-URI. */
@@ -130,7 +131,7 @@ function FilterRail({
  * one across the network ("Network"), read live from PDSes via luminframeFeed.
  * A public read: the Network tab works signed-out; Mine asks for sign-in.
  */
-export function GalleryPage({ did, onDeleteImage }: GalleryPageProps) {
+export function GalleryPage({ editorMode, did, onDeleteImage }: GalleryPageProps) {
   // The URL is the source of truth: the scope is the path, the open image is a
   // query param. Nothing about where you are lives in local state anymore.
   const tab = tabFromPath(useLocation().pathname)
@@ -240,6 +241,12 @@ export function GalleryPage({ did, onDeleteImage }: GalleryPageProps) {
           </div>
         </div>
 
+        {feed.incomplete && (
+          <p className="py-2 text-sm text-zinc-300">
+            Some public images could not be checked.{' '}
+            <button type="button" onClick={feed.retry} className="text-violet-300 underline">Retry</button>
+          </p>
+        )}
         {feed.status === 'loading' && (
           <div className="flex justify-center py-24">
             <Spinner />
@@ -254,11 +261,11 @@ export function GalleryPage({ did, onDeleteImage }: GalleryPageProps) {
 
         {feed.status === 'error' && (
           <CenterState icon={<AlertCircle className="h-8 w-8 text-red-400/70" />}>
-            Couldn’t load the gallery. {feed.error}
+            Couldn’t load the gallery. <button type="button" onClick={feed.retry} className="text-violet-300 underline">Retry</button>
           </CenterState>
         )}
 
-        {feed.status === 'loaded' && images.length === 0 && (
+        {feed.status === 'loaded' && !feed.incomplete && images.length === 0 && (
           <CenterState icon={<ImageOff className="h-8 w-8" />}>
             {tab === 'mine'
               ? 'You haven’t saved any Luminframe images yet. Edit a photo and Publish → My PDS.'
@@ -298,6 +305,7 @@ export function GalleryPage({ did, onDeleteImage }: GalleryPageProps) {
 
       {openImage && (
         <ImageLightbox
+          editorMode={editorMode}
           image={openImage}
           onClose={closeLightbox}
           canDelete={!!did && openImage.did === did}

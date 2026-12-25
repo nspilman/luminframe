@@ -11,6 +11,7 @@ export interface Lineage {
   ancestors: LuminframeImageView[]
   /** The direct remixes of this image, newest first. */
   children: LuminframeImageView[]
+  incomplete?: boolean
 }
 
 const EMPTY: Lineage = { status: 'loading', ancestors: [], children: [] }
@@ -22,7 +23,8 @@ const EMPTY: Lineage = { status: 'loading', ancestors: [], children: [] }
  * page's work, not the lightbox's. Re-runs when the image identity changes and
  * drops a result that arrives after the page moved on.
  */
-export function useLineage(image: LuminframeImageView | null): Lineage {
+export function useLineage(image: LuminframeImageView | null) {
+  const [attempt, setAttempt] = useState(0)
   const [lineage, setLineage] = useState<Lineage>(EMPTY)
 
   useEffect(() => {
@@ -33,9 +35,15 @@ export function useLineage(image: LuminframeImageView | null): Lineage {
     let active = true
     setLineage({ status: 'loading', ancestors: [], children: [] })
 
-    Promise.all([fetchAncestry(image), fetchRemixesOf(image.uri)])
-      .then(([ancestors, children]) => {
-        if (active) setLineage({ status: 'loaded', ancestors, children })
+    Promise.all([
+      fetchAncestry(image),
+      fetchRemixesOf(image.uri).catch(() => ({ children: [], incomplete: true })),
+    ])
+      .then(([ancestors, { children, incomplete }]) => {
+        if (active) setLineage({
+          status: 'loaded', ancestors, children,
+          incomplete: incomplete || !!(ancestors[0] ?? image).remixOf,
+        })
       })
       .catch(() => {
         if (active) setLineage({ status: 'error', ancestors: [], children: [] })
@@ -44,7 +52,7 @@ export function useLineage(image: LuminframeImageView | null): Lineage {
     return () => {
       active = false
     }
-  }, [image?.uri])
+  }, [image?.uri, attempt])
 
-  return lineage
+  return { ...lineage, retry: () => setAttempt((n) => n + 1) }
 }

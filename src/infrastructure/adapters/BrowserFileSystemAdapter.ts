@@ -20,7 +20,7 @@ const MAX_SOURCE_EDGE = 4096;
  * scales straight onto the capped one.
  */
 async function encodeScaled(
-  bitmap: ImageBitmap,
+  bitmap: ImageBitmap | HTMLImageElement,
   name: string,
   mimeType: string
 ): Promise<File> {
@@ -38,31 +38,32 @@ async function encodeScaled(
   return new File([blob], name.replace(/\.[a-z0-9]+$/i, '') + '.' + ext, { type: mimeType });
 }
 
-/**
- * Downscale a raster file to MAX_SOURCE_EDGE if it exceeds it; smaller files
- * (and vectors, and files this browser can't decode — the load path reports
- * those) pass through untouched. PNG keeps alpha; everything else re-encodes
- * as JPEG.
- */
-async function capToMaxEdge(file: File): Promise<File> {
-  if (file.type === 'image/svg+xml') return file;
-  let bitmap: ImageBitmap;
+// The project codec embeds raster data URLs. Normalize every accepted source
+// here, including additional effect slots, before it can enter undo history.
+export async function normalizePhoto(file: File): Promise<File> {
+  if (isHeicFile(file)) return convertHeicToJpeg(file);
+  if (file.type === 'image/jpg') file = new File([file], file.name, { type: 'image/jpeg' });
+  const mustRasterize = file.type === 'image/bmp' || file.type === 'image/svg+xml';
+  let frame: ImageBitmap | HTMLImageElement;
+  let url: string | undefined;
   try {
-    bitmap = await createImageBitmap(file);
-  } catch (err) {
-    console.warn(`[cap] createImageBitmap failed for "${file.name}" — passing through:`, err);
-    return file;
-  }
-  try {
-    if (Math.max(bitmap.width, bitmap.height) <= MAX_SOURCE_EDGE) {
-      console.log(`[cap] ${bitmap.width}x${bitmap.height} under ${MAX_SOURCE_EDGE} — passthrough`);
-      return file;
+    try {
+      frame = await createImageBitmap(file);
+    } catch {
+      // Some browsers only decode SVG and certain BMP variants through <img>.
+      frame = new window.Image();
+      url = URL.createObjectURL(file);
+      frame.src = url;
+      await frame.decode();
     }
-    console.log(`[cap] ${bitmap.width}x${bitmap.height} over ${MAX_SOURCE_EDGE} — downscaling`);
-    const keepAlpha = file.type === 'image/png' || file.type === 'image/webp' || file.type === 'image/gif';
-    return await encodeScaled(bitmap, file.name, keepAlpha ? 'image/png' : 'image/jpeg');
+    try {
+      if (!mustRasterize && Math.max(frame.width, frame.height) <= MAX_SOURCE_EDGE) return file;
+      return await encodeScaled(frame, file.name, file.type === 'image/jpeg' ? 'image/jpeg' : 'image/png');
+    } finally {
+      if ('close' in frame) frame.close();
+    }
   } finally {
-    bitmap.close();
+    if (url) URL.revokeObjectURL(url);
   }
 }
 
@@ -163,7 +164,7 @@ export class BrowserFileSystemAdapter implements ImageLoaderPort, ImageExportPor
     console.log(`[load] "${file.name}" type=${file.type || '(none)'} ${file.size}b heic=${isHeicFile(file)}`);
     // Every source funnels through the size cap; HEIC caps inside its own
     // conversion, so it skips the second decode.
-    const toLoad = isHeicFile(file) ? await convertHeicToJpeg(file) : await capToMaxEdge(file);
+    const toLoad = await normalizePhoto(file);
 
     // Use domain model's factory method
     // This is acceptable as Image.fromFile is a factory method

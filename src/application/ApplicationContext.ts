@@ -68,16 +68,16 @@ export class ApplicationContext {
     return ApplicationContext.instance
   }
 
-  /**
-   * Register runtime-loaded custom effects (keyed by AT-URI) so the render
-   * path can resolve them alongside the builtins. Idempotent — re-registering
-   * a key overwrites, so a re-fetch after republish updates in place.
-   */
   registerCustomEffects(effects: Record<EffectKey, ShaderEffect>): void {
-    for (const [key, effect] of Object.entries(effects)) {
-      this.shaderRepository.register(key, effect)
-    }
+    this.shaderRepository.replace(effects)
   }
+
+  retainEffects(keys: Iterable<EffectKey>): void {
+    this.shaderRepository.retain(keys)
+  }
+
+  getRetainedEffects = () => this.shaderRepository.getRetained()
+  subscribeToRetainedEffects = (listener: () => void) => this.shaderRepository.subscribe(listener)
 
   /**
    * Set the canvas for the rendering adapter

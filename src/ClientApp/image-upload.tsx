@@ -1,5 +1,6 @@
 'use client'
 
+import { useEffect, useRef, useState } from 'react'
 import { useDropzone } from 'react-dropzone'
 import { Image } from '@/domain/models/Image'
 import { Check, Upload } from 'lucide-react'
@@ -11,7 +12,11 @@ interface ImageUploadProps {
 }
 
 export function ImageUpload({ onChange, hasImage = false }: ImageUploadProps) {
-  const { loadFromFile } = useImageLoader();
+  const { loadFromFile } = useImageLoader()
+  const [error, setError] = useState('')
+  const [pending, setPending] = useState(false)
+  const generation = useRef(0)
+  useEffect(() => () => { generation.current++ }, [])
 
   const { getRootProps, getInputProps } = useDropzone({
     accept: {
@@ -19,20 +24,26 @@ export function ImageUpload({ onChange, hasImage = false }: ImageUploadProps) {
     },
     maxFiles: 1,
     onDrop: async (acceptedFiles) => {
+      const ticket = ++generation.current
       const file = acceptedFiles[0]
+      setPending(!!file)
+      setError(file ? '' : 'Choose one supported image file.')
       if (!file) return
-
       try {
         const image = await loadFromFile(file)
+        if (ticket !== generation.current) return image.dispose()
         onChange(image)
-      } catch (error) {
-        console.error('Failed to load image:', error)
-        // TODO: Show error notification to user
+      } catch {
+        if (ticket === generation.current)
+          setError(hasImage ? 'Could not open this file. Your previous image is still in use.' : 'Could not open this file. Choose another image.')
+      } finally {
+        if (ticket === generation.current) setPending(false)
       }
     }
   })
 
   return (
+    <>
     <div
       {...getRootProps()}
       className={`w-full h-10 px-3 py-2 rounded-md border transition-all cursor-pointer flex items-center justify-between
@@ -42,12 +53,14 @@ export function ImageUpload({ onChange, hasImage = false }: ImageUploadProps) {
         }`}
     >
       <input {...getInputProps()} />
-      <span className="text-sm">Choose file or drag and drop</span>
+      <span className="text-sm">{pending ? 'Opening image…' : hasImage ? 'Replace image' : 'Choose file or drag and drop'}</span>
       {hasImage ? (
         <Check className="h-4 w-4 text-indigo-400" />
       ) : (
         <Upload className="h-4 w-4" />
       )}
     </div>
+    {error && <p role="alert" className="text-xs text-red-300">{error}</p>}
+    </>
   )
 } 

@@ -1,3 +1,4 @@
+import { createOnce } from '@/infrastructure/atproto/createOnce'
 import { Agent } from '@atproto/api'
 import {
   PublishPort,
@@ -43,8 +44,7 @@ export class GrainPublishAdapter implements PublishPort {
   constructor(private readonly agent: Agent) {}
 
   async publishImage(input: PublishImageInput): Promise<PublishResult> {
-    const did = this.agent.assertDid
-    const createdAt = new Date().toISOString()
+    const createdAt = input.delivery.createdAt
 
     // 1. Upload the encoded image to the user's PDS, yielding a blob ref.
     const upload = await this.agent.uploadBlob(input.bytes, {
@@ -52,45 +52,36 @@ export class GrainPublishAdapter implements PublishPort {
     })
 
     // 2. Create the photo record that carries the blob.
-    const photo = await this.agent.com.atproto.repo.createRecord({
-      repo: did,
-      collection: 'social.grain.photo',
-      record: buildGrainPhotoRecord({
+    const photo = await createOnce(this.agent, 'social.grain.photo', input.delivery.id,
+      buildGrainPhotoRecord({
         blob: upload.data.blob,
         aspectRatio: input.aspectRatio,
         alt: input.alt,
         createdAt,
-      }),
-    })
+      }))
 
     // 3. Create the gallery. The caption becomes a short title plus a full
     //    description carrying the attribution backlink (a #link facet over
     //    "luminframe.com"), the same annotation Grain renders for descriptions.
     const caption = (input.caption ?? '').trim()
     const { text, facet } = appendAttribution(caption)
-    const gallery = await this.agent.com.atproto.repo.createRecord({
-      repo: did,
-      collection: 'social.grain.gallery',
-      record: buildGrainGalleryRecord({
+    const gallery = await createOnce(this.agent, 'social.grain.gallery', input.delivery.id,
+      buildGrainGalleryRecord({
         title: deriveGalleryTitle(caption),
         description: text,
         facets: [facet],
         createdAt,
-      }),
-    })
+      }))
 
     // 4. Join the photo into the gallery. Both AT-URIs already exist, so this
     //    record is what actually makes the photo appear on Grain.
-    await this.agent.com.atproto.repo.createRecord({
-      repo: did,
-      collection: 'social.grain.gallery.item',
-      record: buildGrainItemRecord({
-        gallery: gallery.data.uri,
-        item: photo.data.uri,
+    await createOnce(this.agent, 'social.grain.gallery.item', input.delivery.id,
+      buildGrainItemRecord({
+        gallery: gallery.uri,
+        item: photo.uri,
         createdAt,
-      }),
-    })
+      }))
 
-    return { uri: gallery.data.uri, cid: gallery.data.cid }
+    return gallery
   }
 }

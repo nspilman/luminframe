@@ -1,25 +1,21 @@
-import { hydrateRecipe, coerceToDefault } from './hydrateRecipe'
+import { hydrateRecipe, readRecipe } from './hydrateRecipe'
 import { serializeRecipe } from './serializeRecipe'
 import { Color } from '@/domain/value-objects/Color'
 import { tintEffect } from './testEffects'
 
 const registry = { tint: tintEffect }
 
-describe('coerceToDefault', () => {
-  it('turns a hex string into a Color when the default is a Color', () => {
-    const out = coerceToDefault('#3366ff', Color.fromRGB(1, 0, 0))
-    expect(out).toBeInstanceOf(Color)
-    expect((out as Color).toHex()).toBe('#3366ff')
+describe('an incompatible step is reported before anything is applied', () => {
+  it.each([27, -0.01, NaN, Infinity, true, '0.5'])('rejects an invalid strength %s', opacity => {
+    const result = readRecipe([{ type: 'tint', params: { opacity } }], registry)
+    expect(result.steps).toEqual([])
+    expect(result.missing[0]).toContain('opacity')
   })
 
-  it('keeps a number when the default is a number', () => {
-    expect(coerceToDefault(0.8, 0.5)).toBe(0.8)
-  })
-
-  it('falls back to the default when the stored value has the wrong type', () => {
-    // A number where a Color is expected can't be coerced — keep the default.
-    const def = Color.fromRGB(1, 0, 0)
-    expect(coerceToDefault(42, def)).toBe(def)
+  it('keeps compatible steps and identifies a renamed parameter', () => {
+    const result = readRecipe([{ type: 'tint', params: { radius: 9 } }, { type: 'tint' }], registry)
+    expect(result.steps).toHaveLength(1)
+    expect(result.missing[0]).toContain('radius')
   })
 })
 

@@ -380,6 +380,7 @@ export const CanvasWorkspace = forwardRef<HTMLCanvasElement, CanvasWorkspaceProp
             outcomes={publish.outcomes}
             error={publish.error}
             onPublish={publish.publish}
+            onRetryFailed={publish.retryFailed}
           />
         )}
         {pickerOpen && <SourcePickerDialog onClose={() => setPickerOpen(false)} />}

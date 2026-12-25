@@ -18,8 +18,8 @@ describe('browserOnlyEffectKey', () => {
     expect(browserOnlyEffectKey(['local://invert'])).toBe('local://invert')
   })
 
-  it('allows a local authoring copy of a registered builtin', () => {
-    expect(browserOnlyEffectKey(['local://chromatic-aberration'])).toBeNull()
+  it.each(['local://chromatic-aberration', 'local://gaussian-blur', 'local://exposure'])('keeps %s distinct from a registered builtin', (key) => {
+    expect(browserOnlyEffectKey([key])).toBe(key)
   })
 })
 

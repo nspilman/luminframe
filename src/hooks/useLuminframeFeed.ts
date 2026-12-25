@@ -13,6 +13,7 @@ export interface FeedState {
   status: FeedStatus
   images: LuminframeImageView[]
   error: string | null
+  incomplete?: boolean
 }
 
 /**
@@ -22,7 +23,8 @@ export interface FeedState {
  * public and loads regardless. Re-fetches when the tab or DID changes, and drops
  * a result that arrives after the inputs moved on.
  */
-export function useLuminframeFeed(tab: FeedTab, did: string | null): FeedState {
+export function useLuminframeFeed(tab: FeedTab, did: string | null) {
+  const [attempt, setAttempt] = useState(0)
   const [state, setState] = useState<FeedState>({ status: 'loading', images: [], error: null })
 
   useEffect(() => {
@@ -32,12 +34,13 @@ export function useLuminframeFeed(tab: FeedTab, did: string | null): FeedState {
     }
 
     let active = true
-    setState((prev) => ({ ...prev, status: 'loading', error: null }))
+    setState({ status: 'loading', images: [], error: null })
 
-    const load = tab === 'network' ? fetchNetworkImages() : fetchRepoImages(did as string)
+    const load = tab === 'network' ? fetchNetworkImages() :
+      fetchRepoImages(did as string).then((images) => ({ images, incomplete: false }))
     load
-      .then((images) => {
-        if (active) setState({ status: 'loaded', images, error: null })
+      .then(({ images, incomplete }) => {
+        if (active) setState({ status: 'loaded', images, incomplete, error: null })
       })
       .catch((err) => {
         if (active) setState({ status: 'error', images: [], error: String(err?.message ?? err) })
@@ -46,7 +49,7 @@ export function useLuminframeFeed(tab: FeedTab, did: string | null): FeedState {
     return () => {
       active = false
     }
-  }, [tab, did])
+  }, [tab, did, attempt])
 
-  return state
+  return { ...state, retry: () => setAttempt((n) => n + 1) }
 }

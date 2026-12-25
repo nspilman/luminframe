@@ -4,7 +4,10 @@ import type { EffectRegistry } from '@/types/shader'
 import { readVisualizer } from '@/infrastructure/atproto/readVisualizer'
 import { resolveForeignEffects, registryWithForeign } from '@/lib/shaders/foreignEffects'
 import { useEditorSound } from '@/hooks/useEditorSound'
-import { useShaderEditor } from '@/ClientApp/useShaderEditor'
+import { useRenderingEngine } from '@/hooks/useRenderingEngine'
+import { restoreEdit, restoredPreview } from '@/lib/restoreEdit'
+import type { Image } from '@/domain/models/Image'
+import type { Dimensions } from '@/domain/value-objects/Dimensions'
 import { RenderCanvas } from './RenderCanvas'
 import { SoundPlayer } from './sound/SoundControls'
 
@@ -80,45 +83,53 @@ function Playback({
       })
     }
   }, [context])
-  const listening = useEditorSound(true, context)
-  const editor = useShaderEditor(registry, true, { context, shortcuts: false })
+  const listening = useEditorSound(true, context, 'viewer')
+  const { restoreSelection } = listening.audio
+  const { canvasRef, updateDimensions, renderEdit, isInitialized } = useRenderingEngine(context)
+  const [size, setSize] = useState<Dimensions>()
+  const [preview, setPreview] = useState<ReturnType<typeof restoredPreview>>()
   const [loaded, setLoaded] = useState(false)
+  const [fullscreenError, setFullscreenError] = useState(false)
   const stage = useRef<HTMLElement>(null)
   const { composition: c } = work
+  // Pin this work to its resolved definitions. A background catalog refresh must
+  // not replace the pipeline or restart a viewer who is already listening.
+  const [definitions] = useState(registry)
   useEffect(() => {
     let active = true
+    let source: Image | undefined
     const start = async () => {
       const keys = c.editor.effects.map((e) => e.type)
       if (c.editor.selectedShader) keys.push(c.editor.selectedShader)
-      await resolveForeignEffects(keys, registry)
+      await resolveForeignEffects(keys, definitions)
       if (!active) return
-      const all = registryWithForeign(registry)
+      const all = registryWithForeign(definitions)
+      source = await context.getLoadImageUseCase().loadFromFile(work.file)
+      if (!active) return source.dispose()
+      const state = await restoreEdit(c.editor, all, source)
+      if (!active) return
       context.registerCustomEffects(all)
-      await editor.handleImageDrop(work.file)
+      setPreview(restoredPreview(state))
+      restoreSelection(c.music)
     }
     void start().catch((e) => {
-      if (active) fail(e.message)
+      if (active) fail(e instanceof Error ? e.message : 'The visualizer could not be prepared.')
     })
     return () => {
       active = false
+      source?.dispose()
     }
-  }, [work, context])
-  const started = useRef(false)
+  }, [work, c, context, definitions, restoreSelection, fail])
+
   useEffect(() => {
-    if (editor.imageLoadError) {
-      fail(editor.imageLoadError)
+    if (!preview?.source || !size || !isInitialized) return
+    if (!renderEdit(preview, [], preview.source.getDimensions().toArray())) {
+      fail('The visualizer could not be rendered on this device.')
       return
     }
-    if (!editor.source || started.current) return
-    started.current = true
-    void editor
-      .restoreComposition(c.editor, registryWithForeign(registry))
-      .then(() => {
-        listening.audio.restoreSelection(c.music)
-        setLoaded(true)
-      })
-      .catch((e) => fail(e.message))
-  }, [editor.source, editor.imageLoadError])
+    setLoaded(true)
+  }, [preview, size, isInitialized, renderEdit, fail])
+
   return (
     <main ref={stage} className="lf-viewer flex flex-col bg-black text-white">
       <header className="flex items-center justify-between gap-4 px-4 py-2">
@@ -127,36 +138,49 @@ function Playback({
           {work.legacy && <small>This older look uses the demo photo.</small>}
         </div>
         <button
-          onClick={() => {
-            void (
-              document.fullscreenElement ? document.exitFullscreen() : stage.current?.requestFullscreen()
-            )?.catch(() => fail('Fullscreen unavailable.'))
+          onClick={async () => {
+            setFullscreenError(false)
+            try {
+              if (document.fullscreenElement) await document.exitFullscreen()
+              else if (stage.current?.requestFullscreen) await stage.current.requestFullscreen()
+              else setFullscreenError(true)
+            } catch {
+              setFullscreenError(true)
+            }
           }}
         >
           Fullscreen
         </button>
       </header>
       <div className="relative min-h-0 flex-1">
-        <RenderCanvas
-          ref={editor.canvasRef}
-          dimensions={editor.aspectRatioArray}
-          expanded
-          onCanvasResize={editor.handleCanvasResize}
-        />
+        {preview?.source && (
+          <RenderCanvas
+            ref={canvasRef}
+            dimensions={preview.source.getDimensions().toArray()}
+            expanded
+            onCanvasResize={(dimensions, layout) => {
+              updateDimensions(dimensions, layout)
+              setSize(dimensions)
+            }}
+          />
+        )}
         {!loaded && (
           <div role="status" className="absolute inset-0 grid place-items-center bg-black">
             Preparing the picture…
           </div>
         )}
       </div>
-      <SoundPlayer
-        viewOnly
-        audio={listening.audio}
-        enabled
-        onEnabled={listening.setEnabled}
-        reducedMotion={listening.reducedMotion}
-        onReducedMotion={listening.setReducedMotion}
-      />
+      {fullscreenError && <p role="status">Fullscreen unavailable. Playback will continue here.</p>}
+      {loaded && (
+        <SoundPlayer
+          viewOnly
+          audio={listening.audio}
+          enabled
+          onEnabled={listening.setEnabled}
+          reducedMotion={listening.reducedMotion}
+          onReducedMotion={listening.setReducedMotion}
+        />
+      )}
     </main>
   )
 }

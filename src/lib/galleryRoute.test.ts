@@ -123,3 +123,11 @@ describe('isGalleryPath', () => {
     expect(isGalleryPath('/gallery-of-fame')).toBe(false)
   })
 })
+
+describe('gallery return path', () => {
+  const uri = 'at://did:plc:abc/com.luminframe.image/photo'
+  it.each(['/', '/music'] as const)('keeps both reuse actions in %s', (mode) => {
+    expect(editorRemixPath(uri, mode)).toBe(`${mode}?remix=${encodeURIComponent(uri)}`)
+    expect(editorApplyRecipePath(uri, mode)).toBe(`${mode}?recipe=${encodeURIComponent(uri)}`)
+  })
+})

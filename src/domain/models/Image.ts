@@ -100,9 +100,7 @@ export class Image {
   }
 
   /**
-   * Dispose of the image and clean up resources. Called by the texture cache
-   * when it evicts this image (see TextureAdapter), so the blob URL we created
-   * is revoked rather than leaked.
+   * Release the URL when the owning document drops its final reference.
    */
   dispose(): void {
     // Only revoke blob URLs (ones we created)

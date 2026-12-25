@@ -136,6 +136,18 @@ describe('live sound rendering', () => {
     adapter.dispose();
   });
 
+  it('pauses a hidden editor and resumes a single loop with its current layers', () => {
+    const adapter = new ThreeJSRenderingAdapter(document.createElement('canvas'));
+    adapter.setSoundInput({ sample: () => ({ level: 1, bass: 0, mids: 0, highs: 0, accents: 0 }), active: () => true, reducedMotion: () => false });
+    adapter.renderChain(source(), [{ effect, params: { opacity: 0.8 }, sound: binding }], [4, 2]);
+    adapter.setPreviewActive(false);
+    expect(window.cancelAnimationFrame).toHaveBeenCalledTimes(1);
+    adapter.setPreviewActive(true);
+    adapter.setPreviewActive(true);
+    expect(window.requestAnimationFrame).toHaveBeenCalledTimes(2);
+    adapter.dispose();
+  });
+
   it('stops the single render loop when sound stops on a static effect', () => {
     const adapter = new ThreeJSRenderingAdapter(document.createElement('canvas'));
     let active = true;

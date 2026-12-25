@@ -3,15 +3,19 @@
 A project has one photo and one stack. Switching to Image stops playback and retains
 the selected song. A new photo keeps the stack and changes the source attribution.
 Undo restores both together. New project clears the work after checking for unsaved edits.
+Image and Music are views of that same project. Switching views leaves the saved
+revision clean, and opening a project keeps the current view. Playback volume and
+reduced motion belong to the listener. New documents use neutral values in those
+legacy fields so older readers can still load them.
 
 ## What each action keeps
 
 | Action | Contents | Destination |
 | --- | --- | --- |
-| Save project | Source and secondary photos, lineage, hidden layers, pending edit and mappings, song reference and preferences | IndexedDB in this browser |
+| Save project | Source and secondary photos, lineage, hidden layers, pending edit and mappings, song reference and sensitivity | IndexedDB in this browser |
 | Save a copy | The same contents with a new identity | New IndexedDB record |
 | Export backup | The complete project as JSON | Local file |
-| Export look without photos | Effects, pending edit, mappings and listening settings without photo references | Local preset file |
+| Export look without photos | Effects, pending edit, mappings, song reference and sensitivity without photo references | Local preset file |
 | Download | Rendered image or native shader animation at resting values | Local file |
 | Publish image | Rendered result and the representable steps from the visible preview | Public destinations chosen in the dialog |
 | Share visualizer | Public unfiltered photo, visible preview with sound mappings, song reference and settings | Visualizer record and a page that references it |
@@ -23,15 +27,30 @@ envelope is a reusable look. Earlier v2 documents still need a photo and explici
 consent to replace the current look. Image-valued parameters require a full backup.
 Imports start as unsaved copies. Project files can be up to 32 MiB.
 
-The IndexedDB schema has its own version number. Version 2 keeps summaries beside
-documents in one transaction. Corrupt documents can be exported raw. During sign-in
-the browser keeps a separate recovery copy and the tab carries its ID. If storage
-fails the editor stays open. If dependencies are unavailable the copy survives for
-a retry. Editing while assets decode cancels the stale restore.
+Rename and save updates the same project. Save a copy starts a new one.
+IndexedDB version 3 stores lightweight summaries beside documents in one
+transaction. Upgrades identify existing sign-in backups by their recovery data.
+Unreadable documents can still be exported raw.
+
+During sign-in the tab remembers a separate backup ID and the return workspace.
+Canceled sign-ins and successful returns remove only that temporary backup.
+If the page closes, or an effect is missing, the backup stays in Projects. Retry
+the return or open the backup as an unsaved copy, export it or explicitly discard
+it. Dismissing the reminder leaves the backup intact. If backup storage fails,
+sign-in pauses and the editor stays open.
+
+Every photo ID must be unique, and every reference must resolve before decoding.
+Changing the edit or song during an open cancels the pending restore.
 
 Effects are references. A backup with a local shader needs that shader in the
-receiving browser. Missing effects block project restore. A gallery look can be
-partially applied only with explicit consent. Playback waits for Play.
+receiving browser. New projects, portable looks and recovery backups record a
+fingerprint for every used effect when Web Crypto is available. A change to
+the shader, input definitions, defaults or motion rules stops the open before
+photo decoding and identifies the affected effects. The fingerprint detects
+changes but cannot reconstruct a previous version. Older documents still open
+after validation of the available definitions and saved parameters.
+Gallery recipes can be partially applied only with explicit consent. Playback
+waits for Play.
 
 ## Public records
 

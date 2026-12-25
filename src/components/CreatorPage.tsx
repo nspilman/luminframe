@@ -1,5 +1,7 @@
-import { urlToFile } from '@/lib/urlToFile'
-import { draftKey } from '@/lib/effectDrafts'
+import { useWorkingDraft } from '@/hooks/useWorkingDraft'
+import { readParameter } from '@/lib/shaders/parameterValues'
+import { useOwnedImages } from '@/hooks/useOwnedImages'
+import { Image as OwnedImage } from '@/domain/models/Image'
 import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ImagePlus, Maximize2, Wand2 } from 'lucide-react'
 import { MinimizeButton, PanelRail } from '@/components/ui/panel-chrome'
@@ -23,13 +25,12 @@ import { useLuminframeDelete } from '@/hooks/useLuminframeDelete'
 import { parseAtUri } from '@/infrastructure/atproto/luminframeFeed'
 import { EFFECT_SLUG_PATTERN } from '@/effects-contract'
 import { REMIX_EFFECT_PARAM } from '@/lib/galleryRoute'
-import { defFromDraft, deleteDraft, loadDrafts, remixSlug, saveDraft, StoredDraft } from '@/lib/effectDrafts'
+import { defFromDraft, remixSlug } from '@/lib/effectDrafts'
 import { bodyLinesFromCompileLog } from '@/lib/effectDraftValidation'
 import { Color } from '@/domain/value-objects/Color'
 import { EffectParamDef } from '@/effects-contract'
 import { ShaderInputVars } from '@/types/shader'
 
-const SAVE_DEBOUNCE_MS = 500
 
 type PanelKey = 'setup' | 'code' | 'preview'
 
@@ -91,28 +92,6 @@ function PanelChrome({
   )
 }
 
-/** A fresh draft, slugged uniquely against the existing set. */
-function freshDraft(existing: readonly StoredDraft[]): StoredDraft {
-  let slug = 'new-effect'
-  let n = 2
-  while (existing.some((d) => d.slug === slug)) slug = `new-effect-${n++}`
-  return {
-    slug,
-    id: crypto.randomUUID(),
-    name: 'New Effect',
-    // Default 1: the full negative. (At 0.5 this template's mix is exactly
-    // 50% gray on every pixel — mathematically right, visually "broken".)
-    params: [{ type: 'range', name: 'amount', label: 'Amount', default: 1, min: 0, max: 1, step: 0.01 }],
-    body: `// Start from the photo itself, then bend it.
-void main() {
-  vec3 c = texture2D(imageTexture, vUv).rgb;
-  gl_FragColor = vec4(mix(c, 1.0 - c, amount), 1.0);
-}
-`,
-    updatedAt: new Date().toISOString(),
-  }
-}
-
 /**
  * The Shader Editor: author a shader effect with a live preview beside it.
  * One draft is open at a time; every change persists to localStorage a beat
@@ -142,49 +121,6 @@ export function CreatorPage({
   publishedSkipped,
   refreshPublished,
 }: CreatorPageProps) {
-  const [drafts, setDrafts] = useState<StoredDraft[]>(() => loadDrafts())
-  const [current, setCurrent] = useState<StoredDraft | null>(drafts[0] ?? null)
-  const [tuning, setTuning] = useState<ShaderInputVars>({})
-
-  const [saveError, setSaveError] = useState('')
-  const persistedSlugRef = useRef<string | null>(current?.slug ?? null)
-  const persist = useCallback((draft: StoredDraft) => {
-    if (!saveDraft({ ...draft, updatedAt: new Date().toISOString() })) {
-      setSaveError('Draft not saved. Use a unique non-empty slug and check browser storage.')
-      return false
-    }
-    setSaveError('')
-    persistedSlugRef.current = draft.slug
-    setDrafts(loadDrafts())
-    return true
-  }, [])
-
-  const pendingSaveRef = useRef<StoredDraft | null>(null)
-  useEffect(() => {
-    if (!pendingSaveRef.current) return
-    const draft = pendingSaveRef.current
-    const timer = setTimeout(() => {
-      if (persist(draft)) pendingSaveRef.current = null
-    }, SAVE_DEBOUNCE_MS)
-    return () => clearTimeout(timer)
-  }, [current, persist])
-
-  // Flush the in-flight save when the room is left mid-debounce.
-  useEffect(() => {
-    return () => {
-      if (pendingSaveRef.current) persist(pendingSaveRef.current)
-    }
-  }, [persist])
-
-  const updateDraft = useCallback((patch: Partial<StoredDraft>) => {
-    setCurrent((prev) => {
-      if (!prev) return prev
-      const next = { ...prev, id: prev.id ?? prev.slug, ...patch }
-      pendingSaveRef.current = next
-      return next
-    })
-  }, [])
-
   // Publishing: slug is the rkey, so a slug the user has already published
   // means this publish updates that record in place.
   const publishedSlugs = useMemo(
@@ -198,74 +134,51 @@ export function CreatorPage({
     reset: resetPublish,
   } = useRecordPublish(agent, putEffectRecord, refreshPublished)
 
-  const selectDraft = useCallback(
-    (slug: string) => {
-      if (pendingSaveRef.current) {
-        if (!persist(pendingSaveRef.current)) return
-        pendingSaveRef.current = null
-      }
-      const draft = loadDrafts().find((d) => d.slug === slug)
-      if (!draft) return
-      setCurrent(draft)
-      persistedSlugRef.current = draft.slug
-      setTuning({})
-      resetPublish()
-    },
-    [persist, resetPublish]
-  )
-
-  const newDraft = useCallback(() => {
-    if (pendingSaveRef.current && !persist(pendingSaveRef.current)) return
-    pendingSaveRef.current = null
-    const draft = freshDraft(loadDrafts())
-    persistedSlugRef.current = null
-    setCurrent(draft)
+  const [trial, setTuning] = useState<ShaderInputVars>({})
+  const [formRevision, setFormRevision] = useState(0)
+  const resetTrial = useCallback(() => {
+    setFormRevision(n => n + 1)
     setTuning({})
     resetPublish()
-    persist(draft)
-  }, [persist, resetPublish])
+  }, [resetPublish])
+  const {
+    drafts, current, updateDraft, newDraft, selectDraft, removeDraft, seedDraft,
+    saveCurrent, saveError, discardChanges, invalidJson, setInvalidJson,
+  } = useWorkingDraft(resetPublish, resetTrial)
+  const [remixError, setRemixError] = useState('')
 
-  const removeDraft = useCallback((slug: string) => {
-    if (!deleteDraft(slug)) {
-      setSaveError('Could not delete this draft.')
-      return
-    }
-    setDrafts(loadDrafts())
-    if (persistedSlugRef.current === slug) {
-      pendingSaveRef.current = null
-      persistedSlugRef.current = null
-      setCurrent(null)
-    }
-  }, [])
+  // Panel chrome state. Focus on an already-soloed panel brings the room back.
+  const [panelsCollapsed, setPanelsCollapsed] = useState<Record<PanelKey, boolean>>({
+    setup: false,
+    code: false,
+    preview: false,
+  })
 
   // The live judgment and the live render.
   const def = useMemo(() => (current ? defFromDraft(current) : null), [current])
   const validation = useDraftValidation(def)
-  const preview = useEffectPreview()
-  const { loadSample } = preview
-
-  // The room demos itself: the test image is there before the first keystroke.
+  const preview = useEffectPreview(sourceUrl, !panelsCollapsed.preview)
+  const tuning = useMemo(() => {
+    const effect = validation.effect
+    if (!effect) return trial
+    const valid = Object.entries(trial).filter(([key, value]) =>
+      effect.inputs[key] && readParameter(value, effect.inputs[key]) !== undefined)
+    return valid.length === Object.keys(trial).length ? trial : Object.fromEntries(valid)
+  }, [trial, validation.effect])
   useEffect(() => {
-    let active = true
-    if (sourceUrl)
-      void urlToFile(sourceUrl, 'current')
-        .then((file) => {
-          if (active) return file ? preview.loadFile(file) : loadSample()
-        })
-        .catch(() => {
-          if (active) void loadSample()
-        })
-    else void loadSample()
-    return () => {
-      active = false
-    }
-  }, [loadSample, sourceUrl, preview.loadFile])
-
+    if (trial !== tuning) setTuning(tuning)
+  }, [trial, tuning])
+  useOwnedImages(useMemo(() => {
+    const assets = new Set<OwnedImage>()
+    if (preview.image) assets.add(preview.image)
+    for (const value of Object.values(tuning)) if (value instanceof OwnedImage) assets.add(value)
+    return assets
+  }, [preview.image, tuning]))
   useEffect(() => {
     if (validation.effect && preview.image) {
       preview.showEffect(validation.effect, tuning)
     }
-  }, [validation.effect, preview.image, tuning, preview])
+  }, [validation.effect, preview.image, tuning, preview.showEffect])
 
   const compileErrors = useMemo(
     () =>
@@ -309,49 +222,11 @@ export function CreatorPage({
     updateDraft({ params })
   }, [current, tuning, updateDraft])
 
-  const publishDraft = useCallback(() => {
-    if (!current || !def) return
-    // The store must hold what publishes: flush the debounced save first.
-    if (pendingSaveRef.current) {
-      if (!persist(pendingSaveRef.current)) return
-      pendingSaveRef.current = null
-    }
-    void publish(current.slug, def)
-  }, [current, def, persist, publish])
+  const publishDraft = () => {
+    if (current && def && validation.effect && saveCurrent()) void publish(current.slug, def)
+  }
   const slugPublishable = current ? EFFECT_SLUG_PATTERN.test(current.slug) : false
   const isUpdate = current ? publishedSlugs.includes(current.slug) : false
-
-  // Open a published definition as the working draft. The slug is the caller's
-  // decision and it is the whole difference between the two ways in: editing
-  // your own record reuses its rkey, so publishing updates in place; remixing
-  // someone's takes a fresh slug, so publishing writes a new record into your
-  // repo instead of trying to overwrite theirs.
-  const seedDraft = useCallback(
-    (def: EffectDefinition, slug: string) => {
-      if (pendingSaveRef.current) {
-        if (!persist(pendingSaveRef.current)) return
-        pendingSaveRef.current = null
-      }
-      const existing = loadDrafts().find((d) => d.slug === slug)
-      if (existing && !window.confirm('Replace the existing local draft with the published version?')) return
-      const draft: StoredDraft = {
-        id: existing?.id ?? existing?.slug ?? crypto.randomUUID(),
-        slug,
-        name: def.name,
-        ...(def.description ? { description: def.description } : {}),
-        params: def.params,
-        body: def.body,
-        ...(def.animatedBy ? { animatedBy: def.animatedBy } : {}),
-        updatedAt: new Date().toISOString(),
-      }
-      if (!persist(draft)) return
-      setCurrent(draft)
-      persistedSlugRef.current = slug
-      setTuning({})
-      resetPublish()
-    },
-    [persist, resetPublish]
-  )
 
   // Managing what's already published: edit seeds a draft under the record's
   // rkey (so publishing the edit updates in place), delete retracts it.
@@ -382,9 +257,10 @@ export function CreatorPage({
     },
     (def: EffectDefinition | null) => {
       if (!def) {
-        console.warn('Could not remix that effect: its record is missing or failed validation.')
+        setRemixError('Could not open this effect. Its record is unavailable or invalid.')
         return
       }
+      setRemixError('')
       seedDraft(def, remixSlug(def.name, [...drafts.map((d) => d.slug), ...publishedSlugs]))
     }
   )
@@ -400,12 +276,6 @@ export function CreatorPage({
   const fileInputRef = useRef<HTMLInputElement>(null)
   const tuned = Object.keys(tuning).length > 0
 
-  // Panel chrome state. Focus on an already-soloed panel brings the room back.
-  const [panelsCollapsed, setPanelsCollapsed] = useState<Record<PanelKey, boolean>>({
-    setup: false,
-    code: false,
-    preview: false,
-  })
   const togglePanel = (k: PanelKey) => setPanelsCollapsed((c) => ({ ...c, [k]: !c[k] }))
   const focusPanel = (k: PanelKey) =>
     setPanelsCollapsed((c) => {
@@ -428,18 +298,19 @@ export function CreatorPage({
           panelsCollapsed.code && panelsCollapsed.preview ? 'md:flex-1' : 'md:w-[280px]'
         }`}
       >
+        {remixError && <p role="alert" className="text-sm text-red-300">{remixError}</p>}
         {saveError && (
           <p role="alert" className="text-sm text-red-300">
-            {saveError}
+            {saveError}{' '}
+            <button type="button" className="underline" onClick={discardChanges}>Discard unsaved changes</button>
           </p>
         )}
         {sourceUrl && tryDraft && current && (
           <Button
-            disabled={!validation.effect || validation.pending}
+            disabled={!validation.effect || validation.pending || invalidJson}
             onClick={() => {
-              if (!persist(current)) return
-              pendingSaveRef.current = null
-              tryDraft(draftKey(current.id ?? current.slug))
+              const key = saveCurrent()
+              if (key) tryDraft(key)
             }}
           >
             Try in my edit
@@ -461,11 +332,12 @@ export function CreatorPage({
         {current && (
           <>
             <EffectMetaForm draft={current} onChange={updateDraft} publishedSlugs={publishedSlugs} />
-            {/* Keyed to the draft: the JSON editor's text is its own source of
+            {/* Reset on open or discard, even for the same draft: the JSON editor's text is its own source of
                 truth while open, so a draft switch must remount it — otherwise
                 the old draft's text commits into the new draft. */}
             <ParamBuilder
-              key={current.slug}
+              key={formRevision}
+              onInvalid={setInvalidJson}
               params={current.params}
               onChange={(params) => updateDraft({ params })}
             />
@@ -522,6 +394,7 @@ export function CreatorPage({
           panelsCollapsed.code ? 'md:flex-1' : 'md:w-[340px] md:shrink-0'
         }`}
       >
+        {preview.error && <p role="alert" className="text-sm text-red-300">{preview.error}</p>}
         <canvas ref={preview.canvasRef} className="w-full rounded-lg border border-zinc-800/60 bg-black/40" />
         <div className="flex items-center gap-2">
           <Button
@@ -586,7 +459,7 @@ export function CreatorPage({
                 <Button
                   type="button"
                   onClick={publishDraft}
-                  disabled={!validation.effect || !slugPublishable || publishState.phase === 'publishing'}
+                  disabled={invalidJson || !validation.effect || !slugPublishable || publishState.phase === 'publishing'}
                   className="w-full gap-2 bg-violet-600 text-white hover:bg-violet-700"
                 >
                   {publishState.phase === 'publishing'

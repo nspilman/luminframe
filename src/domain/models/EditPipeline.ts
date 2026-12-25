@@ -41,6 +41,18 @@ export class EditPipeline {
     return new EditPipeline(source, this.effects, remixOf)
   }
 
+  /** A trial is either one new layer or a replacement of one existing occurrence. */
+  preview(type: EffectKey | null, params: ShaderInputVars, index: number | null, sound?: SoundRouting) {
+    if (!type) return this
+    if (index === null) return this.append(type, params, false, sound)
+    if (this.effects[index]?.type !== type) throw Error('The layer being edited changed.')
+    return this.replaceAt(index, params, sound ?? [])
+  }
+
+  get visibleEffects() {
+    return this.effects.filter(e => !e.hidden)
+  }
+
   /** Commit an effect on top of the pipeline. */
   append(type: EffectKey, params: ShaderInputVars, hidden?: boolean, sound?: SoundRouting): EditPipeline {
     return new EditPipeline(

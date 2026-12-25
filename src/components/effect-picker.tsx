@@ -1,3 +1,5 @@
+import { refreshOfficialEffects, useOfficialEffects } from '@/hooks/useOfficialEffects'
+import { sameEffectDefinition } from '@/lib/shaders/effectKeys'
 'use client'
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -62,13 +64,14 @@ import { useEffectThumbnails } from '@/hooks/useEffectThumbnails'
 import { CustomEffectEntry } from '@/hooks/useCustomEffects'
 import { NetworkEffectsState } from '@/hooks/useNetworkEffects'
 import {
-  FollowedCollection,
+  FollowedCollectionsState,
+  retryFollowedCollection,
   followCollection,
   unfollowCollection,
   useFollowedCollections,
 } from '@/hooks/useFollowedCollections'
 import { NetworkCollectionsState, useNetworkCollections } from '@/hooks/useNetworkCollections'
-import { parseAtUri } from '@/infrastructure/atproto/luminframeFeed'
+import { parseAtUri } from '@/infrastructure/atproto/publicNetwork'
 
 // The desktop growing-column declaration: at md+ the picker fills the sidebar's
 // middle region, and CSS requires each nesting level to restate flex/min-h-0
@@ -157,6 +160,7 @@ type EffectPickerProps = {
   networkEffects: NetworkEffectsState
   /** Every effect resolvable right now — canon-loaded builtins plus every other source. */
   registry: EffectRegistry
+  catalog: EffectRegistry
   /** How the canon library arrived — 'failed' is the state the picker must explain. */
   officialStatus: 'idle' | 'snapshot' | 'loaded' | 'failed'
   stack: readonly import('@/domain/models/EditPipeline').AppliedEffect[]
@@ -206,11 +210,10 @@ function NetworkSectionNote({
     )
   }
   if (state.status === 'loading') return <p className={note}>Looking across the network…</p>
-  if (shown > 0) {
-    // Say plainly when the fan-out was capped. A short list that looks complete
-    // is worse than a short list that admits what it left out.
-    return state.unreadRepos > 0 ? <p className={note}>{state.unreadRepos} more authors not read</p> : null
+  if (state.incomplete) {
+    return <p className={note}>Some authors could not be checked. <button type="button" className="text-violet-300 underline" onClick={state.load}>Retry</button></p>
   }
+  if (shown > 0) return null
   return (
     <p className={note}>
       {query.trim() !== '' ? `Nothing here matches “${query}”` : 'Nobody else has published an effect yet.'}
@@ -266,15 +269,22 @@ function CollectionsSectionNote({
   followed,
   browse,
 }: {
-  followed: FollowedCollection[]
+  followed: FollowedCollectionsState
   browse: NetworkCollectionsState
 }) {
   const note = 'px-1 py-1 text-[11px] text-zinc-500'
-  const followedUris = new Set(followed.map((c) => c.uri))
+  const followedUris = new Set(followed.followedUris)
   const discovered = browse.collections.filter((c) => !followedUris.has(c.uri))
   return (
     <div className="space-y-1">
-      {followed.map((c) => (
+      {followed.failed.map((uri) => (
+        <p key={uri} className="break-all text-xs text-zinc-300">
+          Couldn’t load {uri}.{' '}
+          <button type="button" className="text-violet-300 underline" onClick={() => retryFollowedCollection(uri)}>Retry</button>{' '}
+          <button type="button" className="underline" onClick={() => unfollowCollection(uri)}>Unfollow</button>
+        </p>
+      ))}
+      {followed.collections.map((c) => (
         <CollectionRow
           key={c.uri}
           name={c.name}
@@ -294,7 +304,7 @@ function CollectionsSectionNote({
         </button>
       )}
       {browse.status === 'loading' && <p className={note}>Looking across the network…</p>}
-      {browse.status === 'loaded' && discovered.length === 0 && (
+      {browse.status === 'loaded' && !browse.incomplete && discovered.length === 0 && (
         <p className={note}>No other collections on the network yet.</p>
       )}
       {discovered.map((c) => (
@@ -307,8 +317,8 @@ function CollectionsSectionNote({
           onAction={() => followCollection(c.uri)}
         />
       ))}
-      {browse.status === 'loaded' && browse.unreadRepos > 0 && (
-        <p className={note}>{browse.unreadRepos} more curators not read</p>
+      {browse.status === 'loaded' && browse.incomplete && (
+        <p className={note}>Some collections could not be checked. <button type="button" className="text-violet-300 underline" onClick={browse.load}>Retry</button></p>
       )}
     </div>
   )
@@ -371,21 +381,32 @@ function rowFor(
 export function EffectPicker({
   selectedShader,
   onShaderSelect,
-  recentShaders,
-  customEffects,
+  recentShaders: recent,
+  customEffects: personal,
   networkEffects,
   registry,
+  catalog,
   officialStatus,
   stack,
   source,
 }: EffectPickerProps) {
+  const { refreshFailed } = useOfficialEffects()
+  // An updated definition cannot replace a layer or its undo state. Keep
+  // the existing version for rendering and hide incompatible new selections.
+  const available = useMemo(() => Object.fromEntries(
+    Object.entries(catalog).filter(([key, effect]) => sameEffectDefinition(effect, registry[key]))
+  ), [catalog, registry])
+  const changed = Object.keys(available).length < Object.keys(catalog).length
+  const customEffects = useMemo(() => personal.filter((e) => available[e.key]), [personal, available])
+  const recentShaders = useMemo(() => recent.filter((key) => available[key]), [recent, available])
+
   // You are on the network too, so your own effects come back in its listing.
   // They already have a Yours section; showing them twice would make the
   // network look like it is mostly you.
   const networkOnly = useMemo(() => {
     const yours = new Set(customEffects.map((e) => e.key))
-    return networkEffects.entries.filter((e) => !yours.has(e.key))
-  }, [customEffects, networkEffects.entries])
+    return networkEffects.entries.filter((e) => !yours.has(e.key) && available[e.key])
+  }, [customEffects, networkEffects.entries, available])
 
   // Collections the user follows — each renders as its own section, and the
   // Collections section at the foot manages the following itself.
@@ -416,26 +437,13 @@ export function EffectPicker({
     () => new Map([...customEffects, ...networkOnly, ...followedEntries].map((e) => [e.key, e])),
     [customEffects, networkOnly, followedEntries]
   )
-  // Every effect the picker can show, from the registry: the canon-loaded
-  // catalog plus custom/network entries. Passing the full map (rather than a
-  // customs-only map beside an assumed builtin list) is what re-runs the
-  // thumbnail batch when the library lands — on a cold start the catalog
-  // arrives after the source, and a batch keyed only on customs would never
-  // hear about it.
-  const thumbShaderMap = useMemo(
-    () => ({
-      ...Object.fromEntries(registeredShaders.filter((k) => k in registry).map((k) => [k, registry[k]])),
-      ...Object.fromEntries(
-        [...customEffects, ...networkOnly, ...followedEntries].map((e) => [e.key, e.effect])
-      ),
-    }),
-    [registry, customEffects, networkOnly, followedEntries]
-  )
+  // The stack may use a retained version, even if it is no longer offered.
+  const thumbShaderMap = registry
 
   // Type-to-filter: narrows the families as the query is typed. Empty query
   // shows the full catalog, so search overlays browsing rather than replacing it.
   const [query, setQuery] = useState('')
-  const families = useMemo(() => filterEffectFamilies(query, registry), [query, registry])
+  const families = useMemo(() => filterEffectFamilies(query, available), [query, available])
 
   // The user's own effects, as a Yours section beside the builtin families —
   // searched by the same rule (name or blurb), with name and blurb coming from
@@ -462,7 +470,7 @@ export function EffectPicker({
   const followedSections = useMemo<PickerSection[]>(
     () =>
       followed.collections.flatMap((c) => {
-        const matches = c.entries.filter((e) => textMatchesQuery(query, e.effect.name, e.description ?? ''))
+        const matches = c.entries.filter((e) => available[e.key] && textMatchesQuery(query, e.effect.name, e.description ?? ''))
         return matches.length > 0
           ? [
               {
@@ -473,7 +481,7 @@ export function EffectPicker({
             ]
           : []
       }),
-    [followed.collections, query]
+    [followed.collections, query, available]
   )
 
   // The management section is browse-mode furniture, not a search domain —
@@ -585,14 +593,13 @@ export function EffectPicker({
       <h3 className="text-sm font-medium text-zinc-400">Effects</h3>
       <Card className={`border-zinc-800/50 bg-zinc-900/20 backdrop-blur-sm ${fillColumn}`}>
         <CardContent className={`lf-catalog space-y-3 p-3 ${fillColumn}`}>
-          {/* The one state that needs explaining: a first visit with no cached
-              library and no network. Every catalog tile is missing, and an
-              unexplained empty picker reads as a broken app. Gated on the
-              registry actually lacking the catalog so it can never appear
-              while another source is still filling the shelves. */}
-          {officialStatus === 'failed' && !(registeredShaders[0] in registry) && (
+          {changed && (
+            <p className="text-xs text-amber-300">This edit keeps an older effect version. Start a new project to use the update.</p>
+          )}
+          {(officialStatus === 'failed' || refreshFailed) && (
             <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-2 text-xs text-amber-300">
-              Couldn't reach the effect library — check your connection and reload.
+              {refreshFailed ? 'Using the saved library. Couldn’t refresh effects.' : 'Couldn’t load the full effect library.'}{' '}
+              <button type="button" className="underline" onClick={refreshOfficialEffects}>Retry</button>
             </p>
           )}
           <div className="relative">
@@ -685,7 +692,7 @@ export function EffectPicker({
                       />
                     )}
                     {!isCollapsed && family.id === COLLECTIONS_SECTION && (
-                      <CollectionsSectionNote followed={followed.collections} browse={browseCollections} />
+                      <CollectionsSectionNote followed={followed} browse={browseCollections} />
                     )}
                     {!isCollapsed && (
                       <div className="space-y-1">

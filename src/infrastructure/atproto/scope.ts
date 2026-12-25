@@ -20,6 +20,7 @@
  *  - `repo:com.luminframe.visualizer?action=create`
  *                                                   Music visualizer compositions (the song
  *                                                   reference and effect palette; no audio)
+ *  - `blob:video/mp4`                                optional looping clip for a public image
  *  - `blob:image/*`                                 upload image blobs (all targets)
  *  - `rpc:app.bsky.actor.getProfile?aud=…`          read the profile, only to show
  *                                                   the signed-in user's handle
@@ -49,5 +50,6 @@ export const ATPROTO_OAUTH_SCOPE = [
   'repo:com.luminframe.visualizer?action=create',
   'repo:com.luminframe.page?action=create',
   'blob:image/*',
+  'blob:video/mp4',
   'rpc:app.bsky.actor.getProfile?aud=did:web:api.bsky.app#bsky_appview',
 ].join(' ')

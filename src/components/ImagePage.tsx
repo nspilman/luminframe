@@ -15,6 +15,7 @@ import { imagePageMeta, staticPageMeta } from '@/lib/pageMeta'
 import { parseImagePath, GALLERY_ROOT, pathForTab } from '@/lib/galleryRoute'
 
 interface ImagePageProps {
+  editorMode?: '/' | '/music'
   /** The signed-in user's DID, or null — gates whether delete is offered. */
   viewerDid: string | null
   /** Deletes one of the viewer's own records by AT-URI. */
@@ -32,7 +33,7 @@ type LoadState =
  * shared link works without the gallery ever loading. Renders the same
  * ImageDetail the lightbox does, wrapped in page chrome.
  */
-export function ImagePage({ viewerDid, onDeleteImage }: ImagePageProps) {
+export function ImagePage({ editorMode, viewerDid, onDeleteImage }: ImagePageProps) {
   const pathname = useLocation().pathname
   const navigate = useNavigate()
   const parsed = parseImagePath(pathname)
@@ -107,6 +108,7 @@ export function ImagePage({ viewerDid, onDeleteImage }: ImagePageProps) {
         {state.status === 'loaded' && (
           <>
             <ImageDetail
+              editorMode={editorMode}
               image={state.image}
               canDelete={!!viewerDid && state.image.did === viewerDid}
               onDelete={async () => {

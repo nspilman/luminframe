@@ -49,3 +49,44 @@ test('importing an older backup creates a new identity and leaves the original u
  const original=document();const copy=importedComposition(original,'new-id','2026-09-13T00:00:00Z');
  expect(copy.id).toBe('new-id');expect(original.id).toBe('test');expect(copy.editor).toEqual(original.editor);
 });
+
+test('photo IDs are unique, nonempty and resolve every source and slot before decode', () => {
+  const c = document()
+  const editor = c.editor
+  const [photo] = editor.images
+  const other = { ...photo, url: 'data:image/png;base64,BBBB' }
+  for (const patch of [
+    { images: [photo, other] },
+    { images: [photo, { ...other, id: ' ' }] },
+    { images: [null] },
+    { sourceId: 'absent' },
+    { draft: { slot: { t: 'imageRef', id: 'absent' } } },
+    { effects: [{ type: 'blend', params: { photo: { t: 'imageRef', id: 'absent' } } }] },
+  ]) {
+    expect(() => readComposition({ ...c, editor: { ...editor, ...patch } })).toThrow(/supported/)
+  }
+  const shared = { t: 'imageRef', id: photo.id }
+  expect(readComposition({ ...c, editor: { ...editor, draft: { a: shared, b: shared } } }).editor.images).toHaveLength(1)
+})
+
+test('rejects malformed sign-in return identities and strips a valid one on file import', () => {
+  const c = document()
+  const resume = { route: '/music', project: { id: '', name: 'Untitled', createdAt: '' } }
+  expect(() => readComposition({ ...c, resume: { ...resume, project: c } })).toThrow(/supported/)
+  expect(() => readComposition({ ...c, resume: null })).toThrow(/supported/)
+  expect(importedComposition({ ...c, resume }, 'new', c.createdAt).resume).toBeUndefined()
+})
+
+test('an optional definition map covers exactly the referenced keys, including a live draft', () => {
+  const c = document()
+  const digest = 'v1:sha256:' + 'a'.repeat(64)
+  const editor = { ...c.editor, selectedShader: 'wave' }
+  for (const effectVersions of [
+    null, [], {}, { chromatic: digest }, { chromatic: digest, wave: 'invalid' },
+    { chromatic: digest, wave: digest, unrelated: digest },
+  ]) {
+    expect(() => readComposition({ ...c, editor: { ...editor, effectVersions } })).toThrow(/supported/)
+  }
+  const complete = { chromatic: digest, wave: digest }
+  expect(readComposition({ ...c, editor: { ...editor, effectVersions: complete } }).editor.effectVersions).toEqual(complete)
+})

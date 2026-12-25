@@ -20,7 +20,7 @@ export function useSurpriseMe(): { surprise: () => Promise<boolean>; isFinding: 
   const surprise = useCallback(async (): Promise<boolean> => {
     setIsFinding(true)
     try {
-      const images = await fetchNetworkImages()
+      const { images } = await fetchNetworkImages()
       const withImage = images.filter((image) => image.imageUrl)
       if (withImage.length === 0) return false
       const pick = withImage[Math.floor(Math.random() * withImage.length)]

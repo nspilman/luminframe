@@ -1,7 +1,7 @@
 import { EFFECT_COLLECTION } from '@/effects-contract'
 import { EffectRegistry } from '@/types/shader'
 import { fetchRecordByUri, RawRecord } from '@/infrastructure/atproto/repoRecords'
-import { parseAtUri } from '@/infrastructure/atproto/luminframeFeed'
+import { parseAtUri } from '@/infrastructure/atproto/publicNetwork'
 import { CustomEffectEntry, buildCustomEffectEntries } from '@/hooks/useCustomEffects'
 
 /**
@@ -74,7 +74,7 @@ export async function resolveForeignEffects(
  */
 export function registryWithForeign(registry: EffectRegistry): EffectRegistry {
   return {
-    ...registry,
     ...Object.fromEntries(foreignEffectEntries().map((e) => [e.key, e.effect])),
+    ...registry,
   }
 }

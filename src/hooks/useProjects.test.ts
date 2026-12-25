@@ -1,0 +1,170 @@
+import { act, renderHook, waitFor } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
+import { initialSoundSelection } from '@/application/ports/SoundSessionPort'
+import type { Composition } from '@/domain/composition/Composition'
+import * as store from '@/infrastructure/composition/CompositionStore'
+import { useProjects } from './useProjects'
+import { useShaderEditor } from '@/ClientApp/useShaderEditor'
+import { Image } from '@/domain/models/Image'
+import { Dimensions } from '@/domain/value-objects/Dimensions'
+import * as codec from '@/lib/editorSession'
+
+jest.mock('@/hooks/useRenderingEngine', () => ({ useRenderingEngine: () => ({ isInitialized: false }) }))
+jest.mock('@/hooks/useImageLoader', () => ({ useImageLoader: () => ({ loadFromFile: jest.fn() }) }))
+
+jest.mock('@/infrastructure/composition/CompositionStore', () => ({
+  saveComposition: jest.fn(),
+  loadComposition: jest.fn(),
+  discardRecovery: jest.fn(),
+}))
+jest.mock('@/lib/shaders/foreignEffects', () => ({
+  resolveForeignEffects: jest.fn(),
+  registryWithForeign: (registry: unknown) => registry,
+}))
+
+const returnKey = 'luminframe:return-project'
+const snapshot: Composition['editor'] = {
+  version: 4,
+  sourceId: 'asset',
+  images: [{ id: 'asset', url: 'data:image/png;base64,AAAA' }],
+  selectedShader: null,
+  effects: [],
+  draft: {},
+}
+const editor = {
+  source: { id: 'asset' },
+  selectedShader: null,
+  editingIndex: null,
+  varValues: {},
+  remixParent: null,
+  appliedEffects: [],
+  captureComposition: jest.fn(async () => snapshot),
+  restoreComposition: jest.fn(),
+  resetWorkspace: jest.fn(),
+}
+const restoreSelection = jest.fn()
+const start = { title: 'A', volume: 0.1, music: true }
+function setup() {
+  return renderHook(({ title, volume, music }) => {
+    const audio = { snapshot: { ...initialSoundSelection(), title, volume }, restoreSelection }
+    return useProjects(editor, { audio }, {}, true, music)
+  }, { wrapper: MemoryRouter, initialProps: start })
+}
+
+beforeEach(() => {
+  sessionStorage.clear()
+  jest.clearAllMocks()
+  let n = 0
+  Object.defineProperty(crypto, 'randomUUID', { value: () => 'id-' + ++n, configurable: true })
+  jest.spyOn(window, 'confirm').mockReturnValue(true)
+})
+afterEach(() => {
+  jest.restoreAllMocks()
+  sessionStorage.clear()
+})
+
+test('workspace and personal playback settings stay out of the authored revision', async () => {
+  const { result, rerender } = setup()
+  await act(async () => { await result.current.save() })
+  const revision = result.current.revision
+  rerender({ ...start, volume: 0.99, music: false })
+  expect(result.current.dirty).toBe(false)
+  expect(result.current.revision).toBe(revision)
+  const captured = await result.current.capture()
+  expect(captured.mode).toBeUndefined()
+  expect(captured.music).toMatchObject({ reducedMotion: false, volume: initialSoundSelection().volume })
+  expect(editor.captureComposition).toHaveBeenLastCalledWith('project')
+  await result.current.captureVisualizer()
+  expect(editor.captureComposition).toHaveBeenLastCalledWith('visualizer')
+  rerender({ ...start, title: 'B' })
+  expect(result.current.dirty).toBe(true)
+})
+
+test('rename keeps identity, while a named copy uses the new name and a separate ID', async () => {
+  const { result } = setup()
+  await act(async () => { await result.current.save() })
+  act(() => result.current.rename('Summer'))
+  await act(async () => { await result.current.save() })
+  expect(result.current.project).toMatchObject({ name: 'Summer', id: 'id-1' })
+  act(() => result.current.rename('Winter'))
+  expect(result.current.savedName).toBe('Summer')
+  await act(async () => { await result.current.save('copy') })
+  expect(result.current.project).toMatchObject({ name: 'Winter', id: 'id-2' })
+  expect(jest.mocked(store.saveComposition).mock.calls[1][0].name).toBe('Summer')
+})
+
+test('song edits during image decoding cancel the whole open, while a fresh retry succeeds', async () => {
+  const prior = setup()
+  const saved = await prior.result.current.capture()
+  prior.unmount()
+  const decoded = {
+    source: new Image('asset', new Dimensions(3, 4), { url: 'data:image/png;base64,AAAA' }),
+    effects: [],
+    selectedShader: null,
+    draftVars: {},
+  }
+  let release!: () => void
+  const pending = new Promise<void>((resolve) => { release = resolve })
+  const decode = jest.spyOn(codec, 'deserializeSession')
+    .mockImplementationOnce(async () => { await pending; return decoded })
+    .mockResolvedValueOnce(decoded)
+  const { result, rerender } = renderHook((title) => {
+    const live = useShaderEditor({}, true)
+    const audio = { snapshot: { ...initialSoundSelection(), title }, restoreSelection }
+    const work = useProjects(live, { audio }, {}, true, true)
+    return { live, work }
+  }, { initialProps: 'Initial', wrapper: MemoryRouter })
+  const opening = result.current.work.open(saved)
+  await waitFor(() => expect(decode).toHaveBeenCalled())
+  rerender('New song')
+  release()
+  await expect(opening).rejects.toThrow(/changed/)
+  expect(result.current.live.source).toBeNull()
+  expect(restoreSelection).not.toHaveBeenCalled()
+  expect(result.current.work.project.id).toBe('')
+  await act(async () => { await result.current.work.open(saved) })
+  expect(result.current.live.source).toBe(decoded.source)
+  expect(result.current.work.project.id).toBe(saved.id)
+  expect(restoreSelection).toHaveBeenCalledWith(saved.music)
+})
+
+test('a failed return pointer write discards only the new temporary backup', async () => {
+  const { result } = setup()
+  await act(async () => { await result.current.save() })
+  jest.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => { throw Error('Storage disabled') })
+  await act(async () => { expect(await result.current.checkpoint()).toBe(false) })
+  expect(store.discardRecovery).toHaveBeenCalledWith('id-2')
+  expect(result.current.project.id).toBe('id-1')
+  expect(result.current.error).toMatch(/Sign-in paused/)
+})
+
+test('a stale return pointer cannot treat a named project as a temporary backup', async () => {
+  const previous = setup()
+  const named = await previous.result.current.capture()
+  previous.unmount()
+  sessionStorage.setItem(returnKey, named.id)
+  jest.mocked(store.loadComposition).mockResolvedValueOnce(named)
+  const { result } = setup()
+  await waitFor(() => expect(result.current.error).toMatch(/backup missing/))
+  expect(store.discardRecovery).not.toHaveBeenCalled()
+  expect(editor.restoreComposition).not.toHaveBeenCalled()
+})
+
+test('failed recovery can be retried, and successful recovery consumes only its own backup', async () => {
+  const previous = setup()
+  await act(async () => { await previous.result.current.checkpoint('share') })
+  const backup = jest.mocked(store.saveComposition).mock.calls[0][0]
+  expect(backup.mode).toBe('music')
+  previous.unmount()
+  jest.mocked(store.loadComposition).mockResolvedValueOnce(backup).mockResolvedValueOnce(backup)
+  editor.restoreComposition.mockRejectedValueOnce(Error('Effect unavailable'))
+  const { result } = setup()
+  await waitFor(() => expect(result.current.error).toMatch(/unavailable/))
+  expect(store.discardRecovery).not.toHaveBeenCalled()
+  expect(sessionStorage.getItem(returnKey)).toBe(backup.id)
+  await act(async () => { await result.current.run(result.current.resume) })
+  expect(result.current.returnAction).toBe('share')
+  expect(result.current.dirty).toBe(true)
+  expect(store.discardRecovery).toHaveBeenCalledWith(backup.id)
+  expect(sessionStorage.getItem(returnKey)).toBeNull()
+})

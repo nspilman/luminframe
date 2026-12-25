@@ -1,0 +1,64 @@
+# Luminframe feature boundaries
+
+The central object is the work a person is making. A change of room, a slow
+network request or a failed save should leave that work recognizable and editable.
+This review follows the December 25 feature inventory at `be977c1`. Its 573
+actions describe the product surface. The 23 findings below group actions that
+depend on the same rule. They are also a guide to where a change belongs.
+
+## The edit and its surroundings
+
+| Finding | Owner | What the user can rely on |
+| --- | --- | --- |
+| R1 · View changes | ClientApp and useProjects | Image and Music share one revision. Opening a project keeps the current workspace. Sign-in remembers where to return. |
+| S5 · Gallery return | Gallery routes and ImageDetail | Opening a source or remix from Music can return to Music. |
+| S2 · Preview and capture | EditPipeline.preview and useShaderEditor | A pending change appears once. Apply keeps that result. Cancel restores the original layer including visibility. Capture checks the current render before reading pixels. |
+| S3 · Image ownership | useOwnedImages and ThreeJSRenderingAdapter | Undo and redo keep photos alive. Thumbnails borrow them. GPU textures can be released independently and a hidden editor pauses its loop. |
+| S1 · Secondary photos | Image upload and publication checks | A second photo has a visible error and removal path. A full project preserves it. A single-photo visualizer refuses unsupported inputs. |
+| R10 · Input formats | BrowserFileSystemAdapter | BMP and SVG become PNG at ingestion. JPEG aliases normalize before storage. The same rule applies to secondary inputs. |
+
+## Definitions and discovery
+
+| Finding | Owner | What the user can rely on |
+| --- | --- | --- |
+| R4 · Discovery versus retention | useEffectRegistry and ApplicationContext | The picker can drop an entry while an open layer or history still needs it. The final reference releases it. |
+| R9 · Effect identity | effectKeys and effectVersions | Local effects, draft revisions and public effects have separate identities. Fingerprinted projects detect changed definitions on open. |
+| R12 · Library refresh | useOfficialEffects and useFollowedCollections | Failed or incomplete refreshes leave a usable snapshot intact. A successful empty response can replace it. |
+| R11 · Lookup retry | publicNetwork | Concurrent lookups share work. A failed request can be retried. |
+| S4 · Incomplete results | repoRecords, luminframeFeed and useLineage | A truncated or failed listing can be distinguished from a complete result. |
+| R6 · Reused recipes | readRecipe | An unavailable or incompatible step is identified. Using the compatible subset requires a decision. |
+| S6 · Value interpretation | parameterValues and restoreEdit | Range, boolean, text, image, vector and color values are checked against the effect inputs. Restoring a project also checks sound targets. |
+| S8 · Effect authoring | useWorkingDraft, useDraftValidation and useRecordPublish | A conflicting slug preserves the unsaved draft separately. An old validation or publish response cannot bless a later edit. A manual preview selection takes precedence over a delayed initial photo. |
+
+## Projects and recovery
+
+| Finding | Owner | What the user can rely on |
+| --- | --- | --- |
+| R8 · Identity | CompositionControls and useProjects | Save updates the named project even after a rename. Save a copy creates a new identity. |
+| R2 · Sign-in | CompositionStore and useProjects | Temporary backups are separate from named work. A stranded backup can be opened, exported or discarded. |
+| R7 · References | Composition | Duplicate photo IDs, broken references and invalid value tags fail before decoding. |
+| R13 · Late restores | useProjects and useShaderEditor | If a newer change arrives during decoding, including a song change, the pending open cannot replace that work. |
+| S10 · Data contracts | SerializedSession, useProjects and captureVisualizer | Project storage and public playback receive explicit snapshots. Only a full project needs hidden layers, working state and embedded secondary photos. |
+
+## Playback and publishing
+
+| Finding | Owner | What the user can rely on |
+| --- | --- | --- |
+| R3 · Track selection | useSoundMode | A failed or superseded selection cannot become the saved song. |
+| R5 · Listening preferences | useEditorSound and BrowserSoundSession | Volume and reduced motion stay with the listener. Viewer overrides are local and project restore respects the device. |
+| S9 · Public viewing | VisualizerViewer and restoreEdit | The viewer uses the same decoding and rendering rules without starting editor history, shortcuts or saving. |
+| S7 · Partial delivery | usePublish, createOnce and visualizerDelivery | Repeating an uncertain write uses its reserved address. A matching record confirms delivery. Failed shares can retry separately. A still-only result is disclosed. |
+
+## Limits and checks
+
+- Retaining an effect in an open edit does not archive its code. New saves in secure browser contexts can detect a changed definition. Legacy files without fingerprints rely on parameter validation. See [compositions.md](compositions.md).
+- Undo retains source assets for as long as history references them. This release sets no history size limit.
+- Photo retries share the same capture within the open dialog. A visualizer can resume an unfinished page write across reloads when storage is available. The browser keeps up to 24 pending entries with a content digest, record key, timestamp and optional public CID.
+- The optional clip uses the OAuth permission `blob:video/mp4`. An existing session may need a fresh sign-in. Network tests use simulated responses. Live account publishing remains a release check.
+
+Run `node_modules/.bin/jest --runInBand` and `npm run build`. The fixtures under
+`tests/browser` exercise browser storage upgrades, real image decoding, canvas
+rendering, input gestures and audio analysis. For a manual integration check,
+open Music with a sample, connect a parameter, apply the layer, hide it, edit it
+and cancel. Check that the preview stays in place and the hidden layer keeps its
+mapping. Repeat at phone and desktop widths.

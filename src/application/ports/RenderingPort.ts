@@ -30,6 +30,8 @@ export interface SoundRenderInput {
 }
 
 export interface RenderingPort {
+  clearEdit?(): void;
+  setPreviewActive?(active: boolean): void;
   /** Live numeric modulation; omitted by offscreen/static renderers. */
   setSoundInput?(input: SoundRenderInput | null): void;
   /**

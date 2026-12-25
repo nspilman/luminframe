@@ -1,18 +1,17 @@
-import { canonicalEffectKey } from './effectKeys'
+import { sameEffectDefinition } from './effectKeys'
+import { stillEffect, animatedEffect } from './testEffects'
 
-describe('canonicalEffectKey', () => {
-  it('maps a local authoring copy of a registered shader to its recipe key', () => {
-    expect(canonicalEffectKey('local://chromatic-aberration')).toBe('chromaticAberration')
+describe('sameEffectDefinition', () => {
+  it('permits rehydrated copies, but never a missing definition', () => {
+    expect(sameEffectDefinition(stillEffect, { ...stillEffect })).toBe(true)
+    expect(sameEffectDefinition(undefined, undefined)).toBe(false)
+    expect(sameEffectDefinition(stillEffect, undefined)).toBe(false)
   })
 
-  it('leaves custom local effects local', () => {
-    expect(canonicalEffectKey('local://my-custom-effect')).toBe('local://my-custom-effect')
-  })
-
-  it('leaves published and built-in keys unchanged', () => {
-    expect(canonicalEffectKey('chromaticAberration')).toBe('chromaticAberration')
-    expect(canonicalEffectKey('at://did:plc:example/com.luminframe.effect/glow')).toBe(
-      'at://did:plc:example/com.luminframe.effect/glow'
-    )
+  it('distinguishes shader, animation gate, inputs and defaults', () => {
+    expect(sameEffectDefinition(stillEffect, animatedEffect)).toBe(false)
+    expect(sameEffectDefinition(stillEffect, { ...stillEffect, animatedBy: 'speed' })).toBe(false)
+    expect(sameEffectDefinition(stillEffect, { ...stillEffect, inputs: {} })).toBe(false)
+    expect(sameEffectDefinition(stillEffect, { ...stillEffect, defaultValues: { radius: 9 } })).toBe(false)
   })
 })

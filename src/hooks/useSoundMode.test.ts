@@ -41,6 +41,41 @@ test('a composition can restore selection and preferences with sound off',()=>{
  const playback=makeSession();(createSoundSession as jest.Mock).mockReturnValue(playback);
  const {result,rerender,unmount}=renderHook(({active})=>useSoundMode(active),{initialProps:{active:false}});
  act(()=>result.current.restoreSelection({trackId:'42',title:'Quiet song',artist:'Artist',volume:.2,sensitivity:2,hitSensitivity:3}));
- expect(result.current.snapshot).toMatchObject({trackUrl:'https://plyr.fm/track/42',volume:.2,sensitivity:2,hitSensitivity:3,playing:false});
- rerender({active:true});expect(playback.setHitSensitivity).toHaveBeenCalledWith(3);expect(playback.playTrack).not.toHaveBeenCalled();unmount();
+ expect(result.current.snapshot).toMatchObject({trackUrl:'https://plyr.fm/track/42',volume:.65,sensitivity:2,hitSensitivity:3,playing:false});
+ rerender({active:true});expect(playback.setHitSensitivity).toHaveBeenCalledWith(3, 'project');expect(playback.playTrack).not.toHaveBeenCalled();unmount();
 });
+
+test.each([true, false])('failed selection keeps only a confirmed song (previous song %s)', async (previous) => {
+  const playback = makeSession()
+  const state = initialSoundSnapshot()
+  let finish!: () => void
+  const waiting = new Promise<void>((resolve) => { finish = resolve })
+  ;(playback.snapshot as jest.Mock).mockImplementation(() => ({ ...state }))
+  ;(playback.playTrack as jest.Mock).mockImplementationOnce(async () => {
+    state.status = 'loading'
+    await waiting
+    state.status = 'error'
+    state.error = 'Unavailable'
+  })
+  ;(createSoundSession as jest.Mock).mockReturnValue(playback)
+  const { result, rerender } = renderHook((active) => useSoundMode(active), { initialProps: true })
+  if (previous) act(() => {
+    result.current.restoreSelection({ trackId: '58', title: 'Original', artist: 'Artist', sensitivity: 1, hitSensitivity: 1 })
+  })
+  const trackUrl = previous ? 'https://plyr.fm/track/58' : ''
+  let pending!: Promise<void>
+  act(() => { pending = result.current.session.playTrack('91') })
+  expect(result.current.snapshot).toMatchObject({ trackUrl, status: 'loading' })
+  await act(async () => { finish(); await pending })
+  expect(result.current.snapshot).toMatchObject({ trackUrl, status: 'error' })
+  expect(result.current.session.snapshot().trackUrl).toBe(trackUrl)
+  rerender(false)
+  expect(result.current.snapshot).toMatchObject({ trackUrl, playing: false })
+  rerender(true)
+  if (previous) {
+    await act(async () => { await result.current.session.resume() })
+    expect(playback.playTrack).toHaveBeenLastCalledWith('58')
+  } else {
+    expect(result.current.snapshot.trackUrl).toBe('')
+  }
+})

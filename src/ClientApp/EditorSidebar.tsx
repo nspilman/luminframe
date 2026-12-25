@@ -41,6 +41,7 @@ type EditorSidebarProps = {
   recentShaders: readonly EffectKey[]
   /** Every effect resolvable right now — builtins plus loaded custom effects. */
   registry: EffectRegistry
+  catalog: EffectRegistry
   /** The user's own published effects, for the picker's Yours section. */
   customEffects: readonly CustomEffectEntry[]
   /** Everyone else's, for the picker's network section. */
@@ -77,6 +78,7 @@ export function EditorSidebar({
   soundControl,
   source,
   registry,
+  catalog,
   customEffects,
   networkEffects,
   officialStatus,
@@ -370,6 +372,7 @@ export function EditorSidebar({
             customEffects={customEffects}
             networkEffects={networkEffects}
             registry={registry}
+            catalog={catalog}
             officialStatus={officialStatus}
             source={source}
           />
@@ -416,6 +419,7 @@ export function EditorSidebar({
               <Card className="border-zinc-800/50 bg-zinc-900/20 backdrop-blur-sm">
                 <CardContent className="p-4">
                   <ShaderControls
+                    key={JSON.stringify([tuning.effect.name, editingIndex])}
                     soundControl={soundControl}
                     effect={tuning.effect}
                     values={values}

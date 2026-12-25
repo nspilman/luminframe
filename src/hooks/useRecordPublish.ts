@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useRef, useState, useEffect } from 'react'
 import { Agent } from '@atproto/api'
 
 /**
@@ -22,22 +22,35 @@ export function useRecordPublish<TDef>(
 ): { state: RecordPublishState; publish: (slug: string, def: TDef) => Promise<void>; reset: () => void } {
   const [state, setState] = useState<RecordPublishState>({ phase: 'idle' })
 
+  const revision = useRef(0)
+  const busy = useRef(false)
+  const reset = useCallback(() => {
+    revision.current++
+    setState({ phase: busy.current ? 'publishing' : 'idle' })
+  }, [])
+  useEffect(reset, [agent, reset])
+
   const publish = useCallback(
     async (slug: string, def: TDef) => {
-      if (!agent) return
+      if (!agent || busy.current) return
+      busy.current = true
+      const started = revision.current
       setState({ phase: 'publishing' })
       try {
         const { uri } = await put(agent, slug, def)
-        setState({ phase: 'published', uri })
+        if (started === revision.current) setState({ phase: 'published', uri })
         onPublished?.(uri)
       } catch (err) {
-        setState({ phase: 'error', message: err instanceof Error ? err.message : String(err) })
+        if (started === revision.current)
+          setState({ phase: 'error', message: err instanceof Error ? err.message : String(err) })
+      } finally {
+        busy.current = false
+        if (started !== revision.current) setState({ phase: 'idle' })
       }
     },
     [agent, put, onPublished]
   )
 
-  const reset = useCallback(() => setState({ phase: 'idle' }), [])
 
   return { state, publish, reset }
 }

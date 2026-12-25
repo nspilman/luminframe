@@ -1,3 +1,5 @@
+import type { SerializedSession, SerializedImage, SerializedValue, SerializedVars } from '@/domain/composition/SerializedSession'
+export type { SerializedSession } from '@/domain/composition/SerializedSession'
 import { SoundBinding, SoundRouting, readSoundRouting } from '@/domain/audio/SoundBinding'
 import { Image } from '@/domain/models/Image'
 import { Color } from '@/domain/value-objects/Color'
@@ -27,45 +29,6 @@ const STORAGE_KEY = 'luminframe:editor-session'
 // rehydrating a broken one.
 // v4 adds per-effect sound connections and identifies an in-place draft.
 const VERSION = 4
-
-type SerializedValue =
-  | { t: 'str'; v: string }
-  | { t: 'num'; v: number }
-  | { t: 'bool'; v: boolean }
-  | { t: 'null' }
-  | { t: 'numArr'; v: number[] }
-  | { t: 'f32'; v: number[] }
-  | { t: 'color'; v: [number, number, number] }
-  | { t: 'imageRef'; id: string }
-
-type SerializedVars = Record<string, SerializedValue>
-
-interface SerializedImage {
-  id: string
-  /** A data URL — self-contained pixels that survive a reload. */
-  url: string
-}
-
-interface SerializedEffect {
-  type: EffectKey
-  params: SerializedVars
-  hidden?: boolean
-  sound?: SoundRouting
-}
-
-export interface SerializedSession {
-  remixOf?: import('@/types/atproto').StrongRef
-  version: number
-  /** The photo being edited, by id into `images`. */
-  sourceId: string
-  /** The selected effect, or null when none is chosen (the pristine landing). */
-  selectedShader: EffectKey | null
-  draftSound?: SoundRouting
-  editingIndex?: number | null
-  draft: SerializedVars
-  effects: SerializedEffect[]
-  images: SerializedImage[]
-}
 
 /** The live editor state we snapshot and restore. */
 export interface EditorSessionState {

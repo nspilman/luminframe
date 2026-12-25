@@ -15,22 +15,13 @@ export function useDraftValidation(
   def: EffectDefinition | null,
   delayMs = 200
 ): DraftValidation & { pending: boolean } {
-  const [result, setResult] = useState<DraftValidation>(EMPTY)
-  const [pending, setPending] = useState(false)
-
+  const [verdict, setVerdict] = useState<{ def: EffectDefinition; result: DraftValidation }>()
   useEffect(() => {
-    if (!def) {
-      setResult(EMPTY)
-      setPending(false)
-      return
-    }
-    setPending(true)
-    const timer = setTimeout(() => {
-      setResult(validateDraftDef(def))
-      setPending(false)
-    }, delayMs)
+    if (!def) return
+    const timer = setTimeout(() => setVerdict({ def, result: validateDraftDef(def) }), delayMs)
     return () => clearTimeout(timer)
   }, [def, delayMs])
 
-  return { ...result, pending }
+  if (!def) return { ...EMPTY, pending: false }
+  return verdict?.def === def ? { ...verdict.result, pending: false } : { ...EMPTY, pending: true }
 }

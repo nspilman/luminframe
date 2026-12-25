@@ -1,3 +1,4 @@
+import { createOnce } from '@/infrastructure/atproto/createOnce'
 import { Agent, BlobRef } from '@atproto/api'
 import {
   PublishPort,
@@ -32,8 +33,7 @@ export class LuminframePublishAdapter implements PublishPort {
   constructor(private readonly agent: Agent) {}
 
   async publishImage(input: PublishImageInput): Promise<PublishResult> {
-    const did = this.agent.assertDid
-    const createdAt = new Date().toISOString()
+    const createdAt = input.delivery.createdAt
 
     // 1. Upload the encoded image to the user's PDS, yielding a blob ref.
     const upload = await this.agent.uploadBlob(input.bytes, {
@@ -61,10 +61,7 @@ export class LuminframePublishAdapter implements PublishPort {
     //    recipe. Same downgrade rule: if the record is rejected with the video
     //    attached, retry once as a still rather than losing the save.
     const create = (withVideo: boolean) =>
-      this.agent.com.atproto.repo.createRecord({
-        repo: did,
-        collection: LUMINFRAME_IMAGE_COLLECTION,
-        record: buildLuminframeImageRecord({
+      createOnce(this.agent, LUMINFRAME_IMAGE_COLLECTION, input.delivery.id, buildLuminframeImageRecord({
           blob: upload.data.blob,
           videoBlob: withVideo ? videoBlob : undefined,
           aspectRatio: input.aspectRatio,
@@ -74,18 +71,20 @@ export class LuminframePublishAdapter implements PublishPort {
           recipe: input.recipe,
           remixOf: input.remixOf,
           createdAt,
-        }),
-      })
+        }))
 
     let result
+    let videoSaved = !!videoBlob
     try {
       result = await create(videoBlob !== undefined)
     } catch (err) {
-      if (videoBlob === undefined) throw err
+      // Only a definite validation rejection justifies changing the payload.
+      if (!videoBlob || (err as { status?: number })?.status !== 400) throw err
+      videoSaved = false
       console.warn('Record with video was rejected — retrying as a still:', err)
       result = await create(false)
     }
 
-    return { uri: result.data.uri, cid: result.data.cid }
+    return { ...result, videoSaved }
   }
 }

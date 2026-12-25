@@ -4,7 +4,7 @@ import {
   fetchCollectionByUri,
   resolveCollectionEffects,
 } from '@/infrastructure/atproto/effectRecords'
-import { resolveIdentity } from '@/infrastructure/atproto/luminframeFeed'
+import { resolveIdentity } from '@/infrastructure/atproto/publicNetwork'
 import { buildCustomEffectEntries, CustomEffectEntry } from './useCustomEffects'
 import { handlesFor } from './useNetworkEffects'
 import { rekeyOfficialEntries } from './useOfficialEffects'
@@ -44,6 +44,7 @@ export interface FollowedCollection {
 export interface FollowedCollectionsState {
   /** URIs the user follows, whether or not their fetch has landed yet. */
   followedUris: readonly string[]
+  failed: readonly string[]
   /** The fetched collections, in follow order. A collection that won't resolve is absent. */
   collections: FollowedCollection[]
   /** Handle by effect-author DID, for crediting rows. */
@@ -69,7 +70,7 @@ function writeFollowedUris(uris: readonly string[]): void {
 }
 
 let state: FollowedCollectionsState | null = null
-const fetchStartedFor = new Set<string>()
+const fetchStartedFor = new Map<string, symbol>()
 const listeners = new Set<() => void>()
 
 function setState(next: FollowedCollectionsState): void {
@@ -79,7 +80,7 @@ function setState(next: FollowedCollectionsState): void {
 
 function getState(): FollowedCollectionsState {
   if (state === null) {
-    state = { followedUris: readFollowedUris(), collections: [], handles: {} }
+    state = { followedUris: readFollowedUris(), failed: [], collections: [], handles: {} }
   }
   return state
 }
@@ -100,25 +101,37 @@ async function loadCollection(fetched: FetchedCollection): Promise<FollowedColle
 
 function ensureFetched(uri: string): void {
   if (fetchStartedFor.has(uri)) return
-  fetchStartedFor.add(uri)
+  const request = Symbol()
+  fetchStartedFor.set(uri, request)
   fetchCollectionByUri(uri)
-    .then((fetched) => (fetched ? loadCollection(fetched) : null))
-    .then(async (collection) => {
-      if (!collection) return
+    .then(async (fetched) => {
+      if (!fetched) throw new Error('Collection missing.')
+      const collection = await loadCollection(fetched)
+      const handles = await handlesFor(collection.entries)
+      // Read the current state *after* awaits. Concurrent follows must merge
+      // and unfollowing while a request is in flight must stay effective.
+      if (fetchStartedFor.get(uri) !== request) return
       const current = getState()
-      // Arrival order is fetch order; present in follow order at read time.
-      const collections = [...current.collections.filter((c) => c.uri !== collection.uri), collection]
       setState({
         ...current,
-        collections,
-        handles: await handlesFor(collections.flatMap((c) => c.entries)),
+        collections: [...current.collections.filter((c) => c.uri !== uri), collection],
+        failed: current.failed.filter((item) => item !== uri),
+        handles: { ...current.handles, ...handles },
       })
     })
     .catch(() => {
-      // Unreachable or invalid: the follow stays in localStorage and retries
-      // next page load; the section simply doesn't render this visit.
-      fetchStartedFor.delete(uri)
+      if (fetchStartedFor.get(uri) !== request) return
+      const current = getState()
+      setState({ ...current, failed: [...current.failed, uri] })
     })
+}
+
+export function retryFollowedCollection(uri: string): void {
+  const current = getState()
+  if (!current.failed.includes(uri)) return
+  fetchStartedFor.delete(uri)
+  setState({ ...current, failed: current.failed.filter((item) => item !== uri) })
+  ensureFetched(uri)
 }
 
 function subscribe(listener: () => void): () => void {
@@ -146,6 +159,7 @@ export function unfollowCollection(uri: string): void {
   setState({
     ...current,
     followedUris,
+    failed: current.failed.filter((item) => item !== uri),
     collections: current.collections.filter((c) => c.uri !== uri),
   })
 }

@@ -1,44 +1,76 @@
-import { fetchRepoEffectRecords } from './effectRecords'
+import { fetchRepoEffectRecords, fetchFeaturedEffectRecords } from './effectRecords'
+import { EFFECT_COLLECTION, FEATURED_COLLECTION_URI, LUMINFRAME_DID } from '@/effects-contract'
 
-// The identity step is luminframeFeed's (tested there); here it's mocked so
-// these tests pin only this module's own behavior: URL shape and the
-// everything-fails-to-empty posture.
-jest.mock('./luminframeFeed', () => ({
+jest.mock('./publicNetwork', () => ({
+  ...jest.requireActual('./publicNetwork'),
   resolveIdentity: jest.fn(async () => ({ pds: 'https://pds.example', handle: 'user.example' })),
 }))
 
-const mockFetch = (response: Partial<Response>) => {
-  const fn = jest.fn(async (_url: string) => response as Response)
-  global.fetch = fn as unknown as typeof fetch
-  return fn
-}
+const did = 'did:plc:abc'
+const first = { uri: `at://${did}/${EFFECT_COLLECTION}/one`, value: {} }
+const second = { uri: `at://${did}/${EFFECT_COLLECTION}/two`, value: {} }
+const response = (page: unknown, ok = true) => ({ ok, json: async () => page })
+const collection = (effects: string[]) =>
+  response({ uri: FEATURED_COLLECTION_URI, value: { name: 'Featured', effects } })
 
-describe('fetchRepoEffectRecords', () => {
-  afterEach(() => jest.restoreAllMocks())
+describe('effect record reads', () => {
+  const original = global.fetch
+  afterEach(() => { global.fetch = original })
 
-  it('lists the effect collection from the resolved PDS', async () => {
-    const fn = mockFetch({ ok: true, json: async () => ({ records: [{ uri: 'at://x', value: {} }] }) })
-    const records = await fetchRepoEffectRecords('did:plc:abc')
-    expect(fn.mock.calls[0][0]).toBe(
+  it('walks every page and presents records in curator order', async () => {
+    const fetch = jest.fn()
+      .mockResolvedValueOnce(collection([second.uri, first.uri]))
+      .mockResolvedValueOnce(response({ records: [first], cursor: 'next' }))
+      .mockResolvedValueOnce(response({ records: [second] }))
+    global.fetch = fetch
+    expect(await fetchFeaturedEffectRecords()).toEqual([second, first])
+    expect(fetch.mock.calls[1][0]).toBe(
       'https://pds.example/xrpc/com.atproto.repo.listRecords?repo=did%3Aplc%3Aabc&collection=com.luminframe.effect&limit=100'
     )
-    expect(records).toEqual([{ uri: 'at://x', value: {} }])
+    expect(fetch.mock.calls[2][0]).toContain('&cursor=next')
   })
 
-  it('non-OK response → empty list', async () => {
-    mockFetch({ ok: false })
-    expect(await fetchRepoEffectRecords('did:plc:abc')).toEqual([])
+  it.each([
+    response({}, false),
+    response({ records: 'nope' }),
+    response({ records: [{ ...first, uri: 'at://another/collection/one' }] }),
+    response({ records: [first], cursor: 'loop' }),
+  ])('does not turn a failed or incomplete listing into a successful snapshot', async (failure) => {
+    global.fetch = jest.fn().mockResolvedValue(failure)
+    await expect(fetchRepoEffectRecords(did)).rejects.toThrow()
   })
 
-  it('malformed payload → empty list', async () => {
-    mockFetch({ ok: true, json: async () => ({ records: 'nope' }) })
-    expect(await fetchRepoEffectRecords('did:plc:abc')).toEqual([])
+  it('rejects a failed page instead of committing the previous page', async () => {
+    global.fetch = jest.fn()
+      .mockResolvedValueOnce(response({ records: [first], cursor: 'next' }))
+      .mockRejectedValueOnce(new Error('offline'))
+    await expect(fetchRepoEffectRecords(did)).rejects.toThrow('offline')
   })
 
-  it('network error → empty list', async () => {
-    global.fetch = jest.fn(async () => {
-      throw new Error('offline')
-    }) as unknown as typeof fetch
-    expect(await fetchRepoEffectRecords('did:plc:abc')).toEqual([])
+  it('rejects an unresolved featured reference', async () => {
+    global.fetch = jest.fn()
+      .mockResolvedValueOnce(collection([first.uri, second.uri]))
+      .mockResolvedValueOnce(response({ records: [first] }))
+    await expect(fetchFeaturedEffectRecords()).rejects.toThrow('An effect')
+  })
+
+  it('accepts an authoritative empty collection without guessing a fallback', async () => {
+    global.fetch = jest.fn().mockResolvedValueOnce(collection([]))
+    await expect(fetchFeaturedEffectRecords()).resolves.toEqual([])
+    expect(global.fetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not use the publisher fallback during an outage', async () => {
+    global.fetch = jest.fn().mockResolvedValueOnce(response({ error: 'Unavailable' }, false))
+    await expect(fetchFeaturedEffectRecords()).rejects.toThrow()
+    expect(global.fetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps legacy publisher fallback for an explicit missing collection', async () => {
+    const official = { uri: `at://${LUMINFRAME_DID}/${EFFECT_COLLECTION}/one`, value: {} }
+    global.fetch = jest.fn()
+      .mockResolvedValueOnce(response({ error: 'RecordNotFound' }, false))
+      .mockResolvedValueOnce(response({ records: [official] }))
+    await expect(fetchFeaturedEffectRecords()).resolves.toEqual([official])
   })
 })

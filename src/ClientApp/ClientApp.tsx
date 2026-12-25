@@ -64,6 +64,7 @@ export function ClientApp(): JSX.Element {
   // the builtins alone, immediately ready.
   const {
     registry,
+    catalog,
     custom: customEffects,
     network: networkEffects,
     officialStatus,
@@ -73,7 +74,7 @@ export function ClientApp(): JSX.Element {
   } = useEffectRegistry(session.did)
 
   const ready = registryReady && officialStatus !== 'idle' && session.status !== 'initializing'
-  const editor = useShaderEditor(registry, ready, { active: onEditor })
+  const editor = useShaderEditor(registry, ready, { active: onEditor, catalog })
   const work = useProjects(editor, listening, registry, ready, onMusic)
   const {
     canvasRef,
@@ -111,7 +112,8 @@ export function ClientApp(): JSX.Element {
     applyRecipe,
     remixParent,
     handleCanvasResize,
-    previewEffects,
+    visibleEffects,
+    publicationError,
     encodeAnimatedEdit,
     exportAtSourceSize,
   } = editor
@@ -120,13 +122,14 @@ export function ClientApp(): JSX.Element {
   const publishEdit = useMemo(() => {
     // The record describes the pixels: hidden effects contributed nothing to
     // the render, so they appear in neither the name list nor the recipe.
-    const visible = previewEffects.filter((e) => !e.hidden)
+    const visible = visibleEffects
     return {
       effects: visible.map((e) => e.type),
       recipe: serializeRecipe(visible),
+      publicationError,
       remixOf: remixParent ?? undefined,
     }
-  }, [previewEffects, remixParent])
+  }, [visibleEffects, remixParent, publicationError])
   const publish = usePublish(session, exportAtSourceSize, publishEdit, encodeAnimatedEdit)
 
   // "Open in editor" from the gallery is the address /?remix=<at-uri>: this loads
@@ -148,7 +151,7 @@ export function ClientApp(): JSX.Element {
       try {
         await session.signIn(handle)
       } finally {
-        work.cancelCheckpoint()
+        await work.cancelCheckpoint()
       }
     },
     [work, session.signIn]
@@ -187,6 +190,7 @@ export function ClientApp(): JSX.Element {
           }
           source={source}
           registry={registry}
+          catalog={catalog}
           customEffects={customEffects}
           networkEffects={networkEffects}
           officialStatus={officialStatus}
@@ -242,7 +246,7 @@ export function ClientApp(): JSX.Element {
               session={{ ...headerSession, signIn: (handle) => signIn(handle, 'image') }}
               resumePublish={work.returnAction === 'image' && session.status === 'signed-in'}
               onResumed={() => work.setReturnAction(undefined)}
-              imageSlots={previewEffects.some(
+              imageSlots={visibleEffects.some(
                 (step) =>
                   !step.hidden &&
                   Object.entries(registry[step.type]?.inputs ?? {}).some(
@@ -266,8 +270,8 @@ export function ClientApp(): JSX.Element {
         </div>
       </div>
 
-      {onGallery && <GalleryPage did={session.did} onDeleteImage={deleteImage} />}
-      {onImage && <ImagePage viewerDid={session.did} onDeleteImage={deleteImage} />}
+      {onGallery && <GalleryPage editorMode={lastEditor.current === '/music' ? '/music' : '/'} did={session.did} onDeleteImage={deleteImage} />}
+      {onImage && <ImagePage editorMode={lastEditor.current === '/music' ? '/music' : '/'} viewerDid={session.did} onDeleteImage={deleteImage} />}
       {/* The creator mounts and unmounts (unlike the always-mounted editor):
           it owns its own WebGL surface, and leaving the room disposes it. */}
       {onCreate && (
@@ -288,7 +292,7 @@ export function ClientApp(): JSX.Element {
         <VisualizerViewer
           key={pageUri}
           uri={pageUri}
-          registry={registry}
+          registry={catalog}
           ready={registryReady && officialStatus !== 'idle'}
         />
       )}

@@ -35,6 +35,7 @@ export function CompositionControls({
 }) {
   const [panel, show] = useState<'projects' | 'share' | null>(null)
   const { project, run, busy, dirty } = work
+  const renaming = !!work.savedName && work.savedName !== project.name.trim()
   const publishing = useMusicPublish(session, work)
   useEffect(() => {
     if (work.returnAction === 'share' && session.agent && music && hasPhoto && hasSong) {
@@ -83,7 +84,7 @@ export function CompositionControls({
         {hasPhoto && (
           <button
             onClick={() =>
-              project.id && !work.changedPhoto
+              project.id && !work.changedPhoto && !renaming
                 ? void run(async () => {
                     await work.save()
                   })
@@ -161,10 +162,13 @@ export function CompositionControls({
                           onChange={(e) => work.rename(e.target.value)}
                         />
                       </label>
-                      <p>
-                        Saved in this browser with your photos, effects, draft and song reference. Export a
-                        backup to keep a portable copy.
-                      </p>
+                      {renaming ? (
+                        <p>
+                          Saving renames “{work.savedName}” on this device. Choose Save a copy to keep both.
+                        </p>
+                      ) : (
+                        <p>Projects keep your photos, effects, draft and song in this browser. Export a backup for another device.</p>
+                      )}
                       <div className="flex flex-wrap gap-2">
                         <button
                           className="primary"
@@ -175,13 +179,13 @@ export function CompositionControls({
                             })
                           }
                         >
-                          {work.changedPhoto ? 'Replace saved photo' : 'Save project'}
+                          {work.changedPhoto ? 'Replace saved photo' : renaming ? 'Rename and save' : 'Save project'}
                         </button>
                         <button
-                          disabled={busy}
+                          disabled={busy || !project.name.trim()}
                           onClick={() =>
                             run(async () => {
-                              await work.save(true)
+                              await work.save('copy')
                               show(null)
                             })
                           }
@@ -238,9 +242,20 @@ export function CompositionControls({
                           })
                         }
                       >
-                        {c.name}
+                        {c.recovery ? 'Open as copy · ' + c.name : c.name}
                       </button>
                       <small>{c.updatedAt ? new Date(c.updatedAt).toLocaleString() : 'Needs recovery'}</small>
+                      {c.recovery && (
+                        <button
+                          disabled={busy}
+                          onClick={() => {
+                            if (window.confirm('Discard this sign-in backup? Your saved projects will stay on this device.'))
+                              void run(() => work.discardBackup(c.id))
+                          }}
+                        >
+                          Discard backup
+                        </button>
+                      )}
                       <button
                         disabled={busy}
                         onClick={() =>
@@ -273,7 +288,7 @@ export function CompositionControls({
                               crypto.randomUUID(),
                               new Date().toISOString()
                             )
-                            if (await work.open(c, false, true)) {
+                            if (await work.open(c, 'import')) {
                               await work.refresh()
                               show(null)
                             }

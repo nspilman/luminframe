@@ -18,6 +18,7 @@ interface PublishDialogProps {
   phase: PublishPhase
   outcomes: PublishOutcome[]
   error: string | null
+  onRetryFailed?: () => void
   onPublish: (input: { alt: string; caption: string; shareTo: ShareTarget[] }) => void
 }
 
@@ -104,6 +105,7 @@ export function PublishDialog({
   outcomes,
   error,
   onPublish,
+  onRetryFailed,
 }: PublishDialogProps) {
   const [alt, setAlt] = useState('')
   const [caption, setCaption] = useState('')
@@ -183,6 +185,14 @@ export function PublishDialog({
                   <OutcomeRow key={o.target} outcome={o} />
                 ))}
               </div>
+              {outcomes.some(o => o.stillOnly) && (
+                <p role="status" className="text-sm text-amber-200">
+                  Saved as a still image. The animation could not be attached. Download the loop to keep its motion.
+                </p>
+              )}
+              {succeeded && onRetryFailed && outcomes.some(o => o.status === 'failed') && (
+                <Button className="w-full" onClick={onRetryFailed}>Retry failed shares</Button>
+              )}
               <Button className="w-full" variant="secondary" onClick={onClose} disabled={publishing}>
                 {succeeded ? 'Done' : 'Working…'}
               </Button>

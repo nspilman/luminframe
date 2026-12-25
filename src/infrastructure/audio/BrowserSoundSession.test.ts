@@ -319,3 +319,49 @@ test('search, load and reopen a public XRPC track without a legacy number', asyn
  expect(global.fetch).toHaveBeenCalledWith(expect.stringContaining('getTrack?legacyId=321'),expect.anything())
  session.dispose()
 })
+
+test('track identity is unavailable while starting and after rejected playback', async () => {
+    const session = new BrowserSoundSession();
+    const entered = deferred<void>();
+    const pending = deferred<void>();
+    (HTMLMediaElement.prototype.play as jest.Mock).mockImplementationOnce(async () => {
+        entered.resolve();
+        await pending.promise;
+        throw Error('Denied');
+    });
+    const playing = session.playTrack(42);
+    await entered.promise;
+    expect(session.snapshot()).toMatchObject({ trackUrl: '', title: '', status: 'loading' });
+    pending.resolve();
+    await playing;
+    expect(session.snapshot()).toMatchObject({ trackUrl: '', title: '', status: 'error' });
+    session.dispose();
+});
+
+test('a viewer can listen at its own volume without changing editor preferences', () => {
+    const key = 'luminframe.sound.preferences.v1';
+    const preferences = { volume: 0, sensitivity: 2, hitSensitivity: 1.5 };
+    localStorage.setItem(key, JSON.stringify(preferences));
+    const viewer = new BrowserSoundSession('viewer');
+    expect(viewer.snapshot().volume).toBe(0);
+    viewer.setVolume(.5);
+    viewer.setSensitivity(3);
+    viewer.setHitSensitivity(4);
+    expect(viewer.snapshot()).toMatchObject({ volume: .5, sensitivity: 3, hitSensitivity: 4 });
+    expect(JSON.parse(localStorage.getItem(key)!)).toEqual(preferences);
+    viewer.dispose();
+});
+
+test('changing volume after project restore preserves the device calibration', () => {
+    const session = new BrowserSoundSession();
+    session.setSensitivity(1.3);
+    session.setHitSensitivity(2);
+    session.setSensitivity(3, 'project');
+    session.setHitSensitivity(4, 'project');
+    session.setVolume(.3);
+    expect(session.snapshot()).toMatchObject({ volume: .3, sensitivity: 3, hitSensitivity: 4 });
+    session.dispose();
+    const other = new BrowserSoundSession();
+    expect(other.snapshot()).toMatchObject({ volume: .3, sensitivity: 1.3, hitSensitivity: 2 });
+    other.dispose();
+});

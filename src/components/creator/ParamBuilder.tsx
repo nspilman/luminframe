@@ -14,6 +14,7 @@ import {
 import { EffectParamDef, parseParamsJson } from '@/effects-contract'
 
 type ParamBuilderProps = {
+  onInvalid?: (invalid: boolean) => void
   params: readonly EffectParamDef[]
   onChange: (params: EffectParamDef[]) => void
 }
@@ -47,7 +48,7 @@ export function newParam(type: EffectParamDef['type'], existing: readonly Effect
  * names and bounds stays with parseEffectRecord in the validation loop, whose
  * errors name the offending param.
  */
-export function ParamBuilder({ params, onChange }: ParamBuilderProps) {
+export function ParamBuilder({ params, onChange, onInvalid }: ParamBuilderProps) {
   // JSON mode: the same param list as editable text, judged by the same
   // grammar records get (parseParamsJson). The textarea is the source of
   // truth while open — only a clean parse commits to the draft, so the form
@@ -58,6 +59,8 @@ export function ParamBuilder({ params, onChange }: ParamBuilderProps) {
 
   const toggleJson = () => {
     if (jsonMode) {
+      if (jsonErrors.length && !window.confirm('Discard invalid JSON and return to the last valid parameters?')) return
+      onInvalid?.(false)
       setJsonText(null)
       setJsonErrors([])
     } else {
@@ -69,6 +72,7 @@ export function ParamBuilder({ params, onChange }: ParamBuilderProps) {
     setJsonText(text)
     const { params: parsed, errors } = parseParamsJson(text)
     setJsonErrors(errors)
+    onInvalid?.(errors.length > 0)
     if (errors.length === 0) onChange(parsed)
   }
 

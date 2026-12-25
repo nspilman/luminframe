@@ -41,6 +41,9 @@ export interface SoundSnapshot {
     hitCount?: number;
     lowHitCount?: number;
 }
+export type ListeningScope = 'editor' | 'viewer';
+export type SettingOrigin = 'control' | 'project';
+
 export interface SoundSessionPort {
     search(query: string): Promise<void>;
     playTrack(id: string | number): Promise<void>;
@@ -50,8 +53,8 @@ export interface SoundSessionPort {
     seek(position: number): void;
     stop(): void;
     setVolume(volume: number): void;
-    setSensitivity(sensitivity: number): void;
-    setHitSensitivity(sensitivity: number): void;
+    setSensitivity(sensitivity: number, origin?: SettingOrigin): void;
+    setHitSensitivity(sensitivity: number, origin?: SettingOrigin): void;
     sample(): SoundSignals;
     snapshot(): SoundSnapshot;
     dispose(): void;

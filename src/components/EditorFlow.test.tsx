@@ -20,6 +20,7 @@ jest.mock('@/infrastructure/composition/CompositionStore', () => ({
   loadComposition: jest.fn(),
   saveComposition: jest.fn(),
   deleteComposition: jest.fn(),
+  discardRecovery: jest.fn(),
 }))
 const snap = initialSoundSnapshot()
 const dims = new Dimensions(3, 4)
@@ -120,7 +121,7 @@ test('a blank workspace can reopen a complete project, with no premature share o
   expect(screen.queryByText('Share')).toBeNull()
   fireEvent.click(screen.getByText('Open project'))
   fireEvent.click(await screen.findByText('Home'))
-  await waitFor(() => expect(editor.restoreComposition).toHaveBeenCalledWith(snapshot, registry))
+  await waitFor(() => expect(editor.restoreComposition).toHaveBeenCalledWith(snapshot, registry, expect.any(Function)))
   expect(listening.audio.restoreSelection).toHaveBeenCalledWith(c.music)
 })
 test('publishing a second photo starts without the prior alt text or destinations', () => {
@@ -208,7 +209,8 @@ test('an unsuccessful sign-in keeps unsaved work dirty, and a failed backup prev
     expect(await project.checkpoint('share')).toBe(true)
   })
   expect((store.saveComposition as jest.Mock).mock.calls[0][0].resume.action).toBe('share')
-  act(() => project.cancelCheckpoint())
+  await act(async () => project.cancelCheckpoint())
+  expect(store.discardRecovery).toHaveBeenCalledWith('new-id')
   expect(project.dirty).toBe(true)
   expect(sessionStorage.getItem('luminframe:return-project')).toBeNull()
   ;(store.saveComposition as jest.Mock).mockRejectedValueOnce(Error('full'))
@@ -217,4 +219,39 @@ test('an unsuccessful sign-in keeps unsaved work dirty, and a failed backup prev
   })
   expect(project.error).toMatch(/Sign-in paused/)
   expect(project.dirty).toBe(true)
+})
+
+test('renaming distinguishes updating the saved project from making a separate copy', async () => {
+  render(<MemoryRouter><Workspace /></MemoryRouter>)
+  const openProjects = async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Projects' }))
+    const field = await screen.findByLabelText('Project name')
+    await waitFor(() => expect(field).toBeEnabled())
+    return field
+  }
+  fireEvent.change(await openProjects(), { target: { value: 'First edit' } })
+  fireEvent.click(screen.getByRole('dialog').querySelector('.primary')!)
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  fireEvent.change(await openProjects(), { target: { value: 'Second edit' } })
+  expect(screen.getByText(/Saving renames “First edit”/)).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Rename and save' })).toBeEnabled()
+  expect(screen.getByRole('button', { name: 'Save a copy' })).toBeEnabled()
+})
+
+test('only temporary sign-in backups have an explicit confirmed discard action', async () => {
+  const confirm = jest.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
+  jest.mocked(store.listCompositions).mockResolvedValueOnce([
+    { id: 'work', name: 'My edit', updatedAt: '2026-01-01' },
+    { id: 'backup', name: 'Recovery · My edit', updatedAt: '2026-01-02', recovery: true },
+  ])
+  render(<MemoryRouter><Workspace photo={false} /></MemoryRouter>)
+  fireEvent.click(screen.getByText('Open project'))
+  const discard = await screen.findByRole('button', { name: 'Discard backup' })
+  fireEvent.click(discard)
+  expect(confirm).toHaveBeenCalledTimes(1)
+  expect(store.discardRecovery).not.toHaveBeenCalled()
+  fireEvent.click(discard)
+  await waitFor(() => expect(discard).not.toBeInTheDocument())
+  expect(store.discardRecovery).toHaveBeenCalledWith('backup')
+  expect(screen.getByRole('button', { name: 'My edit' })).toBeEnabled()
 })

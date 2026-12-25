@@ -1,24 +1,41 @@
 import { trackIdFromUrl } from '@/domain/audio/TrackId'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import type { useShaderEditor } from '@/ClientApp/useShaderEditor'
-import type { useEditorSound } from './useEditorSound'
-import { initialSoundSelection } from '@/application/ports/SoundSessionPort'
+import type { AppliedEffect } from '@/domain/models/EditPipeline'
+import type { StrongRef } from '@/types/atproto'
+import { initialSoundSelection, type SoundSelection } from '@/application/ports/SoundSessionPort'
+import { sessionEffectKeys } from '@/domain/composition/SerializedSession'
 import { COMPOSITION_TYPE, Composition, readComposition } from '@/domain/composition/Composition'
 import {
   listCompositions,
   loadComposition,
   saveComposition,
   CompositionSummary,
-  deleteComposition,
+  discardRecovery,
 } from '@/infrastructure/composition/CompositionStore'
 import { registryWithForeign, resolveForeignEffects } from '@/lib/shaders/foreignEffects'
-import type { EffectRegistry } from '@/types/shader'
+import type { EffectRegistry, ShaderInputVars } from '@/types/shader'
 
 const RETURN_KEY = 'luminframe:return-project'
 const UNTITLED = 'Untitled project'
-type Editor = ReturnType<typeof useShaderEditor>
-type Listening = ReturnType<typeof useEditorSound>
+type Editor = {
+  source: { id: string } | null
+  remixParent: StrongRef | null
+  appliedEffects: readonly AppliedEffect[]
+  selectedShader: string | null
+  editingIndex: number | null
+  draftSound?: AppliedEffect['sound']
+  varValues: ShaderInputVars
+  captureComposition(projection: 'project' | 'visualizer'): Promise<Composition['editor']>
+  restoreComposition(document: Composition['editor'], effects: EffectRegistry, stillCurrent: () => boolean): Promise<void>
+  resetWorkspace(): void
+}
+type Listening = {
+  audio: {
+    snapshot: SoundSelection
+    restoreSelection(music: Omit<Composition['music'], 'reducedMotion'>): void
+  }
+}
 type Identity = Pick<Composition, 'name' | 'id' | 'createdAt'>
 const blank = (): Identity => ({ name: UNTITLED, id: '', createdAt: '' })
 export function useProjects(
@@ -43,15 +60,16 @@ export function useProjects(
       return null
     }
   })
-  const { trackUrl, title, artist, volume, sensitivity, hitSensitivity } = listening.audio.snapshot
+  const { trackUrl, title, artist, sensitivity, hitSensitivity } = listening.audio.snapshot
   const music = {
     trackId: trackIdFromUrl(trackUrl),
     title,
     artist,
-    volume,
     sensitivity,
     hitSensitivity,
-    reducedMotion: listening.reducedMotion,
+    // Legacy documents require these fields. Personal device settings stay on the device.
+    volume: initialSoundSelection().volume,
+    reducedMotion: false,
   }
   // A revision includes authored values only. Playback position and meter ticks never dirty a project.
   const content = useMemo(
@@ -80,14 +98,13 @@ export function useProjects(
       trackUrl,
       title,
       artist,
-      volume,
       sensitivity,
       hitSensitivity,
-      listening.reducedMotion,
     ]
   )
   const revision = project.name + '\n' + content
   const savedSource = useRef<string>()
+  const savedName = useRef<string>()
   const changedPhoto = !!project.id && editor.source?.id !== savedSource.current
   const [savedRevision, markSaved] = useState('')
   const dirty = !!editor.source && savedRevision !== revision
@@ -105,6 +122,7 @@ export function useProjects(
     if (afterOpen.current) {
       afterOpen.current = false
       savedSource.current = editor.source?.id
+      savedName.current = project.name
       markSaved(revision)
     }
   }, [revision, project])
@@ -133,9 +151,9 @@ export function useProjects(
       setBusy(false)
     }
   }
-  const capture = async (copy = false, visibleOnly = false): Promise<Composition> => {
+  const snapshot = async (kind: 'project' | 'copy' | 'visualizer'): Promise<Composition> => {
     const now = new Date().toISOString()
-    const fresh = copy || !project.id
+    const fresh = kind === 'copy' || !project.id
     return readComposition({
       $type: COMPOSITION_TYPE,
       version: 1,
@@ -143,35 +161,53 @@ export function useProjects(
       createdAt: fresh ? now : project.createdAt,
       updatedAt: now,
       name: project.name.trim() || UNTITLED,
-      editor: await editor.captureComposition(visibleOnly),
+      editor: await editor.captureComposition(kind === 'visualizer' ? 'visualizer' : 'project'),
       music,
-      mode: musicMode ? 'music' : 'image',
     })
   }
   const refresh = async () => setSaved(await listCompositions())
-  const save = async (copy = false) => {
+  const save = async (kind: 'project' | 'copy' = 'project') => {
     if (
-      !copy &&
+      kind === 'project' &&
       changedPhoto &&
       !window.confirm(
-        'Replace the photo in “' + project.name + '”? Cancel to keep it and choose Save a copy.'
+        'Replace the photo in “' + (savedName.current ?? project.name) + '”? Cancel to keep it and choose Save a copy.'
       )
     )
       return false
-    const c = await capture(copy)
-    if (copy) c.name = c.name.slice(0, 94) + ' copy'
+    const c = await snapshot(kind)
+    if (kind === 'copy' && (!savedName.current || c.name === savedName.current)) c.name = c.name.slice(0, 94) + ' copy'
     await saveComposition(c)
     setProject({ id: c.id, createdAt: c.createdAt, name: c.name })
     savedSource.current = editor.source?.id
+    savedName.current = c.name
     markSaved(c.name + '\n' + content)
     setMessage('Saved on this device.')
     return true
   }
   const canReplace = () => !dirty || window.confirm('Replace unsaved changes? Cancel to save a copy first.')
-  const latest = useRef(revision)
-  latest.current = revision
-  const open = async (c: Composition, recovery = false, importing = false) => {
+  const latest = useRef({ revision, id: project.id })
+  latest.current = { revision, id: project.id }
+  const stillCurrent = () => latest.current.revision === revision && latest.current.id === project.id
+  const forgetPointer = (id: string) => {
+    setReturnId((current) => current === id ? null : current)
+    try {
+      if (sessionStorage.getItem(RETURN_KEY) === id) sessionStorage.removeItem(RETURN_KEY)
+    } catch {
+      // The on-device list remains available without tab storage.
+    }
+  }
+  const discardBackup = async (id: string) => {
+    await discardRecovery(id)
+    forgetPointer(id)
+    setSaved((items) => items.filter((item) => !item.recovery || item.id !== id))
+  }
+  const open = async (c: Composition, origin: 'saved' | 'return' | 'import' = 'saved') => {
     readComposition(c)
+    const recovery = origin === 'return'
+    if (recovery && !c.resume) throw Error('Sign-in backup missing. Open Projects to choose your work.')
+    // A manually reopened recovery is always a copy. Never overwrite the old project by accident.
+    const asCopy = !recovery && (origin === 'import' || !!c.resume || c.version === 2)
     if (c.version === 2 && !editor.source)
       throw Error('This look needs a photo. Choose one first, then open the look again.')
     if (
@@ -182,36 +218,33 @@ export function useProjects(
         : !canReplace()
     )
       return
-    const keys = [
-      ...c.editor.effects.map((e) => e.type),
-      ...(c.editor.selectedShader ? [c.editor.selectedShader] : []),
-    ]
+    const keys = sessionEffectKeys(c.editor)
     await resolveForeignEffects(keys, registry)
-    if (latest.current !== revision) throw Error('The project changed while opening. Try again.')
-    await editor.restoreComposition(c.editor, registryWithForeign(registry))
+    if (!stillCurrent()) throw Error('The project changed while opening. Try again.')
+    await editor.restoreComposition(c.editor, registryWithForeign(registry), stillCurrent)
+    if (!stillCurrent()) throw Error('The project changed while opening. Try again.')
     listening.audio.restoreSelection(c.music)
-    listening.setReducedMotion(c.music.reducedMotion)
     const identity = { id: c.id, createdAt: c.createdAt, name: c.name }
-    afterOpen.current = !recovery && !importing && c.version === 1
-    setProject(
-      importing
-        ? { ...blank(), name: c.name }
-        : recovery
-          ? (c.resume?.project ?? blank())
-          : c.version === 2
-            ? { ...blank(), name: c.name }
-            : identity
-    )
-    if (recovery || importing || c.version === 2) markSaved('')
-    navigate(recovery && c.resume?.route === '/create' ? '/create' : c.mode === 'image' ? '/' : '/music', {
-      replace: recovery,
-    })
+    afterOpen.current = !recovery && !asCopy
+    const original = c.resume?.project
+    if (recovery || asCopy) {
+      savedName.current = undefined
+      savedSource.current = undefined
+      markSaved('')
+    }
+    setProject(recovery && original ? original : asCopy ? { ...blank(), name: original?.name || c.name } : identity)
     setMessage(recovery ? 'Work restored after sign-in.' : 'Opened ' + c.name)
     if (recovery) {
+      // Navigation is temporary. A normal Open stays in the workspace the user chose.
+      const target = c.resume?.route === '/create' ? '/create' : c.mode === 'music' ? '/music' : '/'
+      navigate(target, { replace: true })
       setReturnAction(c.resume?.action)
-      sessionStorage.removeItem(RETURN_KEY)
-      setReturnId(null)
-      await deleteComposition(c.id)
+      forgetPointer(c.id)
+      try {
+        await discardBackup(c.id)
+      } catch {
+        setError('Work restored. You can discard the leftover sign-in backup in Projects.')
+      }
     }
     return true
   }
@@ -219,6 +252,8 @@ export function useProjects(
     if (!canReplace()) return false
     editor.resetWorkspace()
     listening.audio.restoreSelection({ ...initialSoundSelection() })
+    savedName.current = undefined
+    savedSource.current = undefined
     setProject(blank())
     markSaved('')
     setError('')
@@ -226,7 +261,7 @@ export function useProjects(
     return true
   }
   const resume = async () => {
-    if (returnId) await open(await loadComposition(returnId), true)
+    if (returnId) await open(await loadComposition(returnId), 'return')
   }
   const attempted = useRef(false)
   useEffect(() => {
@@ -236,27 +271,38 @@ export function useProjects(
     }
   }, [ready, returnId])
   const dismissRecovery = () => {
-    setReturnId(null)
+    if (returnId) forgetPointer(returnId)
+  }
+  // Only a checkpoint created in this tab for this redirect can be automatically discarded.
+  const pendingBackup = useRef<string>()
+  const checkpointing = useRef(false)
+  const cancelCheckpoint = async () => {
+    redirectRevision.current = undefined
+    const id = pendingBackup.current
+    pendingBackup.current = undefined
+    if (!id) return
+    forgetPointer(id)
     try {
-      sessionStorage.removeItem(RETURN_KEY)
+      await discardBackup(id)
     } catch {
-      /* The recovery copy is still in Projects. */
+      setError('Sign-in canceled. You can discard the leftover backup in Projects.')
     }
   }
-  const cancelCheckpoint = () => {
-    redirectRevision.current = undefined
-    dismissRecovery()
-  }
   const checkpoint = async (action?: 'image' | 'share') => {
+    if (checkpointing.current || pendingBackup.current) return false
     setError('')
     if (!editor.source) return true
+    checkpointing.current = true
     try {
-      const c = await capture(true)
+      const c = await snapshot('copy')
+      c.mode = musicMode ? 'music' : 'image'
       c.resume = { project, route: location.pathname, action }
       c.name = 'Recovery · ' + c.name.slice(0, 86)
       await saveComposition(c)
-      if (latest.current !== revision) {
+      pendingBackup.current = c.id
+      if (!stillCurrent()) {
         setError('Your work changed while saving. Sign in again to include the latest edit.')
+        await cancelCheckpoint()
         return false
       }
       sessionStorage.setItem(RETURN_KEY, c.id)
@@ -266,12 +312,16 @@ export function useProjects(
       setError(
         'Sign-in paused because the project could not be backed up. Export a backup and check browser storage.'
       )
+      await cancelCheckpoint()
       return false
+    } finally {
+      checkpointing.current = false
     }
   }
   return {
     project,
     changedPhoto,
+    savedName: savedName.current,
     rename: (name: string) => {
       setProject({ ...project, name })
       setMessage('')
@@ -284,7 +334,9 @@ export function useProjects(
     run,
     open,
     refresh,
-    capture,
+    capture: () => snapshot('project'),
+    captureVisualizer: () => snapshot('visualizer'),
+    discardBackup,
     save,
     saved,
     dirty,

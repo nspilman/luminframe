@@ -16,6 +16,8 @@ import { EffectKey } from '@/types/shader'
 
 export interface StoredDraft {
   id?: string
+  /** Only an executable change needs its own key in an existing edit. */
+  revision?: string
   slug: string
   name: string
   description?: string
@@ -41,8 +43,13 @@ export function draftKey(slug: string): EffectKey {
   return `draft://${slug}`
 }
 
+export function draftEffectKey(draft: StoredDraft): EffectKey {
+  const key = draftKey(draft.id ?? draft.slug)
+  return draft.revision ? `${key}@${draft.revision}` : key
+}
+
 export function parseDraftKey(key: EffectKey): string | null {
-  return key.startsWith('draft://') ? key.slice('draft://'.length) : null
+  return key.startsWith('draft://') ? key.slice('draft://'.length).split('@')[0] : null
 }
 
 /**
@@ -118,7 +125,17 @@ export function saveDraft(draft: StoredDraft): boolean {
   const drafts = loadDrafts()
   const id = draft.id ?? draft.slug
   if (!draft.slug || drafts.some((d) => d.slug === draft.slug && (d.id ?? d.slug) !== id)) return false
-  return persist([draft, ...drafts.filter((d) => (d.id ?? d.slug) !== id)])
+  const previous = drafts.find((d) => (d.id ?? d.slug) === id)
+  const changed = previous && (
+    previous.body !== draft.body ||
+    previous.animatedBy !== draft.animatedBy ||
+    JSON.stringify(previous.params) !== JSON.stringify(draft.params)
+  )
+  // Replace the saved draft, never accumulate copies. The open edit owns
+  // any earlier versions it needs until its layers and undo release them.
+  const revision = changed ? crypto.randomUUID() : previous?.revision
+  const saved = revision ? { ...draft, revision } : draft
+  return persist([saved, ...drafts.filter((d) => (d.id ?? d.slug) !== id)])
 }
 
 export function deleteDraft(slug: string): boolean {
