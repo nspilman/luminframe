@@ -1,0 +1,25 @@
+{
+  "slug": "shadows-highlights",
+  "name": "Shadows & Highlights",
+  "description": "Open dark areas or soften bright areas separately",
+  "params": [
+    {
+      "type": "range",
+      "name": "shadows",
+      "label": "Shadows",
+      "default": 30,
+      "min": -100,
+      "max": 100,
+      "step": 1
+    },
+    {
+      "type": "range",
+      "name": "highlights",
+      "label": "Highlights",
+      "default": -20,
+      "min": -100,
+      "max": 100,
+      "step": 1
+    }
+  ]
+}

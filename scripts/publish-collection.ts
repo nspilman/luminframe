@@ -1,79 +1,57 @@
-#!/usr/bin/env npx tsx
-/**
- * Publish (or update) the featured collection — the record the app loads its
- * default library from. Curation is data: promoting a community effect later
- * means editing this record's `effects` list, not deploying.
- *
- * Merge-safe: if a featured record already exists, its order and every URI it
- * lists (including other authors' effects added by hand) are kept; your own
- * repo's effects that aren't listed yet are appended, sorted by rkey. An
- * unchanged list skips the write, so re-running never thrashes CIDs.
- *
- * Env:
- *   ATP_IDENTIFIER   handle or DID to log in as (the curator — luminframe.com)
- *   ATP_APP_PASSWORD an app password (NOT your main password)
- *   PDS_SERVICE      optional, defaults to https://bsky.social
- *
- * Usage:
- *   ATP_IDENTIFIER=luminframe.com ATP_APP_PASSWORD=xxxx-xxxx-xxxx-xxxx \
- *     npx tsx scripts/publish-collection.ts
- */
-import {
-  COLLECTION_NSID,
-  EFFECT_COLLECTION,
-  MAX_COLLECTION_EFFECTS,
-  buildCollectionRecord,
-  parseCollectionRecord,
-} from '../src/effects-contract'
+/** Append explicitly selected, already-published slugs to the curator's list.
+ * Automatically appending everything would re-feature the replay archive. */
+import { parseArgs } from 'node:util'
+import { categoryKey, effectFamilies, familyOf } from '../src/lib/shaders/catalog'
+import { COLLECTION_NSID, EFFECT_COLLECTION, EFFECT_SLUG_PATTERN, FEATURED_COLLECTION_URI,
+  LUMINFRAME_DID as repo, parseCollectionRecord, parseEffectRecord } from '../src/effects-contract'
+import { readRecordByUri } from '../src/infrastructure/atproto/repoRecords'
 import { loginFromEnv } from './atp'
 
-const agent = await loginFromEnv()
-const did = agent.assertDid
-
-const existing = await agent.com.atproto.repo
-  .getRecord({ repo: did, collection: COLLECTION_NSID, rkey: 'featured' })
-  .then((res) => res.data)
-  .catch(() => null)
-const existingParsed = existing ? parseCollectionRecord(existing.value) : null
-if (existingParsed && !existingParsed.ok) {
-  console.error('Existing featured record fails the grammar — fix it by hand before merging:')
-  for (const error of existingParsed.errors) console.error(`  ✗ ${error}`)
-  process.exit(1)
+const { positionals, values } = parseArgs({ options: { family: { type: 'string' } }, allowPositionals: true })
+const requested = values.family?.trim().toLowerCase()
+const family = effectFamilies.find(f => f.id === requested || f.label.toLowerCase() === requested)
+if (values.family !== undefined && !family) {
+  throw Error('Choose a family from ' + effectFamilies.map(f => f.label).join(', '))
 }
-const kept = existingParsed?.ok ? existingParsed.def.effectUris : []
-
-// ponytail: one listRecords page — paginate when the repo passes 100 effects.
-const own = await agent.com.atproto.repo.listRecords({
-  repo: did,
-  collection: EFFECT_COLLECTION,
-  limit: 100,
-})
-const ownUris = own.data.records
-  .map((r) => r.uri)
-  .filter((uri) => !kept.includes(uri))
-  .sort()
-
-const effectUris = [...kept, ...ownUris]
-if (effectUris.length > MAX_COLLECTION_EFFECTS) {
-  console.error(`Merged list is ${effectUris.length} effects; the collection cap is ${MAX_COLLECTION_EFFECTS}.`)
-  process.exit(1)
+const slugs = [...new Set(positionals)]
+if (!slugs.length || slugs.some(slug => !EFFECT_SLUG_PATTERN.test(slug))) {
+  throw Error('Specify published slugs with npm run effects:feature -- --family <name> <slug> ...')
 }
-if (ownUris.length === 0 && existingParsed?.ok) {
-  console.log(`Featured collection already lists all ${kept.length} effects — nothing to write.`)
-  process.exit(0)
+const current = await readRecordByUri(FEATURED_COLLECTION_URI)
+const parsed = parseCollectionRecord(current?.value)
+if (!current?.cid || !parsed.ok) throw Error('Cannot safely update the featured collection.')
+const effects = [...parsed.def.effectUris]
+const categories = new Map(parsed.def.categories?.map(c => [c.effect, c.family]))
+let changed = false
+for (const slug of slugs) {
+  const uri = `at://${repo}/${EFFECT_COLLECTION}/${slug}`
+  const next = family?.id ?? categories.get(uri) ?? familyOf(uri)
+  if (!next) throw Error('Specify --family for ' + slug)
+  if (categories.get(uri) !== next) {
+    categories.set(uri, next)
+    changed = true
+  }
+  if (effects.includes(uri)) continue
+  const sibling = effects.find(key => categoryKey(key) === categoryKey(uri))
+  if (sibling) throw Error('Another version is already featured. Use the current slug from ' + sibling)
+  const effect = await readRecordByUri(uri)
+  if (!effect || !parseEffectRecord(effect.value).ok) throw Error('Invalid or missing effect ' + slug)
+  effects.push(uri)
+  changed = true
 }
-
-const createdAt =
-  (existing?.value as { createdAt?: string } | undefined)?.createdAt ?? new Date().toISOString()
-const record = buildCollectionRecord(
-  { name: existingParsed?.ok ? existingParsed.def.name : 'Featured', effectUris },
-  createdAt
-)
-
-const res = await agent.com.atproto.repo.putRecord({
-  repo: did,
-  collection: COLLECTION_NSID,
-  rkey: 'featured',
-  record,
-})
-console.log(`\n✓ Published featured collection (${effectUris.length} effects): ${res.data.uri}`)
+if (!changed) {
+  console.log('Already featured.')
+} else {
+  const record = {
+    ...current.value as object, effects,
+    categories: Array.from(categories, ([effect, family]) => ({ effect, family })),
+  }
+  const result = parseCollectionRecord(record)
+  if (!result.ok) throw Error(result.errors.join(', '))
+  const agent = await loginFromEnv()
+  if (agent.assertDid !== repo) throw Error('Expected the luminframe.com publisher.')
+  await agent.com.atproto.repo.putRecord({
+    repo, collection: COLLECTION_NSID, rkey: 'featured', record, swapRecord: current.cid,
+  })
+  console.log(`Updated the featured collection to ${effects.length} effects.`)
+}

@@ -1,7 +1,13 @@
 import { hydrateRecipe, readRecipe } from './hydrateRecipe'
 import { serializeRecipe } from './serializeRecipe'
 import { Color } from '@/domain/value-objects/Color'
-import { tintEffect } from './testEffects'
+import { tintEffect, twoImageEffect } from './testEffects'
+import { Image } from '@/domain/models/Image'
+import { Dimensions } from '@/domain/value-objects/Dimensions'
+import { recipeImageNeeds } from './publishability'
+import { essentialSources } from '../../../scripts/revisionSources'
+import { parseEffectRecord } from '@/effects-contract'
+import { hydrateEffectDefinition } from './customEffects'
 
 const registry = { tint: tintEffect }
 
@@ -53,4 +59,28 @@ describe('hydrateRecipe', () => {
     expect(step.params?.tintColor).toBe('#3366ff')
     expect(step.params?.opacity).toBe(0.7)
   })
+})
+
+it('identifies omitted photos on publish and replay without sharing them or dropping the layer', () => {
+  const type = 'at://did:plc:example/com.luminframe.effect/composite'
+  const all = { ...registry, [type]: twoImageEffect }
+  const image = new Image('private', new Dimensions(4, 2), { url: 'blob:private' })
+  const stack = [{ type, params: { mixAmount: 0.4, imageTextureTwo: image } }]
+  const recipe = serializeRecipe(stack)
+  expect(recipe).toEqual([{ type, params: { mixAmount: 0.4 } }])
+  expect(recipeImageNeeds(recipe, all)).toEqual(['Layer 1 · Two Image (Second Image)'])
+  const read = readRecipe([{ type: 'unknown' }, { type: 'tint' }, ...recipe, ...recipe], all)
+  expect(read.missing).toEqual(['unknown'])
+  expect(read.imageNeeds).toEqual(['Layer 2 · Two Image (Second Image)', 'Layer 3 · Two Image (Second Image)'])
+  expect(read.steps[1]).toMatchObject({ type, params: { mixAmount: 0.4 } })
+})
+
+it('keeps a Chroma Key step usable while asking for its missing background', () => {
+  const source = essentialSources('2026-12-26T00:00:00Z').find(source => source.target === 'chroma-key')!
+  const parsed = parseEffectRecord(source.value)
+  if (!parsed.ok) throw Error(parsed.errors.join(', '))
+  const type = 'at://did:plc:example/com.luminframe.effect/chroma-key'
+  const result = readRecipe([{ type, params: { tolerance: 25 } }], { [type]: hydrateEffectDefinition(parsed.def) })
+  expect(result.imageNeeds).toEqual(['Layer 1 · Chroma Key (Background Image)'])
+  expect(result.steps[0]).toMatchObject({ type, params: { tolerance: 25 } })
 })

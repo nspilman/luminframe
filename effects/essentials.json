@@ -1,0 +1,19 @@
+{
+  "exposure-contrast": "tone",
+  "shadows-highlights": "tone",
+  "levels": "tone",
+  "saturation": "color",
+  "white-balance": "color",
+  "hue-shift": "color",
+  "motion-blur": "soften",
+  "denoise": "soften",
+  "bulge-pinch": "distort",
+  "mirror": "distort",
+  "zoom-blur": "optics",
+  "negative": "stylize",
+  "emboss": "stylize",
+  "spotlight": "light",
+  "film-dust": "texture",
+  "chroma-key": "composite",
+  "slow-zoom": "time"
+}

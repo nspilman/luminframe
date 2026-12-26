@@ -48,12 +48,8 @@ class RecordingRenderingPort implements RenderingPort {
   isAnimated(): boolean {
     return false;
   }
-  captureAnimationFrames(_opts: {
-    frameCount: number;
-    fps: number;
-    maxSize: number;
-  }): Promise<ImageData[]> {
-    return Promise.resolve([]);
+  captureAnimationFrames<T>(): Promise<T> {
+    throw Error('Unexpected animation capture');
   }
   getCanvas(): HTMLCanvasElement | null {
     return {} as HTMLCanvasElement;

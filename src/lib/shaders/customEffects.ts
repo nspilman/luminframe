@@ -39,7 +39,7 @@ function variableFor(param: EffectParamDef) {
 }
 
 export function hydrateEffectDefinition(def: EffectDefinition): ShaderEffect {
-  return createShaderRecord({
+  const effect = createShaderRecord({
     name: def.name,
     variables: [
       createShaderVariable('imageTexture').asImage('Source Image'),
@@ -48,4 +48,7 @@ export function hydrateEffectDefinition(def: EffectDefinition): ShaderEffect {
     body: def.body,
     ...(def.animatedBy ? { animatedBy: def.animatedBy } : {}),
   })
+  if (def.opacityPercent !== undefined) effect.defaultValues.opacity = def.opacityPercent / 100
+  const gate = def.params.find(param => param.name === def.animatedBy)
+  return gate?.type === 'range' && gate.loopRate ? { ...effect, loopRate: gate.loopRate } : effect
 }

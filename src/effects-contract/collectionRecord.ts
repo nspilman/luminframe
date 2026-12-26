@@ -7,11 +7,20 @@ import { COLLECTION_NSID, MAX_COLLECTION_EFFECTS, MAX_NAME_LENGTH } from './cons
  * unchanged collection can preserve the original stamp.
  */
 
+/** One category per full AT-URI, independent of list position and authorship. */
+export interface CollectionCategory {
+  effect: string
+  family: string
+}
+
 export interface CollectionDef {
   name: string
   description?: string
   /** Ordered effect AT-URIs — the curator's order, preserved by clients. */
   effectUris: string[]
+  categories?: CollectionCategory[]
+  /** Completed installations, independent of current membership. */
+  installedPacks?: string[]
 }
 
 export interface CollectionRecordWire {
@@ -19,10 +28,21 @@ export interface CollectionRecordWire {
   name: string
   description?: string
   effects: string[]
+  categories?: CollectionCategory[]
+  installedPacks?: string[]
   createdAt: string
 }
 
 export type ParsedCollection = { ok: true; def: CollectionDef } | { ok: false; errors: string[] }
+
+export function validCategories(value: unknown, effects: readonly string[]): value is CollectionCategory[] {
+  if (!Array.isArray(value) || value.length > MAX_COLLECTION_EFFECTS) return false
+  const remaining = new Set(effects)
+  return value.every(item =>
+    typeof item?.effect === 'string' && remaining.delete(item.effect) &&
+    typeof item.family === 'string' && item.family.trim().length > 0 && item.family.length <= 64
+  )
+}
 
 export function parseCollectionRecord(value: unknown): ParsedCollection {
   if (typeof value !== 'object' || value === null) {
@@ -55,6 +75,20 @@ export function parseCollectionRecord(value: unknown): ParsedCollection {
     }
   }
 
+  const categories = record.categories === undefined ? [] : record.categories
+  if (!validCategories(categories, Array.isArray(effects) ? effects : [])) {
+    errors.push('Each category must name a listed effect once and specify a family')
+  }
+
+  const installedPacks = record.installedPacks
+  if (installedPacks !== undefined && (
+    !Array.isArray(installedPacks) || installedPacks.length > 100 ||
+    installedPacks.some(id => typeof id !== 'string' || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(id)) ||
+    new Set(installedPacks).size !== installedPacks.length
+  )) {
+    errors.push('Expected up to 100 unique pack IDs of 1–64 lowercase letters, numbers or hyphens')
+  }
+
   if (errors.length > 0) return { ok: false, errors }
   return {
     ok: true,
@@ -62,6 +96,8 @@ export function parseCollectionRecord(value: unknown): ParsedCollection {
       name: name as string,
       ...(typeof description === 'string' ? { description } : {}),
       effectUris: effects as string[],
+      ...(Array.isArray(categories) && categories.length ? { categories } : {}),
+      ...(Array.isArray(installedPacks) && installedPacks.length ? { installedPacks } : {}),
     },
   }
 }
@@ -72,6 +108,8 @@ export function buildCollectionRecord(def: CollectionDef, createdAt: string): Co
     name: def.name,
     ...(def.description ? { description: def.description } : {}),
     effects: def.effectUris,
+    ...(def.categories?.length ? { categories: def.categories } : {}),
+    ...(def.installedPacks?.length ? { installedPacks: def.installedPacks } : {}),
     createdAt,
   }
 }

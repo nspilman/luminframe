@@ -1,0 +1,16 @@
+{
+  "slug": "denoise",
+  "name": "Denoise",
+  "description": "Smooth small variations while protecting edges",
+  "params": [
+    {
+      "type": "range",
+      "name": "tolerance",
+      "label": "Noise Tolerance",
+      "default": 16,
+      "min": 1,
+      "max": 60,
+      "step": 1
+    }
+  ]
+}

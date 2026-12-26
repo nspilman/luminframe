@@ -1,3 +1,4 @@
+import { officialRecipeKey } from '@/lib/shaders/toEffectDefinition'
 import { COLLECTION_NSID, CollectionDef, EFFECT_COLLECTION, FEATURED_COLLECTION_URI, LUMINFRAME_DID, parseCollectionRecord } from '@/effects-contract'
 import { fetchCollectionRecords, readRecordByUri, RawRecord } from './repoRecords'
 import { scanNetwork, mapWithConcurrency, parseAtUri } from './publicNetwork'
@@ -40,25 +41,52 @@ export async function fetchCollectionByUri(uri: string): Promise<FetchedCollecti
  * distinct author). Missing entries must not silently shrink the library.
  */
 export async function resolveCollectionEffects(def: CollectionDef): Promise<RawEffectRecord[]> {
-  const dids = [...new Set(def.effectUris.map((uri) => parseAtUri(uri)?.did).filter((d): d is string => !!d))]
-  const records = await mapWithConcurrency(dids, 8, fetchRepoEffectRecords)
-  const byUri = new Map(records.map((r) => [r.uri, r]))
-  return def.effectUris.map((uri) => {
-    const record = byUri.get(uri)
-    if (!record) throw new Error('An effect in the collection could not be loaded.')
-    return record
-  })
+  const records = await mapWithConcurrency(collectionAuthors(def), 8, fetchRepoEffectRecords)
+  const { ordered, incomplete } = selectRecords(def, records)
+  if (incomplete) throw new Error('An effect in the collection could not be loaded.')
+  return ordered
 }
 
-/**
- * The default library: what the featured collection points at. No collection
- * record yet falls back to the repo dump —
- * luminframe.com's own effects — so the library survives the cutover in
- * either order.
- */
-export async function fetchFeaturedEffectRecords(): Promise<RawEffectRecord[]> {
+function collectionAuthors(def: CollectionDef) {
+  return [...new Set(def.effectUris.map(uri => parseAtUri(uri)?.did).filter((did): did is string => !!did))]
+}
+
+function selectRecords(def: CollectionDef, records: RawEffectRecord[]) {
+  const byUri = new Map(records.map(r => [r.uri, r]))
+  const ordered = def.effectUris.flatMap(uri => byUri.get(uri) ?? [])
+  return { ordered, incomplete: ordered.length !== def.effectUris.length }
+}
+
+export interface OfficialLibrary {
+  records: RawEffectRecord[]
+  archive: RawEffectRecord[]
+  categories?: CollectionDef['categories']
+  /** Preserve the curator's order even for members that did not load. */
+  incomplete?: { members: string[]; archiveUnavailable: boolean }
+}
+
+/** Only featured records are offered for new layers. Keep the other released
+ * short keys from the same repo read for existing projects and recipes. */
+export async function fetchOfficialLibrary(): Promise<OfficialLibrary> {
   const collection = await fetchCollectionByUri(FEATURED_COLLECTION_URI)
-  return collection ? resolveCollectionEffects(collection.def) : fetchRepoEffectRecords(LUMINFRAME_DID)
+  if (!collection) return { records: await fetchRepoEffectRecords(LUMINFRAME_DID), archive: [] }
+  const dids = collectionAuthors(collection.def)
+  if (!dids.includes(LUMINFRAME_DID)) dids.push(LUMINFRAME_DID)
+  let archiveUnavailable = false
+  const all = await mapWithConcurrency(dids, 8, async did => {
+    try {
+      return await fetchRepoEffectRecords(did)
+    } catch {
+      if (did === LUMINFRAME_DID) archiveUnavailable = true
+      return []
+    }
+  })
+  const members = collection.def.effectUris
+  const { ordered: records, incomplete: missing } = selectRecords(collection.def, all)
+  const featured = new Set(members)
+  const archive = all.filter(r => !featured.has(r.uri) && officialRecipeKey(r.uri))
+  const incomplete = missing || archiveUnavailable ? { members, archiveUnavailable } : undefined
+  return { records, archive, categories: collection.def.categories, incomplete }
 }
 
 /**

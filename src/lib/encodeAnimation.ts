@@ -1,3 +1,4 @@
+import type { AnimationFrames } from '@/application/ports/RenderingPort'
 import { encodeGif } from './encodeGif'
 import { encodeMp4, isMp4EncodingSupported } from './encodeMp4'
 
@@ -18,7 +19,7 @@ export interface AnimationEncoding {
  * mime type and extension to name them.
  */
 export async function encodeAnimation(
-  frames: ImageData[],
+  frames: AnimationFrames,
   fps: number
 ): Promise<AnimationEncoding> {
   if (isMp4EncodingSupported()) {
@@ -32,5 +33,5 @@ export async function encodeAnimation(
       console.warn('MP4 encode failed; falling back to GIF', error)
     }
   }
-  return { bytes: encodeGif(frames, fps), mimeType: 'image/gif', extension: 'gif' }
+  return { bytes: await encodeGif(frames, fps), mimeType: 'image/gif', extension: 'gif' }
 }

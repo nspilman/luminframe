@@ -2,5 +2,6 @@
   "slug": "blend-v2",
   "name": "Blend",
   "description": "Mix in a second image",
+  "opacityPercent": 50,
   "params": [{ "type": "image", "name": "imageTextureTwo", "label": "Second Image" }]
 }

@@ -2,6 +2,7 @@
   "slug": "neon-glow-v2",
   "name": "Neon Glow",
   "description": "Light up the bright areas",
+  "opacityPercent": 30,
   "params": [
     {
       "type": "color",

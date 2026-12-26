@@ -14,6 +14,7 @@ import { EditPipeline } from '@/domain/models/EditPipeline'
 import { HydratedStep } from '@/lib/shaders/hydrateRecipe'
 import { StrongRef } from '@/types/atproto'
 import { pushRecent, loadRecents, saveRecents } from '@/lib/shaders/recentEffects'
+import { unavailableLabel } from '@/lib/effectLabel'
 import { sameEffectDefinition } from '@/lib/shaders/effectKeys'
 import { addImageInputs, commitEdit, historyReferences } from '@/lib/editHistory'
 import { History, initHistory, undo, redo, canUndo, canRedo } from '@/lib/history'
@@ -80,7 +81,7 @@ export function useShaderEditor(
   const changed = options.catalog && visibleEffects.find(({ type }) =>
     !sameEffectDefinition(registry[type], options.catalog?.[type]))
   const publicationError = changed
-    ? (registry[changed.type]?.name ?? changed.type) + ' changed or was removed. Replace the layer before publishing.'
+    ? (registry[changed.type]?.name ?? unavailableLabel(changed.type)) + ' changed or was removed. Replace the layer before publishing.'
     : undefined
 
   const {

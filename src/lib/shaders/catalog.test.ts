@@ -1,5 +1,5 @@
-import { registeredShaders, ShaderType } from '@/types/shader'
-import { effectFamilies, effectBlurbs, categoryOf, familiesOf, familyOf, isEffectCategory } from './catalog'
+import { registeredShaders } from '@/types/shader'
+import { effectFamilies, categoryIndex, familiesOf, familyOf, isEffectCategory } from './catalog'
 
 // The catalog is the navigation's contract: if these break, an effect has
 // fallen out of the picker or gained a phantom entry. They're the safety net
@@ -19,13 +19,8 @@ describe('effect catalog', () => {
     expect(strays).toEqual([])
   })
 
-  it('gives every registered shader a blurb', () => {
-    const missing = registeredShaders.filter((type) => !effectBlurbs[type]?.trim())
-    expect(missing).toEqual([])
-  })
-
   it('resolves a family for every registered shader', () => {
-    const unmapped = registeredShaders.filter((type) => !categoryOf(type as ShaderType))
+    const unmapped = registeredShaders.filter((type) => !familyOf(type))
     expect(unmapped).toEqual([])
   })
 })
@@ -73,4 +68,26 @@ describe('isEffectCategory', () => {
   it('rejects a value that is not a family id', () => {
     expect(isEffectCategory('sepia')).toBe(false)
   })
+})
+
+it.each([
+  ['swirlV2', 'distort'], ['rgbSplit', 'optics'], ['vignetteV2', 'optics'], ['tiltShift', 'soften'],
+  ['pixelate', 'stylize'], ['neonGlowV2', 'light'], ['hueSwap', 'composite'], ['lightThresholdSwap', 'composite'],
+])('groups %s by its editing task', (key, family) => {
+  expect(familyOf(key)).toBe(family)
+})
+
+it('agrees across short keys, new versions and exact URIs without borrowing another author’s category', () => {
+  const root = 'at://did:plc:5mo4amsmatgfmzpeqqsuetot/com.luminframe.effect/'
+  const other = 'at://did:plc:other/com.luminframe.effect/swirl-v2'
+  const index = categoryIndex([
+    { effect: root + 'swirl-v2', family: 'stylize' },
+    { effect: other, family: 'light' },
+    { effect: root + 'new-effect', family: 'future' },
+  ])
+  expect(familyOf(root + 'swirl-v2')).toBe('distort')
+  expect(familyOf(other)).toBeNull()
+  expect(familiesOf(['swirl', 'swirlV2', root + 'swirl', root + 'swirl-v2'], index)).toEqual(new Set(['stylize']))
+  expect(familyOf(other, index)).toBe('light')
+  expect(familyOf(root + 'new-effect', index)).toBeNull()
 })

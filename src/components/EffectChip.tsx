@@ -1,8 +1,8 @@
 import { Link } from 'react-router-dom'
 import { familyOf, effectFamilies } from '@/lib/shaders/catalog'
 import { galleryPathForFamily } from '@/lib/galleryRoute'
-import { effectLabel } from '@/lib/luminframeImagePresentation'
-import { useOfficialEffectNames } from '@/hooks/useOfficialEffects'
+import { unavailableLabel } from '@/lib/effectLabel'
+import { useOfficialEffects } from '@/hooks/useOfficialEffects'
 
 /**
  * An effect's name as a chip. When the effect belongs to a family this build
@@ -14,9 +14,10 @@ import { useOfficialEffectNames } from '@/hooks/useOfficialEffects'
  * chip); the color, shape, and the link behavior are the part held in common.
  */
 export function EffectChip({ effectKey, className = '' }: { effectKey: string; className?: string }) {
-  const family = familyOf(effectKey)
+  const { names, categories } = useOfficialEffects()
+  const family = familyOf(effectKey, categories)
   const base = `rounded-full bg-violet-500/15 font-medium text-violet-300 ${className}`
-  const label = effectLabel(effectKey, useOfficialEffectNames())
+  const label = unavailableLabel(effectKey, names)
 
   if (!family) return <span className={base}>{label}</span>
 

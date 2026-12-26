@@ -11,6 +11,7 @@ import { tabFromPath, pathForTab, IMAGE_PARAM, FAMILY_PARAM } from '@/lib/galler
 import { useDocumentMeta } from '@/hooks/useDocumentMeta'
 import { imagePageMeta, staticPageMeta } from '@/lib/pageMeta'
 import { familiesOf, isEffectCategory, effectFamilies, EffectCategory } from '@/lib/shaders/catalog'
+import { useOfficialEffects } from '@/hooks/useOfficialEffects'
 import { EffectChip } from './EffectChip'
 
 interface GalleryPageProps {
@@ -154,6 +155,7 @@ export function GalleryPage({ editorMode, did, onDeleteImage }: GalleryPageProps
   // rather than the gallery's. Closed, the gallery speaks for itself. (Non-JS
   // crawlers get the same from the edge function, which resolves ?image=
   // server-side.)
+  const { names, categories } = useOfficialEffects()
   const pageUrl = window.location.origin + window.location.pathname + window.location.search
   useDocumentMeta(
     openImage
@@ -166,6 +168,7 @@ export function GalleryPage({ editorMode, did, onDeleteImage }: GalleryPageProps
             videoUrl: openImage.videoUrl,
             width: openImage.aspectRatio.width,
             height: openImage.aspectRatio.height,
+            effectNames: names,
             effects: openImage.effects,
           },
           pageUrl
@@ -181,13 +184,13 @@ export function GalleryPage({ editorMode, did, onDeleteImage }: GalleryPageProps
 
   const availableFamilies = useMemo(() => {
     const present = new Set<EffectCategory>()
-    for (const image of images) for (const family of familiesOf(image.effects)) present.add(family)
+    for (const image of images) for (const family of familiesOf(image.effects, categories)) present.add(family)
     return effectFamilies.filter((family) => present.has(family.id))
-  }, [images])
+  }, [images, categories])
 
   const visibleImages = useMemo(
-    () => (activeFamily ? images.filter((i) => familiesOf(i.effects).has(activeFamily)) : images),
-    [images, activeFamily]
+    () => (activeFamily ? images.filter((i) => familiesOf(i.effects, categories).has(activeFamily)) : images),
+    [images, activeFamily, categories]
   )
 
   const setFamily = (id: EffectCategory | null) =>

@@ -1,7 +1,10 @@
 'use client'
 
 import { refreshOfficialEffects, useOfficialEffects } from '@/hooks/useOfficialEffects'
-import { originalKey, pickerKey } from '@/lib/shaders/revisionKeys'
+import { unavailableLabel } from '@/lib/effectLabel'
+import { originalKey } from '@/lib/shaders/revisionKeys'
+import { officialRecipeKey } from '@/lib/shaders/toEffectDefinition'
+import { LUMINFRAME_DID } from '@/effects-contract'
 import { sameEffectDefinition } from '@/lib/shaders/effectKeys'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { EffectKey, EffectRegistry, registeredShaders, ShaderType } from '@/types/shader'
@@ -57,7 +60,7 @@ import {
 } from 'lucide-react'
 import { Card, CardContent } from './ui/card'
 import { motionOf, EffectMotion } from '@/lib/shaders/animation'
-import { blurbOf, effectFamilies } from '@/lib/shaders/catalog'
+import { effectFamilies, familyOf, isEffectCategory } from '@/lib/shaders/catalog'
 import { textMatchesQuery } from '@/lib/shaders/effectSearch'
 import { loadCollapsed, saveCollapsed, toggleCollapsed } from '@/lib/shaders/collapsedFamilies'
 import { Image } from '@/domain/models/Image'
@@ -322,15 +325,7 @@ function CollectionsSectionNote({
   )
 }
 
-/**
- * The one bridge from a string key to displayable effect facts. The builtin
- * branch's guarded cast is what lets shaderIcons/effectBlurbs stay total maps
- * over the closed union; the custom branch reads the same facts off the loaded
- * record entry. An unresolvable key (a recent whose custom-effect record is
- * gone) returns null and its card simply isn't drawn — the picker is where
- * stale keys die, which is what keeps unresolvable keys out of the pipeline
- * downstream.
- */
+/** Resolve presentation from the same record used for rendering. */
 function rowFor(
   key: EffectKey,
   registry: EffectRegistry,
@@ -340,12 +335,9 @@ function rowFor(
 ): EffectRow | null {
   if ((registeredShaders as readonly string[]).includes(originalKey(key))) {
     const type = originalKey(key) as ShaderType
-    // The effect itself comes from the registry — canon-loaded, with the
-    // bundle as fallback. Missing means the library hasn't arrived yet on a
-    // first visit; the tile appears when it lands.
     const effect = registry[key]
     if (!effect) return null
-    return { name: effect.name, blurb: blurbOf(type), icon: shaderIcons[type], motion: motionOf(effect) }
+    return { name: effect.name, blurb: customByKey.get(key)?.description ?? '@luminframe.com', icon: shaderIcons[type], motion: motionOf(effect) }
   }
   const entry = customByKey.get(key)
   if (entry) {
@@ -385,7 +377,13 @@ export function EffectPicker({
   stack,
   source,
 }: EffectPickerProps) {
-  const { refreshFailed } = useOfficialEffects()
+  const { refreshFailed, entries: featured, archive, categories, names,
+    unavailable = [], usingSaved = [], archiveUnavailable } = useOfficialEffects()
+  const recovery = [
+    unavailable.length && 'Unavailable effects — ' + unavailable.map(uri => unavailableLabel(uri, names)).join(', '),
+    usingSaved.length && 'Using saved versions of ' + usingSaved.map(uri => unavailableLabel(uri, names)).join(', '),
+    archiveUnavailable && 'Couldn’t refresh earlier versions',
+  ].filter(Boolean).join('. ')
   // An updated definition cannot replace a layer or its undo state. Keep
   // the existing version for rendering and hide incompatible new selections.
   const available = useMemo(() => Object.fromEntries(
@@ -401,13 +399,18 @@ export function EffectPicker({
   // browsing, shortcuts and search, so an unavailable effect is never a target.
   const { rows, groups } = useMemo(() => {
     const yours = new Set(personal.map(entry => entry.key))
+    const defaults = new Map(featured.map(e => [originalKey(e.key), e.key]))
+    const archived = new Set(archive.map(entry => entry.key))
     const network = networkEffects.entries.filter(entry => {
-      const official = entry.effect.officialKey
-      return !yours.has(entry.key) && !(official && available[official])
+      const key = officialRecipeKey(entry.key) ?? entry.key
+      return !yours.has(entry.key) && !archived.has(key) && !defaults.has(originalKey(key))
     })
-    const entries = [...followed.collections.flatMap(c => c.entries), ...network, ...personal]
-    const customByKey = new Map(entries.map(entry => [entry.key, entry]))
-    const handles = { ...networkEffects.handles, ...followed.handles }
+    const entries = [...followed.collections.flatMap(c => c.entries), ...network, ...personal, ...featured]
+    // The registry selected the definition. Take the blurb from that exact
+    // entry too, regardless of which collections also list the key.
+    const customByKey = new Map(entries.filter(entry => entry.effect === available[entry.key])
+      .map(entry => [entry.key, entry]))
+    const handles = { ...networkEffects.handles, ...followed.handles, [LUMINFRAME_DID]: 'luminframe.com' }
     const rows = new Map<EffectKey, EffectRow>()
     for (const key of Object.keys(available)) {
       const row = rowFor(key, available, customByKey, yours, handles)
@@ -415,33 +418,48 @@ export function EffectPicker({
     }
     const groups: PickerSection[] = []
     const add = (id: string, label: string, keys: readonly EffectKey[]) => {
-      const effects = [...new Set(keys.map(key => pickerKey(key, available)))].filter(key => rows.has(key))
+      const effects = [...new Set(keys)].filter(key => rows.has(key))
       if (effects.length || id === NETWORK_SECTION || id === COLLECTIONS_SECTION) {
         groups.push({ id, label, effects })
       }
     }
-    add('recent', 'Recent', recent)
-    add('yours', 'Yours', [...yours])
-    for (const family of effectFamilies) add(family.id, family.label, family.effects)
+    // Only the curator chooses defaults. Old keys still resolve in projects
+    // and explicit follows, but a recent shortcut leads to today's version.
+    add('recent', 'Recent', recent.map(key => defaults.get(originalKey(key)) ?? key)
+      .filter(key => customByKey.has(key)))
+    add('yours', 'Yours', personal.filter(entry => !entry.previewFamily && !defaults.has(entry.key)).map(entry => entry.key))
+    const keys = [...defaults.values()]
+    add('featured', 'Featured', keys.filter(key => !familyOf(key, categories)))
+    for (const family of effectFamilies) {
+      const preview = personal.filter(entry => entry.previewFamily === family.id)
+      add(family.id, family.label, [
+        ...preview.map(entry => entry.key), ...keys.filter(key => familyOf(key, categories) === family.id),
+      ])
+    }
     for (const c of followed.collections) {
       add(c.uri, c.curatorHandle ? `${c.name} · @${c.curatorHandle}` : c.name, c.entries.map(e => e.key))
     }
     add(NETWORK_SECTION, 'From the network', network.map(e => e.key))
     add(COLLECTIONS_SECTION, 'Collections', [])
     return { rows, groups }
-  }, [available, personal, recent, followed.collections, followed.handles, networkEffects.entries, networkEffects.handles])
+  }, [available, featured, archive, categories, personal, recent, followed.collections, followed.handles, networkEffects.entries, networkEffects.handles])
 
   // A search has one result per effect, even when it belongs to several
   // collections. Prefer exact names over loose matches in the descriptions.
   const sections = useMemo<PickerSection[]>(() => {
     const term = query.trim().toLowerCase()
     if (!term) return groups
+    const family = groups.find(g => isEffectCategory(g.id) && g.label.toLowerCase() === term)
     const matches = new Set<EffectKey>()
     for (const group of groups) {
       if (group.id === 'recent') continue
       for (const key of group.effects) {
         const row = rows.get(key)!
-        if (textMatchesQuery(term, row.name, row.blurb) || group.label.toLowerCase() === term) matches.add(key)
+        if (family) {
+          if (!family.effects.includes(key) && row.name.toLowerCase().includes(term)) matches.add(key)
+        } else if (textMatchesQuery(term, row.name, row.blurb) || group.label.toLowerCase() === term) {
+          matches.add(key)
+        }
       }
     }
     const rank = (key: EffectKey) => {
@@ -449,6 +467,13 @@ export function EffectPicker({
       return name === term ? 0 : name.startsWith(term) ? 1 : name.includes(term) ? 2 : 3
     }
     const effects = [...matches].sort((a, b) => rank(a) - rank(b))
+    if (family) {
+      const count = family.effects.length
+      const label = `${family.label} · ${count} effect${count === 1 ? '' : 's'}`
+      const sections = [{ ...family, label }]
+      if (effects.length) sections.push({ id: 'other-names', label: 'Other matching names', effects })
+      return sections
+    }
     return [{
       id: 'results',
       label: effects.length ? `${effects.length} matching effect${effects.length === 1 ? '' : 's'}` : 'No matching effects',
@@ -570,15 +595,18 @@ export function EffectPicker({
     // chain repeat the same growing-column declaration to pass the height down,
     // so that declaration is named once here.
     <div className={`space-y-3 ${fillColumn}`}>
-      <h3 className="text-sm font-medium text-zinc-400">Effects</h3>
+      <div className="flex items-center justify-between gap-2 text-zinc-400">
+        <h3 className="text-sm font-medium">Effects</h3>
+        <span className="text-xs">{officialStatus === 'idle' ? 'Loading effects…' : 'Curated by @luminframe.com'}</span>
+      </div>
       <Card className={`border-zinc-800/50 bg-zinc-900/20 backdrop-blur-sm ${fillColumn}`}>
         <CardContent className={`lf-catalog space-y-3 p-3 ${fillColumn}`}>
           {changed && (
             <p className="text-xs text-amber-300">This edit keeps an older effect version. Start a new project to use the update.</p>
           )}
           {(officialStatus === 'failed' || refreshFailed) && (
-            <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-2 text-xs text-amber-300">
-              {refreshFailed ? 'Using the saved library. Couldn’t refresh effects.' : 'Couldn’t load the full effect library.'}{' '}
+            <p className="max-h-28 overflow-auto break-words rounded-lg border border-amber-500/30 bg-amber-500/10 p-2 text-xs text-amber-300" role="alert">
+              {recovery ? recovery + '.' : refreshFailed ? 'Using the saved library. Couldn’t refresh effects.' : 'Couldn’t load the full effect library.'}{' '}
               <button type="button" className="underline" onClick={refreshOfficialEffects}>Retry</button>
             </p>
           )}
@@ -644,7 +672,7 @@ export function EffectPicker({
               onScroll={measureMoreBelow}
               className="lf-choices max-h-[420px] space-y-3 overflow-y-auto pr-1 md:max-h-none md:min-h-0 md:flex-1"
             >
-              {sections.map((family) => {
+              {sections.map((family, sectionIndex) => {
                 const isCollapsed = !isSearching && collapsed.includes(family.id)
                 return (
                   <div
@@ -653,7 +681,7 @@ export function EffectPicker({
                     className="scroll-mt-14 space-y-1 md:scroll-mt-1"
                   >
                     {isSearching ? (
-                      <p role="status" className="py-1 text-xs text-zinc-400">{family.label}</p>
+                      <p role={sectionIndex === 0 ? 'status' : undefined} className="py-1 text-xs text-zinc-400">{family.label}</p>
                     ) : (
                       <button
                         type="button"
@@ -717,7 +745,7 @@ export function EffectPicker({
                         })}
                       </div>
                     )}
-                    {!isCollapsed && (family.id === NETWORK_SECTION || isSearching) && (
+                    {!isCollapsed && (family.id === NETWORK_SECTION || (isSearching && sectionIndex === sections.length - 1)) && (
                       <NetworkSectionNote
                         state={networkEffects}
                         hasEffects={!!family.effects.length}

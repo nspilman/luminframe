@@ -74,7 +74,6 @@ export type ShaderInputDefinition =
 export interface ShaderEffect {
   /** Catalog and presentation metadata. Neither is part of a saved shader contract. */
   officialKey?: ShaderType
-  preferredKey?: string
   /** Stable numeric parameter key preferred for new sound connections. */
   soundTarget?: string;
   name: string;
@@ -95,6 +94,8 @@ export interface ShaderEffect {
    * `time` in the body ⇒ the effect animates.
    */
   animatedBy?: string;
+  /** Export timing hint for the animation gate. Does not change shader pixels. */
+  loopRate?: 'cyclesPerMinute';
 }
 
 export const registeredShaders = [

@@ -23,6 +23,7 @@ export interface StoredDraft {
   description?: string
   params: EffectParamDef[]
   body: string
+  opacityPercent?: number
   animatedBy?: string
   updatedAt: string
 }
@@ -35,6 +36,7 @@ export function defFromDraft(draft: StoredDraft): EffectDefinition {
     env: minimalEnvFor(draft.params),
     params: draft.params,
     body: draft.body,
+    ...(draft.opacityPercent !== undefined ? { opacityPercent: draft.opacityPercent } : {}),
     ...(draft.animatedBy ? { animatedBy: draft.animatedBy } : {}),
   }
 }
@@ -125,6 +127,7 @@ export function saveDraft(draft: StoredDraft, expected?: StoredDraft | null): bo
   if (!draft.slug || drafts.some((d) => d.slug === draft.slug && (d.id ?? d.slug) !== id)) return false
   const changed = previous && (
     previous.body !== draft.body ||
+    previous.opacityPercent !== draft.opacityPercent ||
     previous.animatedBy !== draft.animatedBy ||
     JSON.stringify(previous.params) !== JSON.stringify(draft.params)
   )

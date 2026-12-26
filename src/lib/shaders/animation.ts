@@ -15,6 +15,10 @@ export function passIsAnimated(
   effect: Pick<ShaderEffect, 'getBody' | 'animatedBy' | 'defaultValues'>,
   params: ShaderInputVars
 ): boolean {
+  // The host blends every effect with its input. Zero strength therefore
+  // contributes no motion, even for a feedback shader. Live sound routes
+  // drive their own preview loop independently of these resting values.
+  if ((params.opacity ?? effect.defaultValues.opacity) === 0) return false
   const body = effect.getBody()
   // Feedback is checked before the gate on purpose: a feedback effect
   // accumulates state across frames no matter what its parameters read, so
@@ -41,15 +45,41 @@ export function motionOf(
 ): EffectMotion {
   if (passIsAnimated(effect, {})) return 'animated'
   if (effect.animatedBy && /\btime\b/.test(effect.getBody())) return 'gated'
+  if (effect.defaultValues.opacity === 0 && passIsAnimated(effect, { opacity: 1 })) return 'gated'
   return 'still'
+}
+
+type MotionPass = {
+  effect: Pick<ShaderEffect, 'getBody' | 'animatedBy' | 'defaultValues' | 'loopRate'>
+  params: ShaderInputVars
 }
 
 /** Whether any pass in a chain animates — the chain moves if any layer does. */
 export function chainIsAnimated(
-  passes: ReadonlyArray<{
-    effect: Pick<ShaderEffect, 'getBody' | 'animatedBy' | 'defaultValues'>
-    params: ShaderInputVars
-  }>
+  passes: readonly MotionPass[]
 ): boolean {
   return passes.some((p) => passIsAnimated(p.effect, p.params))
+}
+
+/**
+ * Honor the authored rate on any account's shader. For layered loops use
+ * the shortest shared cycle that fits the capture budget, otherwise align
+ * the slowest loop. Free-running effects have no promised repeat point.
+ */
+export function chainLoopSeconds(passes: readonly MotionPass[]): number | undefined {
+  const periods: number[] = []
+  for (const { effect, params } of passes) {
+    const gate = effect.animatedBy
+    if (effect.loopRate !== 'cyclesPerMinute' || !gate || !passIsAnimated(effect, params)) continue
+    const rate = Number(params[gate] ?? effect.defaultValues[gate])
+    // Bound the requested duration of untrusted records to 1–60 seconds.
+    if (Math.abs(rate) >= 1 && Math.abs(rate) <= 60) periods.push(60 / Math.abs(rate))
+  }
+  if (!periods.length) return undefined
+  const longest = Math.max(...periods)
+  const limit = 60
+  for (let seconds = longest; seconds <= limit; seconds += longest) {
+    if (periods.every(p => Math.abs(seconds / p - Math.round(seconds / p)) < 1e-6)) return seconds
+  }
+  return longest
 }

@@ -65,8 +65,8 @@ This branch is a local integration, not a deployment to luminframe.com.
 
 ## Features
 
-- ✨ **16 real-time shader effects** — organized into families (Tone, Color, Soften,
-  Distort, Stylize, Composite) with live per-effect thumbnails of your own image.
+- ✨ **Account-curated shader effects** — organized into Tone, Color, Focus, Distort,
+  Optics, Stylize, Light, Texture, Composite and Time with live thumbnails of your image.
 - 🎚️ **Stackable, reorderable edits** — apply effects into a pipeline; undo/redo,
   reorder, and hold-to-compare against the original.
 - 🎛️ **Generated controls** — each effect's parameters render their own controls
@@ -133,24 +133,57 @@ src/
 │   └── atproto/         #   OAuth client + scopes
 ├── parameters/          # Parameter-control registry + renderers
 ├── lib/                 # Pure helpers
-│   └── shaders/         #   effect library (16 effects) + curated catalog
+│   └── shaders/         #   effect hydration and recipe compatibility
 ├── hooks/               # useRenderingEngine, useImageLoader, usePublish, …
 ├── ClientApp/           # App shell: ClientApp, useShaderEditor, EditorSidebar
 └── components/          # Presentational components + RenderCanvas
 ```
 
-## Adding a New Shader Effect
+## Publishing and featuring effects
 
-1. Create `src/lib/shaders/effects/<name>.ts` using the builder.
-2. Register it in `src/lib/shaders/index.ts`.
-3. Add its key to `registeredShaders` in `src/types/shader.ts`.
-4. Place it in a family and give it a blurb in `src/lib/shaders/catalog.ts`.
-   **A keystone test enforces this** — an effect missing from the catalog fails CI.
-5. Add a fallback glyph in `src/components/effect-picker.tsx`.
+The editor reads the featured collection from `@luminframe.com` on startup. It caches the last working library for offline use. Loading other authors and browsing their collections remain optional.
 
-The parameter controls are generated automatically from the effect's declaration.
-See [ARCHITECTURE.md §24](./ARCHITECTURE.md) for this and the other recipes (adding a
-parameter type, adding a publish target).
+1. Publish a new effect in Shader Editor while signed in as the intended author, or run `npm run publish:effect -- effects/<directory>`. Choose a fresh slug for a changed shader so old recipes stay reproducible.
+2. For effects owned by `@luminframe.com`, run `npm run effects:feature -- --family Texture <slug>` as the curator. Choose Tone, Color, Focus, Distort, Optics, Stylize, Light, Texture, Composite or Time. Passing an already featured slug changes its family in place. The collection may also reference another author's URI while preserving their authorship.
+3. Reload the editor. The assigned family applies to browsing, search, gallery filters and effect links. New effects without a recognized family remain discoverable under Featured.
+
+During development, append `?localEffects=1` to the editor URL to preview files from `effects/` under Yours. Saved local keys still resolve in development with this option off. Production excludes the authoring files.
+
+CLI writes use `ATP_IDENTIFIER` and `ATP_APP_PASSWORD` from the shell environment. Keep credentials out of source files, commands and the browser build.
+
+### Previewing and publishing the 17 essentials
+
+Open the development editor with `?localEffects=preview` to try the proposed additions alongside the account library. Local layers use `local://` keys. Use the published versions when sharing a recipe.
+
+| Family | Additions | When to use them |
+| --- | --- | --- |
+| Tone | Exposure & Contrast, Shadows & Highlights, Levels | Adjust the whole image, target tonal regions, or set black, midtone and white points. |
+| Color | Saturation, White Balance, Hue Shift | Adjust all colors, correct casts or rotate hues. Vibrance favors muted colors. |
+| Focus | Motion Blur, Denoise | Add directional streaks or smooth small variations while keeping edges. |
+| Distort | Bulge & Pinch, Mirror | Reshape a region or reflect one side of the image across a seam. |
+| Optics | Zoom Blur | Streak detail toward a focal point without animating the frame. |
+| Stylize | Negative, Emboss | Invert colors or give edges a raised appearance. |
+| Light | Spotlight | Place a colored light with a soft edge. |
+| Texture | Film Dust | Add repeatable flecks and scratches. |
+| Composite | Chroma Key | Replace a selected color with a second image. Shared recipes omit the background image. |
+| Time | Slow Zoom | Loop a push in and out around an anchor. The default export loops over ten seconds. Set speed or Overall Strength to zero for a still. |
+
+1. Run `npm run effects:expand` for a read-only comparison with the account. Review the list in `effects/essentials.json` and the planned counts.
+2. Run `npm run effects:expand -- --stage` to create the missing public records. The featured list stays unchanged. Repeat the check and expect zero missing records.
+3. With the category-aware client deployed, run `npm run effects:expand -- --activate` to feature the new records. Check again for zero pending changes. New items lead each family and existing items keep their relative order.
+
+The first activation adds `essentials-v1` to `installedPacks` on the featured collection. Later runs preserve effects that the curator removed, reordered or recategorized. A collection without that marker is treated as a first installation.
+
+This sequence is independent of the revision migration. Both use the verified account and a repository version check. A conflicting definition stops the operation.
+
+### Moving the 14 previously bundled revisions
+
+1. Run `npm run effects:migrate` for a public, read-only check. It verifies ownership, original CIDs, featured membership and any existing revision definitions.
+2. Run `npm run effects:migrate -- --stage` to create missing versioned records under the official DID. This leaves the current picker and all original records intact.
+3. Deploy the account-backed client before switching the list. Confirm the staged keys resolve for saved projects. While staged, new layers follow the original featured list.
+4. Run `npm run effects:migrate -- --activate` to change the 14 references in place. The update fills in missing categories for known effects and preserves curator choices, order, descriptions and other authors. Refresh older tabs. Run the read-only check again and expect zero pending changes.
+
+Each write checks the repository revision. If the account changes during a run, check the new state before retrying. Keep both generations published for replay.
 
 ## Testing
 

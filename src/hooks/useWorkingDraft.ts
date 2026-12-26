@@ -196,6 +196,7 @@ export function useWorkingDraft(onEdit: () => void, onSwitch: () => void) {
         ...(def.description ? { description: def.description } : {}),
         params: def.params,
         body: def.body,
+        ...(def.opacityPercent !== undefined ? { opacityPercent: def.opacityPercent } : {}),
         ...(def.animatedBy ? { animatedBy: def.animatedBy } : {}),
         updatedAt: new Date().toISOString(),
       }

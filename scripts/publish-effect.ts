@@ -56,6 +56,7 @@ const record = buildEffectRecord(
     env: minimalEnvFor(meta.params ?? []),
     params: meta.params ?? [],
     body,
+    opacityPercent: meta.opacityPercent,
     animatedBy: meta.animatedBy,
   },
   new Date().toISOString()

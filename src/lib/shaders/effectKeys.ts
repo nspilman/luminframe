@@ -9,6 +9,7 @@ export function effectDefinitionJson(effect: ShaderEffect): string {
   return orderedJson({
     body: effect.getBody(),
     animatedBy: effect.animatedBy,
+    loopRate: effect.loopRate,
     soundTarget: effect.soundTarget,
     declarations: effect.declarationVars,
     inputs: effect.inputs,

@@ -59,12 +59,19 @@ export function useGalleryLinks(
       if ('error' in result) return notify(result.error)
       const { image, parent, look } = result
       if (look) {
-        const reasons = []
-        if (look.missing.length) reasons.push('Unavailable steps: ' + look.missing.join(', ') + '. Use the remaining steps?')
-        if (editor.selectedShader) reasons.push('Replace this preview and the applied stack with the gallery look?')
-        if (reasons.length && !window.confirm(reasons.join(' '))) {
-          image?.dispose()
-          return
+        const warnings = []
+        if (look.missing.length) warnings.push('These steps will be skipped — ' + look.missing.join(', ') + '.')
+        if (look.imageNeeds.length) {
+          warnings.push('This look needs your own images. Empty inputs appear black until you fill them.')
+          warnings.push(...look.imageNeeds)
+        }
+        if (warnings.length || editor.selectedShader) {
+          const subject = editor.selectedShader ? 'your preview and applied effects' : 'your effects'
+          const action = image ? 'Replace your photo and ' + subject : 'Replace ' + subject
+          if (!window.confirm([action + ' with this look?', ...warnings].join('\n'))) {
+            image?.dispose()
+            return
+          }
         }
       }
       if (image) editor.applyRemix(image, parent, look?.steps)

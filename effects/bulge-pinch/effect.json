@@ -1,0 +1,46 @@
+{
+  "slug": "bulge-pinch",
+  "name": "Bulge & Pinch",
+  "description": "Expand or squeeze a circular area around a point",
+  "params": [
+    {
+      "type": "range",
+      "name": "amount",
+      "label": "Pinch (−) or Bulge (+)",
+      "default": 0.6,
+      "min": -1,
+      "max": 1,
+      "step": 0.01
+    },
+    {
+      "type": "range",
+      "name": "radius",
+      "label": "Radius (%)",
+      "default": 45,
+      "min": 1,
+      "max": 100,
+      "step": 1
+    },
+    {
+      "type": "vec2",
+      "name": "center",
+      "label": "Center",
+      "default": [
+        0.5,
+        0.5
+      ],
+      "min": [
+        0,
+        0
+      ],
+      "max": [
+        1,
+        1
+      ],
+      "step": [
+        0.01,
+        0.01
+      ]
+    }
+  ]
+}

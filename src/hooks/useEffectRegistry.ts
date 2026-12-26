@@ -1,4 +1,3 @@
-import { revisedEntries } from '@/lib/shaders/revisions'
 import { useEffect, useMemo, useSyncExternalStore } from 'react'
 import { ApplicationContext } from '@/application/ApplicationContext'
 import { EffectRegistry } from '@/types/shader'
@@ -58,22 +57,31 @@ export interface EffectRegistryState {
 
 export function useEffectRegistry(did: string | null): EffectRegistryState {
   const { status, entries: published, skipped: publishedSkipped, refresh: refreshPublished } = useCustomEffects(did)
-  const { entries: local, ready: localReady } = useLocalEffects()
+  const { entries: local, previewCategories, ready: localReady } = useLocalEffects()
   const drafts = useDraftEffects()
 
-  const custom = useMemo(() => [...local, ...drafts, ...published], [local, drafts, published])
+  // Development files still resolve in saved local projects. Only show
+  // them alongside an author's drafts when explicitly previewing sources.
+  const mode = new URLSearchParams(window.location.search).get('localEffects')
+  const custom = useMemo(() => {
+    const personal = [...drafts, ...published]
+    if (mode === '1') return [...local, ...personal]
+    if (mode !== 'preview' || !previewCategories) return personal
+    const byKey = new Map(local.map(entry => [entry.key, entry]))
+    const preview = []
+    for (const [key, previewFamily] of previewCategories) {
+      const entry = byKey.get(key)
+      if (entry) preview.push({ ...entry, previewFamily })
+    }
+    return [...preview, ...personal]
+  }, [mode, local, previewCategories, drafts, published])
   const foreign = useForeignEffects()
   const network = useNetworkEffects()
   const official = useOfficialEffects()
   const followed = useFollowedCollections()
 
-  // Network effects join the registry — applying one has to resolve its key like
-  // any other — but not `custom`, which stays the user's own. Official (canon)
-  // comes first so every later source wins over it, then followed collections
-  // (other curators' lenses), then foreign/network, then `custom` last so your
-  // version of a key beats every copy that came in from the network. Official
-  // entries carry short keys — the recipe wire format — so canon is the
-  // library, not a layer over one.
+  // Discovery fills gaps. A second copy of a featured record must never
+  // replace the revision selected by the curator's library refresh.
   const followedEntries = useMemo(
     () => followed.collections.flatMap((c) => c.entries),
     [followed.collections]
@@ -81,9 +89,12 @@ export function useEffectRegistry(did: string | null): EffectRegistryState {
   const catalog = useMemo(
     () =>
       Object.fromEntries(
-        [...official.entries, ...followedEntries, ...foreign, ...network.entries, ...custom, ...revisedEntries()].map((e) => [e.key, e.effect])
+        [
+          ...foreign, ...network.entries, ...followedEntries, ...local, ...drafts, ...published,
+          ...official.archive, ...official.entries,
+        ].map((e) => [e.key, e.effect])
       ),
-    [custom, foreign, network.entries, official.entries, followedEntries]
+    [local, drafts, published, foreign, network.entries, official.archive, official.entries, followedEntries]
   )
 
   const context = ApplicationContext.getInstance()

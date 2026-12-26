@@ -1,5 +1,8 @@
-import { revisedEntries } from '../../src/lib/shaders/revisions'
-import { reviewed } from '../../src/lib/shaders/revisionKeys'
+import { checkEssentials } from './essentials'
+import { localEffectRecords } from '../../src/lib/shaders/localEffects'
+import { versionedAliases } from '../../src/lib/shaders/revisionKeys'
+import { slugForEffectKey } from '../../src/lib/shaders/toEffectDefinition'
+import { buildCustomEffectEntries } from '../../src/hooks/useCustomEffects'
 import { ThreeJSRenderingAdapter } from '../../src/infrastructure/adapters/ThreeJSRenderingAdapter'
 import { Image as SourceImage } from '../../src/domain/models/Image'
 import { Dimensions } from '../../src/domain/value-objects/Dimensions'
@@ -16,8 +19,12 @@ document.querySelector<HTMLButtonElement>('#run')!.onclick = async () => {
   canvas.width = canvas.height = 96
   const renderer = new ThreeJSRenderingAdapter(canvas)
   try {
-    const effects = new Map(revisedEntries().map(entry => [entry.key, entry.effect]))
-    check(effects.size === Object.keys(reviewed).length, 'All revisions compile on WebGL2')
+    const entries = versionedAliases.flatMap(key => {
+      const record = localEffectRecords.find(r => r.uri === 'local://' + slugForEffectKey(key))!
+      return buildCustomEffectEntries([{ ...record, uri: key + 'V2' }]).entries
+    })
+    const effects = new Map(entries.map(entry => [entry.key, entry.effect]))
+    check(effects.size === versionedAliases.length, 'All revisions compile on WebGL2')
     renderer.updateDimensions(new Dimensions(96, 96))
     const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96"><rect width="96" height="96" fill="#808080"/></svg>'
     const source = await SourceImage.fromUrl('data:image/svg+xml,' + encodeURIComponent(svg))
@@ -49,6 +56,7 @@ document.querySelector<HTMLButtonElement>('#run')!.onclick = async () => {
       await sample(key, { speed: 0 })
       check(!renderer.isAnimated(), key + ' at speed zero exports a still')
     }
+    await checkEssentials(renderer, source, check)
     result.textContent += 'Complete'
   } catch (error) {
     result.textContent += 'FAIL ' + String(error)

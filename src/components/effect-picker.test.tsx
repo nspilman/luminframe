@@ -1,11 +1,12 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { EffectPicker } from './effect-picker'
 import type { CustomEffectEntry } from '@/hooks/useCustomEffects'
+import { useOfficialEffects } from '@/hooks/useOfficialEffects'
 import { useFollowedCollections } from '@/hooks/useFollowedCollections'
 import { STORAGE_KEY } from '@/lib/shaders/collapsedFamilies'
 import type { ShaderEffect } from '@/types/shader'
 
-jest.mock('@/hooks/useOfficialEffects', () => ({ useOfficialEffects: () => ({ refreshFailed: false }) }))
+jest.mock('@/hooks/useOfficialEffects', () => ({ useOfficialEffects: jest.fn() }))
 jest.mock('@/hooks/useFollowedCollections', () => ({ useFollowedCollections: jest.fn() }))
 jest.mock('@/hooks/useNetworkCollections', () => ({
   useNetworkCollections: () => ({ status: 'idle', collections: [] }),
@@ -16,6 +17,10 @@ const effect = (name: string, body = ''): ShaderEffect => ({
   name, getBody: () => body, inputs: {}, defaultValues: {}, declarationVars: {},
 })
 const catalog = { exposure: effect('Exposure'), filmGrain: effect('Film Grain'), echo: effect('Echo') }
+function showFeatured(registry: Record<string, ShaderEffect>) {
+  const entries = Object.entries(registry).map(([key, effect]) => ({ key, effect } as CustomEffectEntry))
+  jest.mocked(useOfficialEffects).mockReturnValue({ status: 'loaded', entries, archive: [], names: {} })
+}
 const author = 'did:plc:author'
 const remote = {
   key: `at://${author}/com.luminframe.effect/frost`, effect: effect('Frost'),
@@ -31,6 +36,7 @@ const enter = () => fireEvent.keyDown(search(), { key: 'Enter' })
 const scrollIntoView = HTMLElement.prototype.scrollIntoView
 beforeEach(() => {
   jest.clearAllMocks()
+  showFeatured(catalog)
   jest.mocked(useFollowedCollections).mockReturnValue({ followedUris: [], collections: [], handles: {}, failed: [] })
   HTMLElement.prototype.scrollIntoView = jest.fn()
   localStorage.removeItem(STORAGE_KEY)
@@ -137,9 +143,10 @@ it('returns to the chosen row when applying adds a duplicate to Recent', () => {
   expect(chosen).toHaveFocus()
 })
 
-it('offers only the reviewed revision across family, recents and search, and falls back if unavailable', () => {
-  const original = { ...effect('Gaussian Blur'), preferredKey: 'gaussianBlurV2' }
+it('follows the curated version across family, recents and search even with both versions loaded', () => {
+  const original = effect('Gaussian Blur')
   const current = { gaussianBlur: original, gaussianBlurV2: effect('Gaussian Blur', 'normalized') }
+  showFeatured({ gaussianBlurV2: current.gaussianBlurV2 })
   const view = render(<EffectPicker {...props} catalog={current} registry={current}
     recentShaders={['gaussianBlur', 'gaussianBlurV2']} />)
   const buttons = screen.getAllByRole('button', { name: /Gaussian Blur/ })
@@ -149,7 +156,105 @@ it('offers only the reviewed revision across family, recents and search, and fal
   expect(screen.getAllByRole('button', { name: /Gaussian Blur/ })).toHaveLength(1)
   enter()
   expect(props.onShaderSelect).toHaveBeenCalledWith('gaussianBlurV2')
-  const old = { gaussianBlur: original }
-  view.rerender(<EffectPicker {...props} catalog={old} registry={old} />)
+  showFeatured({ gaussianBlur: original })
+  view.rerender(<EffectPicker {...props} catalog={current} registry={current} />)
   expect(screen.getByRole('button', { name: /Gaussian Blur/ })).toHaveAttribute('data-effect-key', 'gaussianBlur')
+})
+
+it('shows a newly curated URI immediately and hides archived effects even in Recent', () => {
+  showFeatured({ [remote.key]: remote.effect })
+  const all = { ...catalog, [remote.key]: remote.effect }
+  render(<EffectPicker {...props} catalog={all} registry={all} recentShaders={['exposure']}
+    networkEffects={{ ...props.networkEffects, status: 'loaded', entries: [remote] }} />)
+  expect(screen.queryByText('Exposure')).toBeNull()
+  expect(screen.getAllByText('Frost')).toHaveLength(1)
+  expect(screen.getByText(author)).toBeVisible()
+  type('frost')
+  enter()
+  expect(props.onShaderSelect).toHaveBeenCalledWith(remote.key)
+})
+
+it('uses the live record description in search and drops families that have no matches', () => {
+  const entries = [{ key: 'exposure', effect: catalog.exposure, description: 'Moonlit evenings' } as CustomEffectEntry]
+  jest.mocked(useOfficialEffects).mockReturnValue({ status: 'loaded', entries, archive: [], names: {} })
+  render(<EffectPicker {...props} />)
+  expect(screen.queryByRole('option', { name: 'Texture' })).toBeNull()
+  type('moonlit')
+  expect(screen.getByRole('button', { name: /Exposure Moonlit evenings/ })).toBeVisible()
+  type('contrast')
+  expect(screen.getByRole('status')).toHaveTextContent('No matching effects')
+})
+
+it('places a new featured effect under its assigned family, once, and finds it by family name', () => {
+  jest.mocked(useOfficialEffects).mockReturnValue({
+    status: 'loaded', entries: [remote], archive: [], names: {}, categories: new Map([[remote.key, 'texture']]),
+  })
+  const all = { [remote.key]: remote.effect }
+  render(<EffectPicker {...props} catalog={all} registry={all} />)
+  expect(screen.queryByRole('option', { name: 'Featured' })).toBeNull()
+  expect(screen.getByRole('option', { name: 'Texture' })).toBeVisible()
+  expect(screen.getAllByText('Frost')).toHaveLength(1)
+  type('texture')
+  expect(screen.getByRole('status')).toHaveTextContent('Texture · 1 effect')
+  enter()
+  expect(props.onShaderSelect).toHaveBeenCalledWith(remote.key)
+})
+
+it('puts the exact family first, separates related names and skips stray fuzzy matches', () => {
+  const all = { ...catalog, splitTone: effect('Split Tone'), lightThresholdSwap: effect('Tone Swap') }
+  showFeatured(all)
+  const draft = { ...remote, key: 'draft://frost', description: 'Tone' }
+  const registry = { ...all, [draft.key]: draft.effect }
+  render(<EffectPicker {...props} catalog={registry} registry={registry} customEffects={[draft]} />)
+  type('tone')
+  expect(screen.getByRole('status')).toHaveTextContent('Tone · 1 effect')
+  expect(screen.getByText('Other matching names')).toBeVisible()
+  expect(screen.getByText('Split Tone')).toBeVisible()
+  expect(screen.getByText('Tone Swap')).toBeVisible()
+  expect(screen.queryByText('Frost')).toBeNull()
+  expect(screen.getAllByRole('button', { name: /Load effects published/ })).toHaveLength(1)
+  enter()
+  expect(props.onShaderSelect).toHaveBeenCalledWith('exposure')
+})
+
+it('browses a local preview in its planned category without duplicating it under Yours', () => {
+  const preview = { ...remote, key: 'local://frost', previewFamily: 'color' as const }
+  const all = { [preview.key]: preview.effect }
+  render(<EffectPicker {...props} catalog={all} registry={all} customEffects={[preview]} />)
+  expect(screen.queryByRole('option', { name: 'Yours' })).toBeNull()
+  expect(screen.getAllByText('Frost')).toHaveLength(1)
+  type('color')
+  expect(screen.getByRole('status')).toHaveTextContent('Color · 1 effect')
+  enter()
+  expect(props.onShaderSelect).toHaveBeenCalledWith(preview.key)
+})
+
+it('shows only the selected definition’s description when the same URI arrives twice', () => {
+  const other = { ...remote, effect: effect('Older Frost'), description: 'Obsolete' }
+  const all = { [remote.key]: remote.effect }
+  jest.mocked(useOfficialEffects).mockReturnValue({
+    status: 'loaded', entries: [{ ...remote, description: 'Crystalline' }], archive: [], names: {},
+  })
+  render(<EffectPicker {...props} catalog={all} registry={all} customEffects={[other]}
+    networkEffects={{ ...props.networkEffects, status: 'loaded', entries: [other] }} />)
+  expect(screen.getAllByText('Frost')).toHaveLength(1)
+  type('obsolete')
+  expect(screen.getByRole('status')).toHaveTextContent('No matching effects')
+  type('crystalline')
+  enter()
+  expect(props.onShaderSelect).toHaveBeenCalledWith(remote.key)
+})
+
+it('identifies missing effects and keeps working effects searchable during recovery', () => {
+  const uri = 'at://did:plc:5mo4amsmatgfmzpeqqsuetot/com.luminframe.effect/slow-zoom'
+  jest.mocked(useOfficialEffects).mockReturnValue({
+    status: 'failed', refreshFailed: true, entries: [remote], archive: [], names: {}, unavailable: [uri],
+  })
+  const all = { [remote.key]: remote.effect }
+  render(<EffectPicker {...props} catalog={all} registry={all} officialStatus="failed" />)
+  expect(screen.getByRole('alert')).toHaveTextContent('Slow Zoom')
+  expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled()
+  type('Frost')
+  enter()
+  expect(props.onShaderSelect).toHaveBeenCalledWith(remote.key)
 })

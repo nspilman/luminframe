@@ -18,7 +18,7 @@ const original = global.fetch
 afterEach(() => { global.fetch = original; localStorage.clear() })
 
 it('keeps the last good library through network failure and incomplete validation, then recovers', async () => {
-  const saved = JSON.stringify({ records: [cached] })
+  const saved = JSON.stringify({ records: [cached], categories: [{ effect: cached.uri, family: 'texture' }] })
   localStorage.setItem(OFFICIAL_SNAPSHOT_KEY, saved)
   const fetch = jest.fn()
     .mockRejectedValueOnce(new Error('offline'))
@@ -26,6 +26,7 @@ it('keeps the last good library through network failure and incomplete validatio
     .mockResolvedValueOnce(collection([cached.uri]))
     .mockResolvedValueOnce(response({ records: [{ ...cached, value: {} }] }))
     .mockResolvedValueOnce(collection([]))
+    .mockResolvedValueOnce(response({ records: [cached] }))
   global.fetch = fetch
   const { result } = renderHook(() => useOfficialEffects())
   await act(async () => {})
@@ -33,6 +34,9 @@ it('keeps the last good library through network failure and incomplete validatio
   expect(result.current.refreshFailed).toBe(true)
   expect(result.current.status).toBe('snapshot')
   expect(result.current.entries[0].key).toBe('glitch')
+  expect(result.current.names[cached.uri]).toBe('Glitch')
+  expect(result.current.names.glitch).toBe('Glitch')
+  expect(result.current.categories?.get('glitch')).toBe('texture')
   expect(localStorage.getItem(OFFICIAL_SNAPSHOT_KEY)).toBe(saved)
   await act(async () => { window.dispatchEvent(new Event('online')) })
   expect(fetch).toHaveBeenCalledTimes(4)
@@ -41,5 +45,5 @@ it('keeps the last good library through network failure and incomplete validatio
   await act(async () => refreshOfficialEffects())
   await waitFor(() => expect(result.current.status).toBe('loaded'))
   expect(result.current.entries).toEqual([])
-  expect(localStorage.getItem(OFFICIAL_SNAPSHOT_KEY)).toBe(JSON.stringify({ records: [] }))
+  expect(localStorage.getItem(OFFICIAL_SNAPSHOT_KEY)).toBe(JSON.stringify({ records: [], archive: [cached] }))
 })

@@ -1,0 +1,16 @@
+{
+  "slug": "saturation",
+  "name": "Saturation",
+  "description": "Reduce all colors to gray or boost their intensity",
+  "params": [
+    {
+      "type": "range",
+      "name": "saturation",
+      "label": "Saturation (%)",
+      "default": 25,
+      "min": -100,
+      "max": 100,
+      "step": 1
+    }
+  ]
+}

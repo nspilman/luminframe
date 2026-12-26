@@ -155,6 +155,15 @@ describe('parseEffectRecord', () => {
     )
   })
 
+  it('preserves a declared cycle rate only on its motion gate', () => {
+    const speed = { ...validDef.params[0], loopRate: 'cyclesPerMinute' }
+    const params = JSON.stringify([speed])
+    const result = parseEffectRecord(wire({ animatedBy: speed.name, params }))
+    expect(result).toMatchObject({ ok: true, def: { params: [speed] } })
+    expect(errorsOf({ params })).toContain('loopRate must be on the animatedBy range param')
+    expect(errorsOf({ params: JSON.stringify([{ ...speed, loopRate: 0 }]) }).join()).toContain('loopRate')
+  })
+
   it('animatedBy naming an undeclared param → animatedBy error', () => {
     expect(errorsOf({ animatedBy: 'ghost' })).toContain('animatedBy: must name a declared range param')
   })
@@ -316,4 +325,13 @@ describe('sameDefinition', () => {
   it('a changed body → different', () => {
     expect(sameDefinition(validDef, { ...validDef, body: 'void main() { gl_FragColor = vec4(0.0); }' })).toBe(false)
   })
+})
+
+it.each([0, 30, 100])('preserves a starting opacity of %i percent', opacityPercent => {
+  const def = { ...validDef, opacityPercent }
+  expect(parseEffectRecord(buildEffectRecord(def, '2026-12-26T00:00:00Z'))).toEqual({ ok: true, def })
+})
+
+it.each([-1, 101, .5, '30', null])('rejects invalid opacity %p', opacityPercent => {
+  expect(errorsOf({ opacityPercent }).join(' ')).toContain('opacityPercent')
 })
