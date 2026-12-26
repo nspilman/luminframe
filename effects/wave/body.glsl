@@ -4,5 +4,5 @@ void main() {
   vec2 uv = vUv;
   uv.x += amplitude * sin(frequency * uv.y + time * speed);
 
-  gl_FragColor = vec4(texture2D(imageTexture, uv).rgb, 1.0);
+  gl_FragColor = texture2D(imageTexture, uv);
 }

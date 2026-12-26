@@ -1,8 +1,8 @@
+import { reviewed } from '@/lib/shaders/revisionKeys'
+import { revisedEntries } from '@/lib/shaders/revisions'
 import { useEffect, useMemo, useSyncExternalStore } from 'react'
-import { LUMINFRAME_DID } from '@/effects-contract'
 import { fetchFeaturedEffectRecords, RawEffectRecord } from '@/infrastructure/atproto/effectRecords'
-import { slugForEffectKey } from '@/lib/shaders/toEffectDefinition'
-import { registeredShaders, ShaderType } from '@/types/shader'
+import { officialType } from '@/lib/shaders/toEffectDefinition'
 import { buildCustomEffectEntries, CustomEffectEntry } from './useCustomEffects'
 
 /**
@@ -39,11 +39,6 @@ export interface OfficialEffectsState {
   entries: CustomEffectEntry[]
 }
 
-/** slug → short key, over the known key list (the inverse of slugForEffectKey). */
-const keyBySlug = new Map<string, ShaderType>(
-  registeredShaders.map((key) => [slugForEffectKey(key), key])
-)
-
 /**
  * Re-key canon entries to the recipe wire format where the slug is known.
  * Only luminframe.com's own records qualify — a featured community effect
@@ -52,10 +47,11 @@ const keyBySlug = new Map<string, ShaderType>(
  */
 export function rekeyOfficialEntries(entries: CustomEffectEntry[]): CustomEffectEntry[] {
   return entries.map((entry) => {
-    if (!entry.key.startsWith(`at://${LUMINFRAME_DID}/`)) return entry
-    const slug = entry.key.split('/').pop() ?? ''
-    const short = keyBySlug.get(slug)
-    return short ? { ...entry, key: short } : entry
+    const short = officialType(entry.key)
+    if (!short) return entry
+    const preferredKey = Object.hasOwn(reviewed, short) && reviewed[short as keyof typeof reviewed] === entry.cid
+      ? short + 'V2' : undefined
+    return { ...entry, key: short, effect: { ...entry.effect, officialKey: short, preferredKey } }
   })
 }
 
@@ -148,7 +144,7 @@ export function useOfficialEffects(): OfficialEffectsState {
 export function useOfficialEffectNames(): Record<string, string> {
   const { entries } = useOfficialEffects()
   return useMemo(
-    () => Object.fromEntries(entries.map((e) => [e.key, e.effect.name])),
+    () => Object.fromEntries([...entries, ...revisedEntries()].map((e) => [e.key, e.effect.name])),
     [entries]
   )
 }

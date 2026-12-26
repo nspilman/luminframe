@@ -1,3 +1,6 @@
+import { EFFECT_COLLECTION, LUMINFRAME_DID } from '../../effects-contract/constants'
+import { registeredShaders } from '../../types/shader'
+
 /**
  * The record key an official effect lives under: its camelCase registry key
  * in kebab-case (blackAndWhite → black-and-white), satisfying
@@ -8,4 +11,13 @@
  */
 export function slugForEffectKey(key: string): string {
   return key.replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase()
+}
+
+// Match the full URI so a namesake in another collection or repository
+// never inherits the official control semantics.
+const byUri = new Map(registeredShaders.map(key => [
+  `at://${LUMINFRAME_DID}/${EFFECT_COLLECTION}/${slugForEffectKey(key)}`, key,
+]))
+export function officialType(uri: string) {
+  return byUri.get(uri)
 }

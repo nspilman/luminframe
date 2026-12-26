@@ -1,20 +1,17 @@
 void main() {
-  // The corpus's 7x7 gaussian gather. Taps sit radius/3 apart, so the dial
-  // reads as the blur's reach in source pixels — the same ruler Sharpen and
-  // Tilt Shift measure with, and the preview predicts the export.
-  // ponytail: one-pass 7x7 gather — past this range's cap the tap seams show.
-  // A wider blur wants a separable two-pass kernel, which one effect (one
-  // pass) can't express; that is what the range is capped for.
-  vec3 blur = vec3(0.0);
+  // Radius measures the reach in source pixels. Weight colors by coverage
+  // so a transparent neighbor cannot introduce a dark fringe.
+  vec2 strideUV = (radius / 3.0) / resolution;
+  vec4 blur = vec4(0.0);
   float total = 0.0;
   for (float i = -3.0; i <= 3.0; i += 1.0) {
     for (float j = -3.0; j <= 3.0; j += 1.0) {
-      vec2 off = vec2(i, j) * (radius / 3.0) / resolution;
+      vec4 tap = texture2D(imageTexture, vUv + vec2(i, j) * strideUV);
       float w = exp(-(i * i + j * j) / 6.0);
-      blur += texture2D(imageTexture, vUv + off).rgb * w;
+      blur += vec4(tap.rgb * tap.a, tap.a) * w;
       total += w;
     }
   }
-
-  gl_FragColor = vec4(blur / total, 1.0);
+  vec3 color = blur.a > 0.0 ? blur.rgb / blur.a : vec3(0.0);
+  gl_FragColor = vec4(color, blur.a / total);
 }

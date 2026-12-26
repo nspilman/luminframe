@@ -10,9 +10,10 @@ export class RangeRenderer implements ParameterRenderer<number> {
   render(
     param: ShaderInputDefinition,
     value: number,
-    onChange: (value: number) => void
+    onChange: (value: number) => void,
+    formatValue?: (value: number) => string
   ) {
     if (param.type !== 'range') return null;
-    return <ParameterSlider {...param} value={value} onChange={onChange} />;
+    return <ParameterSlider {...param} value={value} formatValue={formatValue} onChange={onChange} />;
   }
 }

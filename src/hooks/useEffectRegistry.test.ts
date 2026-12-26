@@ -5,6 +5,7 @@ import { useEffectRegistry } from './useEffectRegistry'
 import { useDraftEffects } from './useDraftEffects'
 import type { CustomEffectEntry } from './useCustomEffects'
 
+jest.mock('@/lib/shaders/compileCheck', () => ({ checkEffectCompiles: () => ({ status: 'unavailable' }) }))
 jest.mock('./useLocalEffects', () => ({ useLocalEffects: () => ({ entries: [], ready: true }) }))
 jest.mock('./useOfficialEffects', () => ({ useOfficialEffects: () => ({ status: 'loaded', entries: [] }) }))
 jest.mock('./useDraftEffects', () => ({ useDraftEffects: jest.fn() }))

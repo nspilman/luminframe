@@ -17,6 +17,7 @@ export interface ParameterRenderer<T = unknown> {
   render(
     param: ShaderInputDefinition,
     value: T,
-    onChange: (value: T) => void
+    onChange: (value: T) => void,
+    formatValue?: (value: number) => string
   ): ReactNode;
 }

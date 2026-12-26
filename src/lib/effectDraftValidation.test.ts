@@ -1,5 +1,5 @@
 import { validateDraftDef, bodyLinesFromCompileLog } from './effectDraftValidation'
-import { EffectDefinition } from '@/effects-contract'
+import { EffectDefinition, buildEffectRecord, parseEffectRecord } from '@/effects-contract'
 
 const validDef: EffectDefinition = {
   name: 'Invert',
@@ -13,6 +13,20 @@ describe('validateDraftDef', () => {
     const result = validateDraftDef(validDef, () => ({ status: 'ok' }))
     expect(result.grammarErrors).toEqual([])
     expect(result.effect?.name).toBe('Invert')
+  })
+
+  it('keeps ambiguous legacy records readable but rejects publishing a draft with those labels', () => {
+    const def = { ...validDef, params: [
+      ...validDef.params,
+      { ...validDef.params[0], name: 'other', label: '  AMOUNT  ' },
+      { ...validDef.params[0], name: 'blend', label: ' overall   STRENGTH' },
+    ] }
+    expect(parseEffectRecord(buildEffectRecord(def, '2026-01-01T00:00:00Z')).ok).toBe(true)
+    const compile = jest.fn()
+    const result = validateDraftDef(def, compile)
+    expect(result.grammarErrors).toEqual([expect.stringMatching(/other.*amount/), expect.stringMatching(/blend.*built-in/)])
+    expect(result.effect).toBeNull()
+    expect(compile).not.toHaveBeenCalled()
   })
 
   it('grammar violations → all reported, compiler never consulted', () => {

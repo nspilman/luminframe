@@ -1,28 +1,23 @@
-vec3 adjustSaturation(vec3 color, float saturation) {
-  float grey = dot(color, vec3(0.299, 0.587, 0.114));
-  return mix(vec3(grey), color, saturation);
-}
-
 void main() {
-  // The dial is the blur's reach in taps; the bell's width follows it, floored
-  // so the math stays finite at zero (0/0 is NaN, and NaN was the old minimum).
-  float sigma = max(blurAmount, 0.5);
-
-  vec3 color = vec3(0.0);
-  float total = 0.0;
-  for (float i = -blurAmount; i <= blurAmount; i += 1.0) {
-    for (float j = -blurAmount; j <= blurAmount; j += 1.0) {
-      vec2 off = vec2(i, j) / resolution;
-      float w = exp(-(i * i + j * j) / (2.0 * sigma * sigma));
-      color += texture2D(imageTexture, vUv + off).rgb * w;
-      total += w;
+  // A fractional radius moves symmetric pairs of taps together. Zero
+  // leaves the source untouched before brightness and saturation.
+  vec4 color = texture2D(imageTexture, vUv);
+  if (blurAmount > 0.0) {
+    vec2 strideUV = (blurAmount / 3.0) / resolution;
+    vec4 blur = vec4(0.0);
+    float total = 0.0;
+    for (float i = -3.0; i <= 3.0; i += 1.0) {
+      for (float j = -3.0; j <= 3.0; j += 1.0) {
+        vec4 tap = texture2D(imageTexture, vUv + vec2(i, j) * strideUV);
+        float w = exp(-(i * i + j * j) / 6.0);
+        blur += vec4(tap.rgb * tap.a, tap.a) * w;
+        total += w;
+      }
     }
+    color.rgb = blur.a > 0.0 ? blur.rgb / blur.a : vec3(0.0);
+    color.a = blur.a / total;
   }
-  color /= total;
-
-  // Soft first, then lifted and saturated — the dream is a brightened blur.
-  color = adjustSaturation(color, saturation);
-  color *= brightness;
-
-  gl_FragColor = vec4(clamp(color, 0.0, 1.0), 1.0);
+  float gray = dot(color.rgb, vec3(0.2126, 0.7152, 0.0722));
+  color.rgb = mix(vec3(gray), color.rgb, saturation) * brightness;
+  gl_FragColor = vec4(clamp(color.rgb, 0.0, 1.0), color.a);
 }

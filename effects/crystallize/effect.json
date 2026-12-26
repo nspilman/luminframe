@@ -1,0 +1,25 @@
+{
+  "slug": "crystallize-v2",
+  "name": "Crystallize",
+  "description": "Shatter into glass cells",
+  "params": [
+    {
+      "type": "range",
+      "name": "cellSize",
+      "label": "Cell Size",
+      "default": 20,
+      "min": 6,
+      "max": 80,
+      "step": 1
+    },
+    {
+      "type": "range",
+      "name": "border",
+      "label": "Border",
+      "default": 0.06,
+      "min": 0,
+      "max": 0.3,
+      "step": 0.01
+    }
+  ]
+}

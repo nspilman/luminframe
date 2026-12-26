@@ -17,8 +17,8 @@ void main() {
 
   // The channels split a hair in different directions, like a bad cable.
   float r = texture2D(imageTexture, uv + vec2(intensity * 0.01, 0.0)).r;
-  float g = texture2D(imageTexture, uv + vec2(0.0, intensity * 0.01)).g;
+  vec4 center = texture2D(imageTexture, uv + vec2(0.0, intensity * 0.01));
   float b = texture2D(imageTexture, uv - vec2(intensity * 0.01, 0.0)).b;
 
-  gl_FragColor = vec4(r, g, b, 1.0);
+  gl_FragColor = vec4(r, center.g, b, center.a);
 }

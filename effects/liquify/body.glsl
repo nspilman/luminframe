@@ -21,5 +21,5 @@ void main() {
   ) - 0.5;
 
   vec2 uv = vUv + flow * amount;
-  gl_FragColor = vec4(texture2D(imageTexture, uv).rgb, 1.0);
+  gl_FragColor = texture2D(imageTexture, uv);
 }

@@ -58,3 +58,12 @@ describe('loadRecents', () => {
     expect(loadRecents()).toHaveLength(RECENTS_MAX)
   })
 })
+
+it('a revised effect replaces its previous entry without dropping the revision on reload', () => {
+  try {
+    saveRecents(pushRecent(['gaussianBlur', 'wave'], 'gaussianBlurV2'))
+    expect(loadRecents()).toEqual(['gaussianBlurV2', 'wave'])
+  } finally {
+    localStorage.removeItem(STORAGE_KEY)
+  }
+})

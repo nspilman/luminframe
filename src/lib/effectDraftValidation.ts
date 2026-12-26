@@ -1,15 +1,12 @@
 import { EffectDefinition, buildEffectRecord, parseEffectRecord } from '@/effects-contract'
+import { controlLabelErrors } from '@/effects-contract/controlLabels'
 import { hydrateEffectDefinition } from '@/lib/shaders/customEffects'
 import { checkEffectCompiles, CompileCheck } from '@/lib/shaders/compileCheck'
 import { ShaderEffect } from '@/types/shader'
 
 /**
- * The Effect Creator's judgment of a draft, derived in one pass: the grammar's
- * verdict (every named violation, not just the first), then — only for a
- * grammatically sound draft — the GPU compiler's. This is the same
- * build → parse → hydrate → compile pipeline records take on their way into
- * the registry, so what the creator calls valid is exactly what the editor
- * will accept.
+ * New drafts must pass both the wire grammar and visible control checks
+ * before compilation. Keep the latter out of the legacy record reader.
  */
 export interface DraftValidation {
   grammarErrors: string[]
@@ -28,6 +25,8 @@ export function validateDraftDef(
   if (!parsed.ok) {
     return { grammarErrors: parsed.errors, compile: null, effect: null }
   }
+  const grammarErrors = controlLabelErrors(parsed.def.params)
+  if (grammarErrors.length) return { grammarErrors, compile: null, effect: null }
   const effect = hydrateEffectDefinition(parsed.def)
   const check = compile(effect)
   return {

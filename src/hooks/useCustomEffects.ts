@@ -1,3 +1,4 @@
+import { officialType } from '@/lib/shaders/toEffectDefinition'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { EffectDefinition, parseEffectRecord } from '@/effects-contract'
 import { hydrateEffectDefinition } from '@/lib/shaders/customEffects'
@@ -51,6 +52,8 @@ export function buildCustomEffectEntries(
       continue
     }
     const effect = hydrateEffectDefinition(parsed.def)
+    const officialKey = officialType(record.uri)
+    if (officialKey) effect.officialKey = officialKey
     const check = compile(effect)
     if (check.status === 'failed') {
       skipped.push({ uri: record.uri, cid: record.cid, reasons: [`GLSL failed to compile: ${check.log}`] })

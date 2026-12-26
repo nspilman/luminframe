@@ -7,10 +7,10 @@ void main() {
   float dist = length(c);
 
   // Twist strongest at the center, easing to zero at the radius.
-  float angle = amount * smoothstep(radius, 0.0, dist);
+  float angle = amount * (1.0 - smoothstep(0.0, radius, dist));
   float s = sin(angle);
   float co = cos(angle);
   vec2 r = vec2(c.x * co - c.y * s, c.x * s + c.y * co);
 
-  gl_FragColor = vec4(texture2D(imageTexture, 0.5 + r / vec2(aspect, 1.0)).rgb, 1.0);
+  gl_FragColor = texture2D(imageTexture, 0.5 + r / vec2(aspect, 1.0));
 }

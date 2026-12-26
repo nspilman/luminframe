@@ -1,0 +1,6 @@
+{
+  "slug": "color-tint-v2",
+  "name": "Color Tint",
+  "description": "Wash in one hue",
+  "params": [{ "type": "color", "name": "tintColor", "label": "Tint Color", "default": [1, 0, 0] }]
+}

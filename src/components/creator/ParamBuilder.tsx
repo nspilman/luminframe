@@ -11,6 +11,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import type { EffectParamDef } from '@/effects-contract'
+import { freshControlLabel, OVERALL_STRENGTH_LABEL } from '@/effects-contract/controlLabels'
 
 type ParamBuilderProps = {
   json: { text: string; errors: string[] } | null
@@ -24,6 +25,11 @@ export function newParam(type: EffectParamDef['type'], existing: readonly Effect
   let name = 'amount'
   let n = 2
   while (existing.some((p) => p.name === name)) name = `amount${n++}`
+  const param = initialParam(type, name)
+  return { ...param, label: freshControlLabel(param, existing) }
+}
+
+function initialParam(type: EffectParamDef['type'], name: string): EffectParamDef {
   const base = { name, label: 'Amount' }
   switch (type) {
     case 'range':
@@ -131,11 +137,9 @@ export function ParamBuilder({ params, onChange, json, onJson }: ParamBuilderPro
           )}
         </div>
       )}
-      {jsonMode ? null : params.length === 0 && (
-        <p className="px-1 text-xs text-zinc-500">
-          Every effect includes a Strength control.
-        </p>
-      )}
+      <p className="px-1 text-xs text-zinc-400">
+        Give each control a unique label. Every effect includes an {OVERALL_STRENGTH_LABEL} slider.
+      </p>
       {!jsonMode && params.map((param, i) => (
         <div key={i} className="space-y-2 rounded-lg border border-zinc-800/60 p-2">
           <div className="flex items-center gap-2">
