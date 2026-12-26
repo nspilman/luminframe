@@ -47,7 +47,9 @@ The collection’s optional `categories` list assigns a family to each effect by
 
 Production ships no effect definitions. The `effects/` directory supplies development previews, tests and publishing inputs. Each effect can specify an initial `opacityPercent` from 0 to 100. Omission means full strength. Keep released records stable and publish changes at new slugs. See the [migration sequence](../README.md#moving-the-14-previously-bundled-revisions).
 
-Run `tests/browser/effect-controls.html` through Vite to check the WebGL output and motion gates.
+The [essentials list](../effects/essentials.json) sets the initial family and order for new records. The development picker and publishing plan read the same list. The account collection owns subsequent curation. Full AT-URIs round-trip through recipes and sound controls without new client aliases. Existing assignments take priority on a repeat run.
+
+Run `tests/browser/effect-controls.html` through Vite to check the WebGL output, neutral settings, layer bypass, secondary image input and motion gates.
 
 ## Projects and recovery
 

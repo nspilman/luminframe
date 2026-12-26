@@ -417,11 +417,14 @@ export function EffectPicker({
     // and explicit follows, but a recent shortcut leads to today's version.
     add('recent', 'Recent', recent.map(key => defaults.get(originalKey(key)) ?? key)
       .filter(key => customByKey.has(key)))
-    add('yours', 'Yours', [...yours])
+    add('yours', 'Yours', personal.filter(entry => !entry.previewFamily).map(entry => entry.key))
     const keys = [...defaults.values()]
     add('featured', 'Featured', keys.filter(key => !familyOf(key, categories)))
     for (const family of effectFamilies) {
-      add(family.id, family.label, keys.filter(key => familyOf(key, categories) === family.id))
+      const preview = personal.filter(entry => entry.previewFamily === family.id)
+      add(family.id, family.label, [
+        ...preview.map(entry => entry.key), ...keys.filter(key => familyOf(key, categories) === family.id),
+      ])
     }
     for (const c of followed.collections) {
       add(c.uri, c.curatorHandle ? `${c.name} · @${c.curatorHandle}` : c.name, c.entries.map(e => e.key))

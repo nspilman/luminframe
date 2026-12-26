@@ -7,6 +7,8 @@ import { loginFromEnv } from './atp'
 
 async function run() {
   const args = process.argv.slice(2)
+  const pack = args[0] === '--essentials' ? 'essentials' : 'revisions'
+  if (pack === 'essentials') args.shift()
   const mode = args[0] ?? '--check'
   if (args.length > 1 || !['--check', '--stage', '--activate'].includes(mode)) {
     throw Error('Expected --check, --stage or --activate.')
@@ -21,9 +23,9 @@ async function run() {
       readRecordByUri(FEATURED_COLLECTION_URI), readRecordPages<RawRecord>(pds, did, EFFECT_COLLECTION),
     ])
     if (!featured) throw Error('Missing featured collection.')
-    const plan = featuredPlan(featured, records, new Date().toISOString())
-    console.log(`@${handle} has ${records.length} effects and ${plan.update.value.effects.length} featured slots.`)
-    console.log(`${plan.creates.length} new records, ${plan.replacements.length} featured replacements pending.`)
+    const plan = featuredPlan(featured, records, new Date().toISOString(), pack)
+    console.log(`@${handle} has ${records.length} effects and would feature ${plan.update.value.effects.length}.`)
+    console.log(`${plan.creates.length} new records, ${plan.additions.length} additions, ${plan.replacements.length} featured replacements pending.`)
     console.log(`${plan.update.value.categories.length} categorized effects. Collection update ${plan.updateNeeded ? 'pending' : 'complete'}.`)
     if (plan.replacements.length) console.log(plan.replacements.join(', '))
     return { ...plan, cid }

@@ -6,7 +6,7 @@ import { buildCustomEffectEntries } from '@/hooks/useCustomEffects'
 import { readRecipe } from './hydrateRecipe'
 import { familyOf } from './catalog'
 import { effectDefinitionJson } from './effectKeys'
-import { revisionSources, reviewed } from '../../../scripts/revisionSources'
+import { essentialSources, revisionSources, reviewed } from '../../../scripts/revisionSources'
 import { originalKey, versionedAliases } from './revisionKeys'
 import { slugForEffectKey } from './toEffectDefinition'
 import { serializeRecipe } from './serializeRecipe'
@@ -68,4 +68,28 @@ it('disambiguates old community controls without mutating the stored inputs', ()
   expect(controlLabel(effect, 'another')).toBe('amount 2')
   expect(controlLabel(effect, 'other')).toBe('Overall Strength 2')
   expect(effect.inputs.other.label).toBe('Overall Strength')
+})
+
+it('restores account additions by full URI with every slider available for sound', () => {
+  const records = essentialSources('2026-12-26T00:00:00Z').map(({ target, value }) => ({
+    uri: `at://${LUMINFRAME_DID}/com.luminframe.effect/${target}`, value,
+  }))
+  const entries = rekeyOfficialEntries(buildCustomEffectEntries(records).entries)
+  expect(entries.map(e => e.key)).toEqual(records.map(r => r.uri))
+  const registry = Object.fromEntries(entries.map(({ key, effect }) => [key, effect]))
+  for (const { key, effect } of entries) {
+    const params = { ...effect.defaultValues, opacity: .43 }
+    const read = readRecipe(serializeRecipe([{ type: key, params }]), registry)
+    expect(read.missing).toEqual([])
+    expect(read.steps[0]).toMatchObject({ type: key, params: { opacity: .43 } })
+    const controls = controlInputs(effect)
+    expect([...controls.values()].filter(c => c.label === 'Overall Strength')).toHaveLength(1)
+    for (const [target, input] of controls) {
+      if (input.type !== 'range') continue
+      const route = resolveSoundBinding(effect, read.steps[0].params, {
+        target, feature: 'level', enabled: true, depth: .4,
+      })
+      expect(route).toMatchObject({ target, label: input.label, base: read.steps[0].params[target] })
+    }
+  }
 })

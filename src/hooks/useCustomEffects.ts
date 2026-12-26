@@ -1,3 +1,4 @@
+import type { EffectCategory } from '@/lib/shaders/catalog'
 import { officialType } from '@/lib/shaders/toEffectDefinition'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { EffectDefinition, parseEffectRecord } from '@/effects-contract'
@@ -16,6 +17,8 @@ import { EffectKey, ShaderEffect } from '@/types/shader'
 export interface CustomEffectEntry {
   /** The record's AT-URI — the key this effect lives under everywhere. */
   key: EffectKey
+  /** Only assigned by the opt-in local collection preview. */
+  previewFamily?: EffectCategory
   cid?: string
   effect: ShaderEffect
   /** The record's blurb, shown on the library card. */

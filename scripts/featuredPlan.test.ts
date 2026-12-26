@@ -43,3 +43,35 @@ it('keeps explicit curator choices on replacement and preserves another authorâ€
   const plan = featuredPlan({ ...featured, value: { ...featured.value, categories } }, originals, now)
   expect(plan.update.value.categories.slice(0, 2)).toEqual([categories[0], { effect: staged[0].uri, family: 'color' }])
 })
+
+it('adds the essentials in every family without changing existing keys, metadata or curation', () => {
+  const curated = { ...featured, value: { ...featured.value, categories: [{ effect: other, family: 'time' }] } }
+  const expand = featuredPlan(curated, originals, now, 'essentials')
+  expect(expand.creates).toHaveLength(17)
+  expect(expand.replacements).toEqual([])
+  const added = expand.creates.map(({ rkey, value }) => ({ uri: prefix + rkey, value }))
+  const { categories, effects } = expand.update.value
+  expect(new Set(categories.slice(0, 17).map(c => c.family)).size).toBe(10)
+  expect(categories).toContainEqual({ effect: prefix + 'saturation', family: 'color' })
+  expect(categories).toContainEqual(curated.value.categories[0])
+  expect(effects).toEqual([...added.map(r => r.uri), ...featured.value.effects])
+  expect(expand.update.value).toMatchObject({ extra: 'keep', createdAt: now })
+  const applied = { ...curated, value: expand.update.value }
+  const records = [...originals, ...added, ...staged]
+  expect(featuredPlan(applied, records, '2026-12-27T00:00:00Z', 'essentials')).toMatchObject({
+    creates: [], additions: [], updateNeeded: false,
+  })
+  const revised = featuredPlan(curated, records, now)
+  expect(featuredPlan(applied, records, now).update).toEqual(
+    featuredPlan({ ...curated, value: revised.update.value }, records, now, 'essentials').update
+  )
+})
+
+it('rejects conflicting, missing or oversized expansion plans before staging', () => {
+  const { creates, update } = featuredPlan(featured, originals, now, 'essentials')
+  const collision = { uri: prefix + creates[0].rkey, value: creates[1].value }
+  expect(() => featuredPlan(featured, [collision], now, 'essentials')).toThrow('Different record')
+  expect(() => featuredPlan({ ...featured, value: update.value }, originals, now, 'essentials')).toThrow('Missing featured')
+  const full = { ...featured.value, effects: Array.from({ length: 100 }, (_, i) => prefix + i) }
+  expect(() => featuredPlan({ ...featured, value: full }, originals, now, 'essentials')).toThrow(/100/)
+})

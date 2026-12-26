@@ -1,0 +1,25 @@
+{
+  "slug": "white-balance",
+  "name": "White Balance",
+  "description": "Correct color temperature and green or magenta casts",
+  "params": [
+    {
+      "type": "range",
+      "name": "temperature",
+      "label": "Temperature",
+      "default": 25,
+      "min": -100,
+      "max": 100,
+      "step": 1
+    },
+    {
+      "type": "range",
+      "name": "tint",
+      "label": "Tint",
+      "default": 0,
+      "min": -100,
+      "max": 100,
+      "step": 1
+    }
+  ]
+}

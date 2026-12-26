@@ -1,3 +1,5 @@
+import essentials from '../../../effects/essentials.json'
+import { categoryIndex } from './catalog'
 import { buildEffectRecord, EffectDefinition, minimalEnvFor } from '@/effects-contract'
 import { RawEffectRecord } from '@/infrastructure/atproto/effectRecords'
 
@@ -55,3 +57,7 @@ export const localEffectRecords: RawEffectRecord[] = Object.entries(metas).map((
     ),
   }
 })
+
+export const previewCategories = categoryIndex(
+  Object.entries(essentials).map(([slug, family]) => ({ effect: 'local://' + slug, family }))
+)

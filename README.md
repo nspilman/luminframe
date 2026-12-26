@@ -65,8 +65,8 @@ This branch is a local integration, not a deployment to luminframe.com.
 
 ## Features
 
-- ✨ **Account-curated shader effects** — organized into families (Tone, Color, Soften,
-  Distort, Stylize, Composite) with live per-effect thumbnails of your own image.
+- ✨ **Account-curated shader effects** — organized into Tone, Color, Focus, Distort,
+  Optics, Stylize, Light, Texture, Composite and Time with live thumbnails of your image.
 - 🎚️ **Stackable, reorderable edits** — apply effects into a pipeline; undo/redo,
   reorder, and hold-to-compare against the original.
 - 🎛️ **Generated controls** — each effect's parameters render their own controls
@@ -150,6 +150,29 @@ The editor reads the featured collection from `@luminframe.com` on startup. It c
 During development, append `?localEffects=1` to the editor URL to preview files from `effects/` under Yours. Saved local keys still resolve in development with this option off. Production excludes the authoring files.
 
 CLI writes use `ATP_IDENTIFIER` and `ATP_APP_PASSWORD` from the shell environment. Keep credentials out of source files, commands and the browser build.
+
+### Previewing and publishing the 17 essentials
+
+Open the development editor with `?localEffects=preview` to try the proposed additions alongside the account library. Local layers use `local://` keys. Use the published versions when sharing a recipe.
+
+| Family | Additions | When to use them |
+| --- | --- | --- |
+| Tone | Exposure & Contrast, Shadows & Highlights, Levels | Adjust the whole image, target tonal regions, or set black, midtone and white points. |
+| Color | Saturation, White Balance, Hue Shift | Adjust all colors, correct casts or rotate hues. Vibrance favors muted colors. |
+| Focus | Motion Blur, Denoise | Add directional streaks or smooth small variations while keeping edges. |
+| Distort | Bulge & Pinch, Mirror | Reshape a region or reflect one side of the image across a seam. |
+| Optics | Zoom Blur | Streak detail toward a focal point without animating the frame. |
+| Stylize | Negative, Emboss | Invert colors or give edges a raised appearance. |
+| Light | Spotlight | Place a colored light with a soft edge. |
+| Texture | Film Dust | Add repeatable flecks and scratches. |
+| Composite | Chroma Key | Replace a selected color with a second image. Shared recipes omit the background image. |
+| Time | Slow Zoom | Loop a push in and out around an anchor. Set speed to zero for a still. |
+
+1. Run `npm run effects:expand` for a read-only comparison with the account. Review the list in `effects/essentials.json` and the planned counts.
+2. Run `npm run effects:expand -- --stage` to create the missing public records. The featured list stays unchanged. Repeat the check and expect zero missing records.
+3. With the category-aware client deployed, run `npm run effects:expand -- --activate` to feature the new records. Check again for zero pending changes. New items lead each family and existing items keep their relative order.
+
+This sequence is independent of the revision migration. Both use the verified account and a repository version check. A conflicting definition stops the operation.
 
 ### Moving the 14 previously bundled revisions
 

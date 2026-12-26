@@ -1,0 +1,47 @@
+{
+  "slug": "slow-zoom",
+  "name": "Slow Zoom",
+  "description": "Loop a gentle push in and out around an anchor",
+  "animatedBy": "speed",
+  "params": [
+    {
+      "type": "range",
+      "name": "speed",
+      "label": "Cycles per Minute",
+      "default": 6,
+      "min": 0,
+      "max": 30,
+      "step": 1
+    },
+    {
+      "type": "range",
+      "name": "zoom",
+      "label": "Zoom (%)",
+      "default": 15,
+      "min": 1,
+      "max": 80,
+      "step": 1
+    },
+    {
+      "type": "vec2",
+      "name": "center",
+      "label": "Anchor",
+      "default": [
+        0.5,
+        0.5
+      ],
+      "min": [
+        0,
+        0
+      ],
+      "max": [
+        1,
+        1
+      ],
+      "step": [
+        0.01,
+        0.01
+      ]
+    }
+  ]
+}

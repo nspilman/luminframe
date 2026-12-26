@@ -1,0 +1,25 @@
+{
+  "slug": "exposure-contrast",
+  "name": "Exposure & Contrast",
+  "description": "Adjust brightness in stops and contrast around middle gray",
+  "params": [
+    {
+      "type": "range",
+      "name": "exposure",
+      "label": "Exposure (stops)",
+      "default": 0.35,
+      "min": -3,
+      "max": 3,
+      "step": 0.05
+    },
+    {
+      "type": "range",
+      "name": "contrast",
+      "label": "Contrast (%)",
+      "default": 0,
+      "min": -100,
+      "max": 100,
+      "step": 1
+    }
+  ]
+}

@@ -1,0 +1,25 @@
+{
+  "slug": "emboss",
+  "name": "Emboss",
+  "description": "Turn edges into raised relief with directional shading",
+  "params": [
+    {
+      "type": "range",
+      "name": "directionDeg",
+      "label": "Light Direction (°)",
+      "default": 45,
+      "min": -180,
+      "max": 180,
+      "step": 1
+    },
+    {
+      "type": "range",
+      "name": "widthPx",
+      "label": "Edge Width (px)",
+      "default": 2,
+      "min": 1,
+      "max": 8,
+      "step": 1
+    }
+  ]
+}

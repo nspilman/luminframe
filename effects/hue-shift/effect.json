@@ -1,0 +1,16 @@
+{
+  "slug": "hue-shift",
+  "name": "Hue Shift",
+  "description": "Rotate every hue while preserving saturation and value",
+  "params": [
+    {
+      "type": "range",
+      "name": "degreesOffset",
+      "label": "Hue Shift (°)",
+      "default": 45,
+      "min": -180,
+      "max": 180,
+      "step": 1
+    }
+  ]
+}

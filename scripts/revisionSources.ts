@@ -1,9 +1,10 @@
-// One-time migration inputs. No directory scanning, local drafts or application imports.
+// Only explicitly reviewed inputs are eligible for account publication.
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { ShaderType } from '../src/types/shader'
-import { slugForEffectKey } from '../src/lib/shaders/toEffectDefinition'
-import { buildEffectRecord, minimalEnvFor, parseEffectRecord } from '../src/effects-contract'
+import { isEffectCategory } from '../src/lib/shaders/catalog'
+import { officialRecipeKey, slugForEffectKey } from '../src/lib/shaders/toEffectDefinition'
+import { EFFECT_SLUG_PATTERN, LUMINFRAME_DID, EFFECT_COLLECTION, buildEffectRecord, minimalEnvFor, parseEffectRecord } from '../src/effects-contract'
 import { controlLabelErrors } from '../src/effects-contract/controlLabels'
 
 export const reviewed = {
@@ -23,19 +24,34 @@ export const reviewed = {
   wave: 'bafyreihxdtlvljocqdcxsgoqbcohzml36m24lfg4akw6fwcyowhfl474wq',
 } satisfies Partial<Record<ShaderType, string>>
 
+function readSource(folder: string, target: string, createdAt: string) {
+  const read = (file: string) => readFileSync(join('effects', folder, file), 'utf8')
+  const meta = JSON.parse(read('effect.json'))
+  if (meta.slug !== target) throw Error('Expected slug ' + target + ' in ' + folder)
+  const value = buildEffectRecord({
+    ...meta, env: minimalEnvFor(meta.params), body: read('body.glsl'),
+  }, createdAt)
+  const parsed = parseEffectRecord(value)
+  const errors = parsed.ok ? controlLabelErrors(parsed.def.params) : parsed.errors
+  if (errors.length) throw Error(target + ' ' + errors.join(', '))
+  return value
+}
+
 export function revisionSources(createdAt: string) {
   return (Object.keys(reviewed) as (keyof typeof reviewed)[]).map(base => {
     const slug = slugForEffectKey(base)
-    const read = (file: string) => readFileSync(join('effects', slug, file), 'utf8')
-    const meta = JSON.parse(read('effect.json'))
-    const uri = base + 'V2'
-    if (meta.slug !== slugForEffectKey(uri)) throw Error('Expected a versioned slug for ' + base)
-    const value = buildEffectRecord({
-      ...meta, env: minimalEnvFor(meta.params), body: read('body.glsl'),
-    }, createdAt)
-    const parsed = parseEffectRecord(value)
-    const errors = parsed.ok ? controlLabelErrors(parsed.def.params) : parsed.errors
-    if (errors.length) throw Error(slug + ' ' + errors.join(', '))
-    return { slug, cid: reviewed[base], target: meta.slug as string, value }
+    const target = slugForEffectKey(base + 'V2')
+    return { slug, cid: reviewed[base], target, value: readSource(slug, target, createdAt) }
+  })
+}
+
+export function essentialSources(createdAt: string) {
+  const manifest = JSON.parse(readFileSync('effects/essentials.json', 'utf8'))
+  return Object.entries(manifest).map(([target, family]) => {
+    if (!EFFECT_SLUG_PATTERN.test(target) || officialRecipeKey(`at://${LUMINFRAME_DID}/${EFFECT_COLLECTION}/${target}`)) {
+      throw Error('Expected a new effect slug, got ' + target)
+    }
+    if (typeof family !== 'string' || !isEffectCategory(family)) throw Error('Unknown family for ' + target)
+    return { target, family, value: readSource(target, target, createdAt) }
   })
 }

@@ -216,3 +216,15 @@ it('puts the exact family first, separates related names and skips stray fuzzy m
   enter()
   expect(props.onShaderSelect).toHaveBeenCalledWith('exposure')
 })
+
+it('browses a local preview in its planned category without duplicating it under Yours', () => {
+  const preview = { ...remote, key: 'local://frost', previewFamily: 'color' as const }
+  const all = { [preview.key]: preview.effect }
+  render(<EffectPicker {...props} catalog={all} registry={all} customEffects={[preview]} />)
+  expect(screen.queryByRole('option', { name: 'Yours' })).toBeNull()
+  expect(screen.getAllByText('Frost')).toHaveLength(1)
+  type('color')
+  expect(screen.getByRole('status')).toHaveTextContent('Color · 1 effect')
+  enter()
+  expect(props.onShaderSelect).toHaveBeenCalledWith(preview.key)
+})

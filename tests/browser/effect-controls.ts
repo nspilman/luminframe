@@ -1,3 +1,4 @@
+import { checkEssentials } from './essentials'
 import { localEffectRecords } from '../../src/lib/shaders/localEffects'
 import { versionedAliases } from '../../src/lib/shaders/revisionKeys'
 import { slugForEffectKey } from '../../src/lib/shaders/toEffectDefinition'
@@ -55,6 +56,7 @@ document.querySelector<HTMLButtonElement>('#run')!.onclick = async () => {
       await sample(key, { speed: 0 })
       check(!renderer.isAnimated(), key + ' at speed zero exports a still')
     }
+    await checkEssentials(renderer, source, check)
     result.textContent += 'Complete'
   } catch (error) {
     result.textContent += 'FAIL ' + String(error)

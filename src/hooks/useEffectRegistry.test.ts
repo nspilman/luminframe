@@ -30,7 +30,10 @@ it('lets an edited shader and its previous layer coexist until release', () => {
 
 it('keeps authoring files out of default searches while resolving local project keys', () => {
   const local = { key: 'local://one', effect: stillEffect } as CustomEffectEntry
-  jest.mocked(useLocalEffects).mockReturnValue({ entries: [local], ready: true })
+  const addition = { ...local, key: 'local://new' }
+  jest.mocked(useLocalEffects).mockReturnValue({
+    entries: [local, addition], previewCategories: new Map([[addition.key, 'tone']]), ready: true,
+  })
   jest.mocked(useDraftEffects).mockReturnValue([])
   const { result, rerender } = renderHook(() => useEffectRegistry(null))
   expect(result.current.custom).toEqual([])
@@ -39,7 +42,11 @@ it('keeps authoring files out of default searches while resolving local project 
   try {
     window.history.replaceState(null, '', '?localEffects=1')
     rerender()
-    expect(result.current.custom).toEqual([local])
+    expect(result.current.custom).toEqual([local, addition])
+    window.history.replaceState(null, '', '?localEffects=preview')
+    rerender()
+    expect(result.current.custom).toEqual([{ ...addition, previewFamily: 'tone' }])
+    expect(result.current.registry[local.key]).toBe(stillEffect)
   } finally {
     window.history.replaceState(null, '', before)
     jest.mocked(useLocalEffects).mockReturnValue({ entries: [], ready: true })

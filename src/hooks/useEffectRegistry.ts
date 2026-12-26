@@ -57,14 +57,24 @@ export interface EffectRegistryState {
 
 export function useEffectRegistry(did: string | null): EffectRegistryState {
   const { status, entries: published, skipped: publishedSkipped, refresh: refreshPublished } = useCustomEffects(did)
-  const { entries: local, ready: localReady } = useLocalEffects()
+  const { entries: local, previewCategories, ready: localReady } = useLocalEffects()
   const drafts = useDraftEffects()
 
   // Development files still resolve in saved local projects. Only show
   // them alongside an author's drafts when explicitly previewing sources.
-  const showLocal = new URLSearchParams(window.location.search).get('localEffects') === '1'
-  const custom = useMemo(() => showLocal ? [...local, ...drafts, ...published] : [...drafts, ...published],
-    [showLocal, local, drafts, published])
+  const mode = new URLSearchParams(window.location.search).get('localEffects')
+  const custom = useMemo(() => {
+    const personal = [...drafts, ...published]
+    if (mode === '1') return [...local, ...personal]
+    if (mode !== 'preview' || !previewCategories) return personal
+    const byKey = new Map(local.map(entry => [entry.key, entry]))
+    const preview = []
+    for (const [key, previewFamily] of previewCategories) {
+      const entry = byKey.get(key)
+      if (entry) preview.push({ ...entry, previewFamily })
+    }
+    return [...preview, ...personal]
+  }, [mode, local, previewCategories, drafts, published])
   const foreign = useForeignEffects()
   const network = useNetworkEffects()
   const official = useOfficialEffects()

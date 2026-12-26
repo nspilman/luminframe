@@ -1,3 +1,4 @@
+import type { CategoryIndex } from '@/lib/shaders/catalog'
 import { useEffect, useState } from 'react'
 import { CustomEffectEntry, buildCustomEffectEntries } from './useCustomEffects'
 
@@ -13,6 +14,7 @@ import { CustomEffectEntry, buildCustomEffectEntries } from './useCustomEffects'
  */
 export interface LocalEffectsState {
   entries: CustomEffectEntry[]
+  previewCategories?: CategoryIndex
   ready: boolean
 }
 
@@ -25,13 +27,14 @@ export function useLocalEffects(): LocalEffectsState {
   useEffect(() => {
     if (!import.meta.env.DEV) return
     let active = true
-    import('@/lib/shaders/localEffects').then(({ localEffectRecords }) => {
+    import('@/lib/shaders/localEffects').then(({ localEffectRecords, previewCategories }) => {
       if (!active) return
       const { entries, skipped } = buildCustomEffectEntries(localEffectRecords)
       for (const skip of skipped) {
         console.warn(`Skipping local effect ${skip.uri}:`, skip.reasons)
       }
       setState({
+        previewCategories,
         entries: entries.map((entry) => ({
           ...entry,
           effect: { ...entry.effect, name: entry.effect.name + ' (local)' },

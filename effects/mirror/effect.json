@@ -1,0 +1,28 @@
+{
+  "slug": "mirror",
+  "name": "Mirror",
+  "description": "Reflect one side across a movable seam",
+  "params": [
+    {
+      "type": "range",
+      "name": "seam",
+      "label": "Seam Position (%)",
+      "default": 50,
+      "min": 0,
+      "max": 100,
+      "step": 1
+    },
+    {
+      "type": "boolean",
+      "name": "horizontalSeam",
+      "label": "Horizontal Seam",
+      "default": false
+    },
+    {
+      "type": "boolean",
+      "name": "reverseSide",
+      "label": "Use Opposite Side",
+      "default": false
+    }
+  ]
+}

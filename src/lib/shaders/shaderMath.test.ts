@@ -42,3 +42,13 @@ test('blur has one size and glow and vignette each have one strength', () => {
   expect(Object.keys(loadEffect('vignette').inputs).sort()).toEqual(['imageTexture', 'opacity', 'smoothness'])
   expect(Object.keys(loadEffect('neon-glow').inputs).sort()).toEqual(['glowColor', 'glowRadius', 'imageTexture', 'opacity'])
 })
+
+const essentials = JSON.parse(readFileSync('effects/essentials.json', 'utf8'))
+test.each(Object.keys(essentials))('%s works on expanded surfaces with one layer strength and correct motion', slug => {
+  const effect = loadEffect(slug)
+  const program = shaderBuilder({ vars: effect.declarationVars, getBody: effect.getBody })
+  expect(extendEffectSampling(program).supportsExpansion).toBe(true)
+  expect(Object.keys(effect.inputs).filter(key => /opacity|strength/i.test(key))).toEqual(['opacity'])
+  expect(passIsAnimated(effect, effect.defaultValues)).toBe(slug === 'slow-zoom')
+  expect(passIsAnimated(effect, { ...effect.defaultValues, speed: 0 })).toBe(false)
+})
