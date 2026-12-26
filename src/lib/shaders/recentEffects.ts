@@ -1,3 +1,4 @@
+import { readPickerList, writePickerList } from './pickerStorage'
 import { originalKey } from './revisionKeys'
 import { EffectKey, registeredShaders } from '@/types/shader'
 
@@ -31,33 +32,16 @@ export function pushRecent(recents: EffectKey[], type: EffectKey, max = RECENTS_
  * survives the load and is dropped where keys are resolved (the picker), not
  * destroyed here.
  */
-const isPlausibleEffectKey = (value: unknown): value is EffectKey =>
-  typeof value === 'string' &&
-  ((registeredShaders as readonly string[]).includes(originalKey(value)) ||
-    value.startsWith('at://') ||
-    value.startsWith('local://') ||
-    value.startsWith('draft://'))
+const isPlausibleEffectKey = (value: string): value is EffectKey =>
+  (registeredShaders as readonly string[]).includes(originalKey(value)) ||
+  value.startsWith('at://') ||
+  value.startsWith('local://') ||
+  value.startsWith('draft://')
 
-/**
- * Read the persisted recents, dropping anything that couldn't name an effect.
- * The store is untrusted across versions — a builtin can be renamed or removed
- * between visits — so a stale builtin key must never reach the library.
- */
 export function loadRecents(): EffectKey[] {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY)
-    if (!raw) return []
-    const parsed = JSON.parse(raw)
-    return Array.isArray(parsed) ? parsed.filter(isPlausibleEffectKey).slice(0, RECENTS_MAX) : []
-  } catch {
-    return []
-  }
+  return readPickerList(STORAGE_KEY).filter(isPlausibleEffectKey).slice(0, RECENTS_MAX)
 }
 
 export function saveRecents(recents: EffectKey[]): void {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(recents))
-  } catch {
-    // Storage can be unavailable or full; recents are a convenience, not load-bearing.
-  }
+  writePickerList(STORAGE_KEY, recents)
 }

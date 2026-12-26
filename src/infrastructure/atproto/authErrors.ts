@@ -27,3 +27,10 @@ export function isMissingScopeError(err: unknown): boolean {
   const text = `${e.error ?? ''} ${e.message ?? ''}`
   return e.status === 401 || e.status === 403 || /missing required scope|insufficient scope/i.test(text)
 }
+
+/** Classify once for both primary saves and optional shares. */
+export function publishingAuthError(error: unknown) {
+  if (isSessionExpiredError(error)) return { expired: true, message: 'Your session expired. Sign in again.' }
+  if (isMissingScopeError(error)) return { expired: false, message: 'Sign out and sign back in to grant publishing access.' }
+  return null
+}

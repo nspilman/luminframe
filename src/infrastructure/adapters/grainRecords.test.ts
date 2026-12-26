@@ -5,13 +5,8 @@ import {
   deriveGalleryTitle,
   GRAIN_DEFAULT_GALLERY_TITLE,
 } from './grainRecords'
-import type { BlobRef, Facet } from '@atproto/api'
-
-// The builders only place these by reference and never inspect them, so
-// stand-ins keep the tests off the multiformats/CID machinery a real BlobRef
-// would drag in.
-const blob = { ref: 'fake-blob' } as unknown as BlobRef
-const ISO = '2026-01-01T00:00:00.000Z'
+import type { Facet } from '@atproto/api'
+import { blob, ISO } from './publicationFixture'
 
 describe('buildGrainPhotoRecord', () => {
   it('builds a social.grain.photo with the blob and aspect ratio', () => {
@@ -33,7 +28,7 @@ describe('buildGrainPhotoRecord', () => {
     const record = buildGrainPhotoRecord({
       blob,
       aspectRatio: { width: 1, height: 1 },
-      alt: 'a misty forest',
+      alt: '  a misty forest  ',
       createdAt: ISO,
     })
 
@@ -148,5 +143,11 @@ describe('deriveGalleryTitle', () => {
     // 101 chars in → 99 chars + '…' = 100, so the write can't be rejected for length.
     const result = deriveGalleryTitle('a'.repeat(101))
     expect(result).toBe('a'.repeat(99) + '…')
+  })
+
+  it.each(['🌙', 'e\u0301', '👩🏽‍🎨', '🇯🇵'])('keeps %s whole at the truncation boundary', character => {
+    const prefix = 'a'.repeat(98) + character
+    expect(deriveGalleryTitle(prefix + 'b')).toBe(prefix + 'b')
+    expect(deriveGalleryTitle(prefix + 'bc')).toBe(prefix + '…')
   })
 })

@@ -1,7 +1,8 @@
 import { officialRecipeKey } from '@/lib/shaders/toEffectDefinition'
+import { resolveMembers } from '@/lib/shaders/resolveMembers'
 import { COLLECTION_NSID, CollectionDef, EFFECT_COLLECTION, FEATURED_COLLECTION_URI, LUMINFRAME_DID, parseCollectionRecord } from '@/effects-contract'
 import { fetchCollectionRecords, readRecordByUri, RawRecord } from './repoRecords'
-import { scanNetwork, mapWithConcurrency, parseAtUri } from './publicNetwork'
+import { type PublicRead, scanNetwork, mapWithConcurrency, parseAtUri } from './publicNetwork'
 
 /**
  * Fetching com.luminframe.effect records — published custom shader effects,
@@ -24,10 +25,10 @@ export interface FetchedCollection {
 }
 
 /** Missing collections are distinct from malformed or unavailable ones. */
-export async function fetchCollectionByUri(uri: string): Promise<FetchedCollection | null> {
+export async function fetchCollectionByUri(uri: string, read?: PublicRead): Promise<FetchedCollection | null> {
   const curatorDid = parseAtUri(uri)?.did
   if (!curatorDid) return null
-  const record = await readRecordByUri(uri)
+  const record = await readRecordByUri(uri, read)
   if (!record) return null
   const parsed = parseCollectionRecord(record.value)
   if (!parsed.ok) throw new Error('Invalid collection record.')
@@ -38,13 +39,14 @@ export async function fetchCollectionByUri(uri: string): Promise<FetchedCollecti
  * The effect records a collection points at, in the curator's order.
  * Membership is data — a listed effect may live in any author's repo, so this
  * resolves by grouping the URIs by repo (one paged list per
- * distinct author). Missing entries must not silently shrink the library.
+ * distinct author). A failed author leaves gaps for the same per-member
+ * recovery that handles invalid records and shader compilation failures.
  */
 export async function resolveCollectionEffects(def: CollectionDef): Promise<RawEffectRecord[]> {
-  const records = await mapWithConcurrency(collectionAuthors(def), 8, fetchRepoEffectRecords)
-  const { ordered, incomplete } = selectRecords(def, records)
-  if (incomplete) throw new Error('An effect in the collection could not be loaded.')
-  return ordered
+  const records = await mapWithConcurrency(collectionAuthors(def), 8, did =>
+    fetchRepoEffectRecords(did).catch(() => [])
+  )
+  return selectRecords(def, records).ordered
 }
 
 function collectionAuthors(def: CollectionDef) {
@@ -53,8 +55,8 @@ function collectionAuthors(def: CollectionDef) {
 
 function selectRecords(def: CollectionDef, records: RawEffectRecord[]) {
   const byUri = new Map(records.map(r => [r.uri, r]))
-  const ordered = def.effectUris.flatMap(uri => byUri.get(uri) ?? [])
-  return { ordered, incomplete: ordered.length !== def.effectUris.length }
+  const { entries, unavailable } = resolveMembers(def.effectUris, uri => byUri.get(uri))
+  return { ordered: entries, incomplete: unavailable.length > 0 }
 }
 
 export interface OfficialLibrary {
@@ -70,7 +72,8 @@ export interface OfficialLibrary {
 export async function fetchOfficialLibrary(): Promise<OfficialLibrary> {
   const collection = await fetchCollectionByUri(FEATURED_COLLECTION_URI)
   if (!collection) return { records: await fetchRepoEffectRecords(LUMINFRAME_DID), archive: [] }
-  const dids = collectionAuthors(collection.def)
+  const { def } = collection
+  const dids = collectionAuthors(def)
   if (!dids.includes(LUMINFRAME_DID)) dids.push(LUMINFRAME_DID)
   let archiveUnavailable = false
   const all = await mapWithConcurrency(dids, 8, async did => {
@@ -81,12 +84,12 @@ export async function fetchOfficialLibrary(): Promise<OfficialLibrary> {
       return []
     }
   })
-  const members = collection.def.effectUris
-  const { ordered: records, incomplete: missing } = selectRecords(collection.def, all)
+  const members = def.effectUris
+  const { ordered: records, incomplete: missing } = selectRecords(def, all)
   const featured = new Set(members)
   const archive = all.filter(r => !featured.has(r.uri) && officialRecipeKey(r.uri))
   const incomplete = missing || archiveUnavailable ? { members, archiveUnavailable } : undefined
-  return { records, archive, categories: collection.def.categories, incomplete }
+  return { records, archive, categories: def.categories, incomplete }
 }
 
 /**

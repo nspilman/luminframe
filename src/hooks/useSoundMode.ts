@@ -1,13 +1,14 @@
-import { trackIdFromUrl } from '@/domain/audio/TrackId'
+import { clampPreference, type ListeningPreferences } from '@/domain/audio/ListeningSettings'
+import { trackIdFromUrl, trackUrl } from '@/domain/audio/TrackId'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createSoundSession } from '@/application/createSoundSession'
+import { readListeningPreferences } from '@/infrastructure/audio/listeningPreferences'
 import {
   ListeningScope,
   SoundSessionPort,
   SoundSnapshot,
   SoundSelection,
   initialSoundSnapshot,
-  initialSoundSelection,
   soundSelection,
 } from '@/application/ports/SoundSessionPort'
 import { zeroSignals } from '@/domain/audio/SoundAnalysis'
@@ -30,16 +31,18 @@ function applyCalibration(session: SoundSessionPort, music: RestoredMusic) {
 /** Song identity survives transport replacement. A pending request only affects transport status. */
 export function useSoundMode(active: boolean, scope: ListeningScope = 'editor') {
   const ref = useRef<SoundSessionPort | null>(null)
-  const retained = useRef<SoundSelection | null>(null)
-  const [snapshot, setSnapshot] = useState(initialSoundSnapshot)
+  // Choose the initial calibration before any project can be saved in Image.
+  const [snapshot, setSnapshot] = useState(() => ({ ...initialSoundSnapshot(), ...readListeningPreferences() }))
+  const retained = useRef<SoundSelection>(soundSelection(snapshot))
+  const lastListener = useRef<ListeningScope>()
   const read = useCallback((): SoundSnapshot => {
     const current = ref.current?.snapshot()
-    if (!current) return paused(retained.current ?? initialSoundSelection())
+    if (!current) return paused(retained.current)
 
-    // The driver clears its media during lookup or after a failed start. Keep the
-    // previous selection available for Save, Share and Play, including on error.
+    // Playback can lose metadata during lookup or return different credits on
+    // resume. The composition's credits travel with its confirmed track.
     const previous = retained.current
-    if (!current.trackUrl && previous?.trackUrl) {
+    if (previous.trackUrl && (!current.trackUrl || current.trackUrl === previous.trackUrl)) {
       return {
         ...current,
         trackUrl: previous.trackUrl,
@@ -61,12 +64,17 @@ export function useSoundMode(active: boolean, scope: ListeningScope = 'editor') 
       setSnapshot(read())
       return
     }
-    const current = createSoundSession(scope)
+    // Only an earlier listener in this scope can supply a volume. Opening
+    // a project before Sound starts still uses the device preference.
+    const current = createSoundSession(scope, lastListener.current === scope ? retained.current.volume : undefined)
+    lastListener.current = scope
     ref.current = current
-    if (retained.current) applyCalibration(current, retained.current)
+    applyCalibration(current, retained.current)
     publish()
     const timer = window.setInterval(publish, 100)
+    window.addEventListener('pageshow', publish)
     return () => {
+      window.removeEventListener('pageshow', publish)
       window.clearInterval(timer)
       retained.current = soundSelection(read())
       current.dispose()
@@ -75,30 +83,35 @@ export function useSoundMode(active: boolean, scope: ListeningScope = 'editor') 
   }, [active, scope, publish, read])
 
   const session = useMemo<SoundSessionPort>(() => {
-    const preference = (key: 'volume' | 'sensitivity' | 'hitSensitivity', v: number) => {
-      const value = Number.isFinite(v)
-        ? Math.max(key === 'volume' ? 0 : 0.25, Math.min(key === 'volume' ? 1 : 4, v))
-        : key === 'volume'
-          ? 0.65
-          : 1
-      retained.current = { ...(retained.current ?? initialSoundSelection()), [key]: value }
+    const preference = (key: keyof ListeningPreferences, v: number) => {
+      const value = clampPreference(key, v)
+      retained.current = { ...retained.current, [key]: value }
       const current = ref.current
       if (key === 'volume') current?.setVolume(value)
       else if (key === 'sensitivity') current?.setSensitivity(value)
       else current?.setHitSensitivity(value)
       publish()
     }
-    const playTrack = async (id: string | number) => {
-      const current = ref.current
-      if (!current) throw new Error('Turn Sound on to play music.')
-      const playback = current.playTrack(id)
+    // Publish the pending intent immediately. A completion from an old
+    // session cannot take over after leaving Music or changing tracks.
+    const observe = async (current: SoundSessionPort, pending: Promise<void>) => {
       publish()
-      await playback
-      if (ref.current === current) publish()
+      try {
+        await pending
+      } finally {
+        if (ref.current === current) publish()
+      }
     }
     return {
-      search: (q) => ref.current?.search(q) || Promise.resolve(),
-      playTrack,
+      search: async (query) => {
+        const current = ref.current
+        if (current) await observe(current, current.search(query))
+      },
+      playTrack: async (id) => {
+        const current = ref.current
+        if (!current) throw new Error('Turn Sound on to play music.')
+        await observe(current, current.playTrack(id))
+      },
       pause: () => {
         ref.current?.pause()
         publish()
@@ -110,12 +123,11 @@ export function useSoundMode(active: boolean, scope: ListeningScope = 'editor') 
       resume: async () => {
         const current = ref.current
         if (!current) throw new Error('Turn Sound on to play music.')
-        const id = trackIdFromUrl(retained.current?.trackUrl ?? '')
-        if (!current.snapshot().trackUrl && id) await playTrack(id)
-        else {
-          await current.resume()
-          if (ref.current === current) publish()
-        }
+        const transport = current.snapshot()
+        // A pending switch still displays the previous credits. Never restart that song over it.
+        if (transport.playRequested) return
+        const id = trackIdFromUrl(retained.current.trackUrl)
+        await observe(current, !transport.trackUrl && id ? current.playTrack(id) : current.resume())
       },
       stop: () => {
         ref.current?.stop()
@@ -144,7 +156,7 @@ export function useSoundMode(active: boolean, scope: ListeningScope = 'editor') 
       hitSensitivity: music.hitSensitivity,
       title: music.title,
       artist: music.artist,
-      trackUrl: music.trackId ? `https://plyr.fm/track/${music.trackId}` : '',
+      trackUrl: music.trackId ? trackUrl(music.trackId) : '',
     }
     setSnapshot(paused(retained.current))
   }, [read])

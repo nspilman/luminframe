@@ -1,3 +1,4 @@
+import { readRecordPages } from './publicNetwork'
 import { fetchRepoEffectRecords, fetchOfficialLibrary } from './effectRecords'
 import { EFFECT_COLLECTION, FEATURED_COLLECTION_URI, LUMINFRAME_DID } from '@/effects-contract'
 
@@ -31,13 +32,18 @@ describe('effect record reads', () => {
   })
 
   it.each([
-    response({}, false),
-    response({ records: 'nope' }),
-    response({ records: [{ ...first, uri: 'at://another/collection/one' }] }),
-    response({ records: [first], cursor: 'loop' }),
-  ])('does not turn a failed or incomplete listing into a successful snapshot', async (failure) => {
+    ['an unsuccessful response', response({}, false)],
+    ['a non-array record list', response({ records: 'nope' })],
+    ['a record from another collection', response({ records: [{ ...first, uri: 'at://another/collection/one' }] })],
+    ['a repeated cursor', response({ records: [first], cursor: 'loop' })],
+  ])('rejects %s instead of saving an incomplete snapshot', async (_, failure) => {
     global.fetch = jest.fn().mockResolvedValue(failure)
     await expect(fetchRepoEffectRecords(did)).rejects.toThrow()
+  })
+
+  it('leaves authoritative reads strict when an individual value is malformed', async () => {
+    global.fetch = jest.fn().mockResolvedValue(response({ records: [first, { ...second, value: null }] }))
+    await expect(readRecordPages('https://pds.example', did, EFFECT_COLLECTION)).rejects.toThrow('Invalid record')
   })
 
   it('rejects a failed page instead of committing the previous page', async () => {
@@ -93,7 +99,7 @@ describe('effect record reads', () => {
   it('keeps legacy publisher fallback for an explicit missing collection', async () => {
     const official = { uri: `at://${LUMINFRAME_DID}/${EFFECT_COLLECTION}/one`, value: {} }
     global.fetch = jest.fn()
-      .mockResolvedValueOnce(response({ error: 'RecordNotFound' }, false))
+      .mockResolvedValueOnce({ ...response({ error: 'RecordNotFound' }, false), status: 400 })
       .mockResolvedValueOnce(response({ records: [official] }))
     await expect(fetchOfficialLibrary()).resolves.toEqual({ records: [official], archive: [] })
   })

@@ -66,6 +66,22 @@ test('axis labels and readouts preserve the precision and independent keyboard s
   expect(change).toHaveBeenLastCalledWith('offset', [0.023, 7])
 })
 
+test('legacy vectors show pixel axes without rewriting the effect definition', () => {
+  const effect: ShaderEffect = {
+    name: 'Pixels', declarationVars: {}, getBody: () => '',
+    inputs: { size: { type: 'vec2', label: 'Size' } }, defaultValues: { size: [8, 8] },
+  }
+  const change = jest.fn()
+  render(<ParameterRegistryProvider><ShaderControls effect={effect} values={{}} onChange={change} /></ParameterRegistryProvider>)
+  const x = screen.getByRole('slider', { name: 'Size X' })
+  const y = screen.getByRole('slider', { name: 'Size Y' })
+  expect(x).toHaveAttribute('aria-valuemin', '0')
+  expect(y).toHaveAttribute('aria-valuemax', '100')
+  fireEvent.keyDown(x, { key: 'ArrowRight' })
+  expect(change).toHaveBeenCalledWith('size', [9, 8])
+  expect(effect.inputs.size).toEqual({ type: 'vec2', label: 'Size' })
+})
+
 const range = { type: 'range', label: 'Strength', min: 0, max: 1, step: 0.01 } as const
 const split: ShaderEffect = {
   name: 'Split Tone', officialKey: 'splitTone', declarationVars: {}, getBody: () => '',

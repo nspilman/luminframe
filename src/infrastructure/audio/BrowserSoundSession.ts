@@ -1,13 +1,17 @@
-import { isTrackId, trackQuery } from '@/domain/audio/TrackId';
-import { transientSensitivity } from './onsets/settings';
+import { clampPreference, type ListeningPreferences } from '@/domain/audio/ListeningSettings';
+import { MAX_TRACK_RESULTS, trackSearchTerm } from '@/domain/audio/TrackSearch';
+import { createTrackCatalog, resolvePlayback } from './TrackCatalog';
+import { trackUrl } from '@/domain/audio/TrackId';
 import { ageOfLastHit, hitEnvelope } from '@/domain/audio/HitTimeline';
 import { soundDebug } from '@/infrastructure/diagnostics/SoundDebug';
-import { SoundAnalysis, zeroRaw, zeroSignals, clamp01, SOUND_CALIBRATION } from '@/domain/audio/SoundAnalysis';
+import { SoundAnalysis, zeroRaw, zeroSignals, SOUND_CALIBRATION } from '@/domain/audio/SoundAnalysis';
 import { ListeningScope, SettingOrigin, SoundSessionPort, initialSoundSnapshot, clampPlaybackPosition } from '@/application/ports/SoundSessionPort';
-declare const __PLYR_API_BASE__: string;
-const PREFERENCES_KEY = 'luminframe.sound.preferences.v1';
+import { readListeningPreferences, saveListeningPreference } from './listeningPreferences';
+const NO_ANALYSIS = {
+    analyzedUntil: 0, analysisCoverage: 'unavailable', hitAnalysis: '', hitCount: 0, lowHitCount: 0,
+} as const;
 const VOLUME_SMOOTHING_SECONDS = 0.03;
-const API = typeof __PLYR_API_BASE__ === 'string' ? __PLYR_API_BASE__ : 'https://api.plyr.fm';
+const catalog = createTrackCatalog();
 /** Owned by the editor's sound-mode lifetime. No capture, recording, or secondary render clock. */
 export class BrowserSoundSession implements SoundSessionPort {
     private state = initialSoundSnapshot();
@@ -26,7 +30,6 @@ export class BrowserSoundSession implements SoundSessionPort {
     private hits: number[] = [];
     private lowHits: number[] = [];
     private searchRequest?: AbortController;
-    private playRequested = false;
     private transportGeneration = 0;
     private searchGeneration = 0;
     private disposed = false;
@@ -35,38 +38,24 @@ export class BrowserSoundSession implements SoundSessionPort {
     private lastWall = 0;
     private waves = [new Float32Array(2048), new Float32Array(2048)];
     private spectra = [new Float32Array(1024), new Float32Array(1024)];
-    private onPageHide = () => this.dispose();
-    private readonly defaults: Pick<typeof this.state, 'volume' | 'sensitivity' | 'hitSensitivity'>;
-    constructor(private readonly scope: ListeningScope = 'editor') {
-        this.restorePreferences();
-        const { volume, sensitivity, hitSensitivity } = this.state;
-        this.defaults = { volume, sensitivity, hitSensitivity };
+    private onPageHide = (event: PageTransitionEvent) => {
+        if (!event.persisted) return this.dispose();
+        // Back/forward restores this same session. Keep the playhead and wait
+        // for an explicit Play gesture before resuming either media or audio.
+        if (this.state.playRequested) this.pause();
+        void this.context?.suspend().catch(() => {});
+    };
+    // Media events from the last pause can arrive before the next play() is issued.
+    private mediaPhase: 'awaiting-play' | 'buffering' | 'playing' = 'awaiting-play';
+    constructor(private readonly scope: ListeningScope = 'editor', listenerVolume?: number) {
+        Object.assign(this.state, readListeningPreferences());
+        if (listenerVolume !== undefined) this.state.volume = clampPreference('volume', listenerVolume);
         window.addEventListener('pagehide', this.onPageHide);
     }
-    private restorePreferences() {
-        try {
-            const saved = JSON.parse(localStorage.getItem(PREFERENCES_KEY) || 'null');
-            if (!saved || typeof saved !== 'object') return;
-            if (typeof saved.volume === 'number' && Number.isFinite(saved.volume) && saved.volume >= 0 && saved.volume <= 1) {
-                this.state.volume = saved.volume;
-            }
-            this.state.hitSensitivity = transientSensitivity(saved.hitSensitivity);
-            if (typeof saved.sensitivity === 'number' && Number.isFinite(saved.sensitivity) && saved.sensitivity >= .25 && saved.sensitivity <= 4) {
-                this.state.sensitivity = saved.sensitivity;
-            }
-        } catch {
-            // Unavailable or malformed local storage must never prevent listening.
-        }
-    }
     // Changing volume after opening a project must never persist that project's calibration.
-    private remember(key: keyof typeof this.defaults, origin: SettingOrigin = 'control') {
+    private remember(key: keyof ListeningPreferences, origin: SettingOrigin = 'control') {
         if (this.scope === 'viewer' || origin === 'project') return;
-        this.defaults[key] = this.state[key];
-        try {
-            localStorage.setItem(PREFERENCES_KEY, JSON.stringify(this.defaults));
-        } catch {
-            // Private or quota-limited storage: retain settings for this session.
-        }
+        saveListeningPreference(key, this.state[key]);
     }
     private setup() {
         if (this.disposed)
@@ -100,13 +89,12 @@ export class BrowserSoundSession implements SoundSessionPort {
         });
         this.context.onstatechange = () => {
             soundDebug.event('audio-event', { event: 'context-state', state: this.context?.state });
-            if (this.context?.state !== 'running')
-                this.state.validity = 'suspended';
+            this.syncPlayback();
         };
     }
     setHitSensitivity(value: number, origin?: SettingOrigin) {
         if (this.disposed) return;
-        const next = transientSensitivity(value);
+        const next = clampPreference('hitSensitivity', value);
         if (next === this.state.hitSensitivity) return;
         this.state.hitSensitivity = next;
         this.remember('hitSensitivity', origin);
@@ -167,18 +155,28 @@ export class BrowserSoundSession implements SoundSessionPort {
         this.lastRead = -1;
         this.lastWall = 0;
     }
+    // A play request needs a ready media element and a running output graph, in either order.
+    private syncPlayback(phase = this.mediaPhase) {
+        if (!this.state.playRequested || !this.media) return;
+        this.mediaPhase = phase;
+        const running = this.context?.state === 'running';
+        this.state.playing = phase === 'playing' && running;
+        this.state.status = this.state.playing ? 'playing' : 'buffering';
+        if (!this.state.playing) this.state.validity = running ? 'unavailable' : 'suspended';
+    }
     private releaseMedia() {
-        this.playRequested = false;
+        this.state.playRequested = false;
         clearTimeout(this.hitSensitivityTimer);
         this.hitRequest?.abort();
         this.hitRequest = undefined;
-        this.state.analyzedUntil = 0; this.state.analysisCoverage = 'unavailable';
+        Object.assign(this.state, NO_ANALYSIS);
         this.hits = []; this.lowHits = [];
-        this.state.hitAnalysis = ''; this.state.hitCount = 0; this.state.lowHitCount = 0;
         this.request?.abort();
         this.request = undefined;
         if (this.media) {
+            this.media.onplay = null;
             this.media.onplaying = null;
+            this.media.onpause = null;
             this.media.onwaiting = null;
             this.media.onstalled = null;
             this.media.onended = null;
@@ -210,7 +208,8 @@ export class BrowserSoundSession implements SoundSessionPort {
     async search(query: string) {
         this.searchRequest?.abort();
         const generation = ++this.searchGeneration;
-        query = query.trim().slice(0, 100);
+        query = trackSearchTerm(query);
+        this.state.searchQuery = query;
         this.state.results = [];
         this.state.searchMessage = '';
         this.state.searching = false;
@@ -222,21 +221,10 @@ export class BrowserSoundSession implements SoundSessionPort {
         this.searchRequest = new AbortController();
         this.state.searching = true;
         try {
-            const response = await fetch(`${API}/xrpc/fm.plyr.unspecced.search?q=${encodeURIComponent(query)}&types=track`, {
-                signal: this.searchRequest.signal
-            });
-            if (!response.ok)
-                throw new Error('Search is unavailable. Try again.');
-            const data = await response.json();
+            const results = await catalog.search(query, MAX_TRACK_RESULTS, this.searchRequest.signal);
             if (this.disposed || generation !== this.searchGeneration)
                 return;
-            const results = data.data ?? data.results;
-            this.state.results = (Array.isArray(results) ? results : []).flatMap((item: any) => {
-                const id = isTrackId(item?.id) ? item.id : String(item?.legacy_id ?? item?.id);
-                if (item?.type !== 'track' || !isTrackId(id)) return [];
-                const artist = item.owner?.display_name || item.owner?.handle || item.artist_display_name || item.artist_handle;
-                return [{id, title: String(item.title || 'Untitled'), artist: String(artist || 'Unknown artist')}];
-            }).slice(0,24);
+            this.state.results = results.map(({ id, title, artist, access }) => ({ id, title, artist, access }));
             this.state.searchMessage = this.state.results.length ? '' : 'No tracks found. Try another search.';
         }
         catch (error) {
@@ -248,6 +236,15 @@ export class BrowserSoundSession implements SoundSessionPort {
                 this.state.searching = false;
         }
     }
+    private confirmPlayback(media: HTMLAudioElement, transport: number) {
+        // A newer Play can own the same element. Only silence it on explicit
+        // pause or when the element has been released.
+        if (media !== this.media || !this.state.playRequested) {
+            media.pause();
+            return false;
+        }
+        return transport === this.transportGeneration;
+    }
     async playTrack(id: string | number) {
         if (this.disposed)
             return;
@@ -256,6 +253,7 @@ export class BrowserSoundSession implements SoundSessionPort {
         this.releaseMedia();
         this.reset();
         this.state.status = 'loading';
+        this.state.playRequested = true;
         this.state.error = '';
         this.state.position = 0;
         this.state.duration = 0;
@@ -268,51 +266,60 @@ export class BrowserSoundSession implements SoundSessionPort {
             if (this.disposed || generation !== this.state.generation)
                 return;
             this.request = new AbortController();
-            const response = await fetch(`${API}/xrpc/fm.plyr.unspecced.getTrack?${trackQuery(String(id))}`, {
-                signal: this.request.signal
-            });
-            if (!response.ok)
-                throw new Error('This track is unavailable. Choose another song.');
-            const data = await response.json();
+            const { track, source } = await resolvePlayback(String(id), this.request.signal);
             if (this.disposed || generation !== this.state.generation)
                 return;
-            const source = data.media?.origins?.find((origin: any) =>
-                typeof origin?.url === 'string' && /^https:\/\/(audio|media)\.plyr\.fm\//.test(origin.url)
-            )?.url;
-            if (data.access?.visibility !== 'public' || data.access.gate || !source)
-                throw new Error('This track is restricted. Choose a public song.');
             const media = new Audio();
             for (const event of ['loadstart', 'loadedmetadata', 'canplay', 'playing', 'pause', 'waiting', 'stalled', 'ended', 'error', 'seeking', 'seeked']) {
                 media.addEventListener(event, () => soundDebug.event('audio-event', { event, generation, position: media.currentTime, paused: media.paused, readyState: media.readyState, networkState: media.networkState, errorCode: media.error?.code }));
             }
             this.media = media;
+            this.mediaPhase = 'buffering';
             media.crossOrigin = 'anonymous';
             media.preload = 'auto';
             const current = () => !this.disposed && this.media === media && generation === this.state.generation;
-            media.onplaying = () => {
-                if (current() && this.playRequested) {
-                    this.state.status = 'playing';
-                    this.state.playing = true;
+            // Browser controls can start a paused song. Only a fresh play event
+            // owns that intent; a delayed playing or seeked event cannot grant it.
+            media.onplay = async () => {
+                if (!current() || media !== this.confirmedMedia || media.paused || media.ended || this.state.playRequested) return;
+                const request = ++this.transportGeneration;
+                this.state.playRequested = true;
+                this.state.error = '';
+                this.syncPlayback('buffering');
+                // After Back, the browser can restart the element while its
+                // output graph is still suspended. Never issue a second play().
+                if (this.context?.state === 'running') return;
+                try {
+                    await this.context?.resume();
+                    if (current() && request === this.transportGeneration) this.syncPlayback();
+                } catch {
+                    if (!current() || request !== this.transportGeneration) return;
+                    this.pause();
+                    this.state.error = 'Press Play here to resume audio.';
                 }
             };
+            const ownsPlayback = () => current() && this.mediaPhase !== 'awaiting-play' && this.state.playRequested;
+            const playing = () => {
+                if (ownsPlayback() && media === this.confirmedMedia)
+                    this.syncPlayback('playing');
+            };
+            media.onplaying = playing;
             const buffering = () => {
-                if (current()) {
-                    this.state.status = 'buffering';
-                    this.state.playing = false;
-                    this.state.validity = 'unavailable';
-                }
+                if (ownsPlayback()) this.syncPlayback('buffering');
             };
             media.onwaiting = buffering;
             media.onstalled = () => {
                 if (media.readyState < 3)
                     buffering();
             };
+            const paused = () => {
+                if (!ownsPlayback() || !media.paused) return;
+                this.settlePlayback(media.ended ? 'ended' : 'paused');
+            };
+            media.onpause = paused;
             media.onended = () => {
-                if (current()) {
-                    this.state.status = 'ended';
-                    this.state.playing = false;
-                    this.state.validity = 'unavailable';
-                }
+                if (ownsPlayback() && media.ended)
+                    this.settlePlayback('ended');
             };
             media.onerror = () => {
                 if (current())
@@ -327,8 +334,8 @@ export class BrowserSoundSession implements SoundSessionPort {
             media.onseeked = () => {
                 if (current()) {
                     this.reset();
-                    this.state.playing = !media.paused;
-                    this.state.status = media.paused ? 'paused' : 'playing';
+                    if (media.paused) paused();
+                    else playing();
                 }
             };
             this.mediaNode = this.context!.createMediaElementSource(media);
@@ -336,55 +343,57 @@ export class BrowserSoundSession implements SoundSessionPort {
             this.mediaNode.connect(this.stereo!);
             media.src = source;
             this.analyzeHits(media);
-            this.playRequested = true;
             await media.play();
-            if (!current() || transport !== this.transportGeneration) {
-                media.pause();
-                return;
-            }
+            if (!this.confirmPlayback(media, transport)) return;
             // Metadata alone cannot confirm a track. Publish identity only once playback starts.
-            this.state.title = String(data.metadata?.title || 'Untitled');
-            this.state.artist = String(data.metadata?.artist_name || data.artist?.profile?.display_name || data.artist?.profile?.handle || 'Unknown artist');
-            this.state.trackUrl = 'https://plyr.fm/track/' + encodeURIComponent(String(id));
-            this.state.status = 'playing';
-            this.state.playing = true;
+            this.state.title = track.title;
+            this.state.artist = track.artist;
+            // A saved numeric selection keeps its original identity after a modern lookup.
+            this.state.trackUrl = trackUrl(String(id));
+            this.syncPlayback('playing');
         }
         catch (error) {
             if (transport === this.transportGeneration)
                 this.failure(error, generation);
         }
     }
-    pause() {
-        this.playRequested = false;
+    private settlePlayback(status: 'paused' | 'ended') {
+        this.state.playRequested = false;
         ++this.transportGeneration;
-        if (this.state.status === 'loading') {
+        if (this.state.status === 'loading' || (this.media && !this.state.trackUrl)) {
             ++this.state.generation;
             this.releaseMedia();
             this.reset();
         }
-        else
-            this.media?.pause();
         this.state.playing = false;
-        this.state.status = 'paused';
+        this.state.status = status;
         this.state.validity = 'unavailable';
     }
+    pause() {
+        this.settlePlayback('paused');
+        this.media?.pause();
+    }
+    // A replacement can expose duration before it has earned the selected
+    // song's controls. Until playback succeeds, only Pause can act on it.
+    private get confirmedMedia() {
+        return this.state.trackUrl ? this.media : undefined;
+    }
     async resume() {
-        const media = this.media;
+        const media = this.confirmedMedia;
         if (!media || this.disposed)
             return;
-        this.playRequested = true;
+        this.state.playRequested = true;
+        this.state.error = '';
         const generation = this.state.generation, transport = ++this.transportGeneration;
+        this.syncPlayback('awaiting-play');
         try {
             await this.context?.resume();
             if (this.disposed || transport !== this.transportGeneration || media !== this.media)
                 return;
+            this.syncPlayback('buffering');
             await media.play();
-            if (this.disposed || transport !== this.transportGeneration || media !== this.media) {
-                media.pause();
-                return;
-            }
-            this.state.playing = true;
-            this.state.status = 'playing';
+            if (!this.confirmPlayback(media, transport)) return;
+            this.syncPlayback('playing');
         }
         catch (error) {
             if (transport === this.transportGeneration)
@@ -392,7 +401,7 @@ export class BrowserSoundSession implements SoundSessionPort {
         }
     }
     seek(position: number) {
-        const media = this.media;
+        const media = this.confirmedMedia;
         if (this.disposed || !media || !Number.isFinite(position) || media.readyState < 1) return;
         const next = clampPlaybackPosition(position, media.duration);
         try {
@@ -416,14 +425,14 @@ export class BrowserSoundSession implements SoundSessionPort {
         this.state.error = '';
     }
     setVolume(value: number) {
-        this.state.volume = clamp01(value);
+        this.state.volume = clampPreference('volume', value);
         if (this.output && this.context) {
             this.output.gain.setTargetAtTime(this.state.volume, this.context.currentTime, VOLUME_SMOOTHING_SECONDS);
         }
         this.remember('volume');
     }
     setSensitivity(value: number, origin?: SettingOrigin) {
-        this.state.sensitivity = Number.isFinite(value) ? Math.max(.25, Math.min(4, value)) : 1;
+        this.state.sensitivity = clampPreference('sensitivity', value);
         this.remember('sensitivity', origin);
     }
     sample() {
@@ -464,7 +473,7 @@ export class BrowserSoundSession implements SoundSessionPort {
         if (soundDebug.due('audio')) { soundDebug.event('audio', {
             accentPeakSinceSample: this.debugAccentPeak,
             generation: this.state.generation, sequence: this.state.sequence,
-            status: this.state.status, playing: this.state.playing, requested: this.playRequested,
+            status: this.state.status, playing: this.state.playing, requested: this.state.playRequested,
             validity: this.state.validity, contextState: this.context?.state, audioTime: this.state.audioTime,
             sampleRate: this.context?.sampleRate, mediaTime: this.media?.currentTime,
             paused: this.media?.paused, readyState: this.media?.readyState, networkState: this.media?.networkState,
@@ -478,10 +487,14 @@ export class BrowserSoundSession implements SoundSessionPort {
     }
     snapshot() {
         this.sample();
-        this.state.position = this.media?.currentTime || 0;
-        this.state.duration = Number.isFinite(this.media?.duration) ? this.media!.duration : 0;
+        const media = this.confirmedMedia;
+        this.state.position = media?.currentTime || 0;
+        this.state.duration = media && Number.isFinite(media.duration) ? media.duration : 0;
         return {
-            ...this.state, signals: {
+            ...this.state,
+            // Precomputation may finish before playback confirms the new song.
+            ...(media ? {} : NO_ANALYSIS),
+            signals: {
                 ...this.state.signals
             }, raw: {
                 ...this.state.raw, bandPower: {

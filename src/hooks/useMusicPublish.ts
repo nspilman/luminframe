@@ -3,26 +3,27 @@ import { LuminframePagePublishAdapter } from '@/infrastructure/adapters/Luminfra
 import { LuminframeVisualizerPublishAdapter } from '@/infrastructure/adapters/LuminframeVisualizerPublishAdapter'
 import { LUMINFRAME_VISUALIZER_COLLECTION } from '@/infrastructure/adapters/luminframeVisualizerRecords'
 import { createVisualizerJournal } from '@/infrastructure/atproto/visualizerDelivery'
+import { readRecordVersion } from '@/infrastructure/atproto/recordVersion'
 import { toVisualizerPageUrl } from '@/lib/publishUrls'
 import type { AtprotoSession } from './useAtprotoSession'
 import type { Projects } from './useProjects'
 import { browserOnlyEffectKey } from '@/lib/shaders/publishability'
 import { toMusicSession } from '@/domain/composition/MusicArrangement'
-import { isMissingScopeError, isSessionExpiredError } from '@/infrastructure/atproto/authErrors'
+import { publishingAuthError } from '@/infrastructure/atproto/authErrors'
 
-type Receipt = { revision: string; url?: string }
+type Receipt = { revision: string; rkey: string; url?: string }
 export function useMusicPublish(
   session: AtprotoSession,
-  work: Pick<Projects, 'revision' | 'captureVisualizer'>,
+  work: Pick<Projects, 'revision' | 'visualizerRevision' | 'captureVisualizer'>,
   active = true
 ) {
   const [receipt, setReceipt] = useState<Receipt>()
   const [journal] = useState(createVisualizerJournal)
   const running = useRef(false)
-  const revision = JSON.stringify([session.did, work.revision])
+  const revision = useMemo(() => JSON.stringify([session.did, work.visualizerRevision]), [session.did, work.visualizerRevision])
   const current = receipt?.revision === revision ? receipt : undefined
   // Changing sessions (even for the same DID), editing or leaving ends this authorization.
-  const context = useMemo(() => ({ revision, agent: session.agent, active }), [revision, session.agent, active])
+  const context = useMemo(() => ({ revision: work.revision, agent: session.agent, active }), [work.revision, session.agent, active])
   const latest = useRef<typeof context | null>(null)
   useLayoutEffect(() => {
     latest.current = context.active ? context : null
@@ -48,32 +49,50 @@ export function useMusicPublish(
     })
     beforeWrite()
 
+    const uri = `at://${did}/${LUMINFRAME_VISUALIZER_COLLECTION}/${attempt.rkey}`
+    // Retry page authorizes only the reserved record, even if the captured
+    // inputs or the journal changed since the dialog was shown.
+    if (current && (current.rkey !== attempt.rkey || !attempt.visualizerCid)) {
+      setReceipt(undefined)
+      throw Error('The publication changed. Review your work before publishing a new copy.')
+    }
+    const pending = { revision, rkey: attempt.rkey }
+    if (attempt.visualizerCid) {
+      // The journal remembers an earlier write. The author may have since
+      // removed or replaced that work. Never recreate it on a page retry.
+      setReceipt(pending)
+      const existing = await readRecordVersion({ uri, cid: attempt.visualizerCid }, LUMINFRAME_VISUALIZER_COLLECTION).catch(() => {
+        throw Error('Could not verify the published visualizer. Retry when connected.')
+      })
+      beforeWrite()
+      if (!existing) {
+        journal.forget(attempt)
+        setReceipt(undefined)
+        throw Error('The visualizer was removed or changed. Review your work before publishing a new copy.')
+      }
+    }
+
     let durable = journal.remember(attempt)
     try {
       if (!attempt.visualizerCid) {
         const result = await new LuminframeVisualizerPublishAdapter(agent).publishMusic(input, attempt, beforeWrite)
         attempt.visualizerCid = result.cid
         durable = journal.remember(attempt)
+        setReceipt(pending)
       }
-      setReceipt({ revision })
       beforeWrite()
-      const visualizer = {
-        uri: `at://${did}/${LUMINFRAME_VISUALIZER_COLLECTION}/${attempt.rkey}`,
-        cid: attempt.visualizerCid,
-      }
+      const visualizer = { uri, cid: attempt.visualizerCid }
       const page = await new LuminframePagePublishAdapter(agent).publishPage({ name: c.name, visualizer }, attempt)
       const url = toVisualizerPageUrl(page.uri)
       if (!url) throw Error('Invalid page address.')
-      journal.remember(attempt, true)
-      setReceipt({ revision, url })
+      journal.forget(attempt)
+      setReceipt({ ...pending, url })
     } catch (e) {
       if (latest.current !== context)
         throw Error('Sharing paused because the piece or account changed. Reopen the original to finish sharing it.')
-      if (isSessionExpiredError(e)) {
-        session.clearSession()
-        throw Error('Your session expired. Sign in again.')
-      }
-      if (isMissingScopeError(e)) throw Error('Sign out and sign back in to grant publishing access.')
+      const auth = publishingAuthError(e)
+      if (auth?.expired) session.clearSession()
+      if (auth) throw Error(auth.message)
       const message = attempt.visualizerCid
         ? 'The visualizer was published. Retry to finish the page.'
         : 'Could not confirm the visualizer. Check your connection and image size.'

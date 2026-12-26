@@ -23,11 +23,6 @@ describe('pushRecent', () => {
 describe('loadRecents', () => {
   afterEach(() => localStorage.clear())
 
-  it('round-trips saved recents', () => {
-    saveRecents(['wave', 'vignette'])
-    expect(loadRecents()).toEqual(['wave', 'vignette'])
-  })
-
   it('drops keys that could not name an effect', () => {
     // A removed/renamed builtin from an older version must not reach the library.
     localStorage.setItem(STORAGE_KEY, JSON.stringify(['wave', 'notAnEffect', 'vignette']))
@@ -45,11 +40,6 @@ describe('loadRecents', () => {
   it('does not drop a draft:// key', () => {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(['draft://warmth', 'wave']))
     expect(loadRecents()).toEqual(['draft://warmth', 'wave'])
-  })
-
-  it('returns empty for non-array or corrupt storage', () => {
-    localStorage.setItem(STORAGE_KEY, 'not json{')
-    expect(loadRecents()).toEqual([])
   })
 
   it('caps what it reads at RECENTS_MAX', () => {

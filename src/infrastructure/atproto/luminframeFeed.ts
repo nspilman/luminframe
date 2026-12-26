@@ -225,6 +225,6 @@ export async function fetchRemixesOf(uri: string) {
 export async function fetchRepoImages(did: string): Promise<LuminframeImageView[]> {
   const { pds, handle } = await resolveIdentity(did)
   if (!pds) throw new Error('Could not reach the author’s server.')
-  const records = await readRecordPages<RawRecord>(pds, did, LUMINFRAME_COLLECTION, true)
+  const records = await readRecordPages<RawRecord>(pds, did, LUMINFRAME_COLLECTION, { newestFirst: true })
   return records.map((record) => recordToView(record, did, pds, handle))
 }

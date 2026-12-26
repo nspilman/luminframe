@@ -1,3 +1,5 @@
+import { countGraphemes } from 'unicode-segmenter/grapheme'
+import { imageAlt } from './text'
 import { defs } from '../../lexicons/com/luminframe/image.json'
 import type { RecipeStep } from '@/types/recipe'
 import { appendAttribution } from '@/infrastructure/adapters/blueskyAttribution'
@@ -8,23 +10,18 @@ export const maxClipBytes = fields.video.maxSize
 
 // AT Protocol limits both perceived characters and encoded bytes. Short text
 // always fits when even three bytes per UTF-16 code unit would fit.
-const characters = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter() : null
-
 function exceedsBytes(text: string, limit: number) {
   return text.length > limit || (text.length * 3 > limit && new Blob([text]).size > limit)
 }
 
 function tooLong(text: string, maxCharacters: number, maxBytes: number) {
   if (exceedsBytes(text, maxBytes)) return true
-  if (text.length <= maxCharacters) return false
-  let count = 0
-  for (const _ of characters?.segment(text) ?? text) if (++count > maxCharacters) return true
-  return false
+  return text.length > maxCharacters && countGraphemes(text) > maxCharacters
 }
 
 /** Check the actual public fields before starting the first destination. */
 export function publishTextError(alt: string, caption: string, bluesky: boolean): string | null {
-  if (tooLong(alt.trim(), fields.alt.maxGraphemes, fields.alt.maxLength))
+  if (tooLong(imageAlt(alt), fields.alt.maxGraphemes, fields.alt.maxLength))
     return 'Alt text is too long. Shorten it to fit 2,000 characters and 10,000 bytes.'
   const title = caption.trim()
   if (tooLong(title, fields.title.maxGraphemes, fields.title.maxLength))

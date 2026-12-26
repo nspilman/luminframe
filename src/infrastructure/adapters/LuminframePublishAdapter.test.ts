@@ -1,26 +1,28 @@
-import type { Agent } from '@atproto/api'
-import type { PublishImageInput } from '@/application/ports/PublishPort'
+/** @jest-environment node */
+import { publicationAgent, publicationInput } from './publicationFixture'
 import { LuminframePublishAdapter } from './LuminframePublishAdapter'
 
-import { readRecordByUri } from '@/infrastructure/atproto/repoRecords'
-jest.mock('@/infrastructure/atproto/repoRecords', () => ({ readRecordByUri: jest.fn(async () => null) }))
+// Exercise the real reconciliation reader. Only the remote services are simulated.
+const originalFetch = global.fetch
+const missing = (status: number) => Response.json({ error: 'RecordNotFound' }, { status })
+const lookup = jest.fn<Promise<Response>, []>()
+beforeEach(() => {
+  lookup.mockReset().mockImplementation(async () => missing(400))
+  global.fetch = async input => new URL(String(input)).hostname === 'plc.directory'
+    ? Response.json({ service: [{ id: '#atproto_pds', serviceEndpoint: 'https://publisher.invalid' }] })
+    : lookup()
+})
+afterEach(() => { global.fetch = originalFetch })
 
-const input: PublishImageInput = {
-  delivery: { id: 'same-key', createdAt: '2026-01-01T00:00:00Z' },
-  bytes: new Uint8Array([1]), mimeType: 'image/jpeg', alt: 'A photo',
-  aspectRatio: { width: 32, height: 32 },
-  video: { bytes: new Uint8Array([2]), mimeType: 'video/mp4' },
-}
 function setup() {
-  const createRecord = jest.fn().mockResolvedValue({ data: { uri: 'at://did:plc:test/com.luminframe.image/same-key', cid: 'stored' } })
-  const uploadBlob = jest.fn().mockResolvedValueOnce({ data: { blob: 'still' } })
-    .mockResolvedValue({ data: { blob: 'video' } })
-  const adapter = new LuminframePublishAdapter({
-    assertDid: 'did:plc:test', uploadBlob, com: { atproto: { repo: { createRecord } } },
-  } as unknown as Agent)
-  return { createRecord, uploadBlob, save: () => adapter.publishImage(input) }
+  const input = publicationInput({ video: { bytes: new Uint8Array([2]), mimeType: 'video/mp4' } })
+  const { connect, uploadBlob, createRecord } = publicationAgent()
+  uploadBlob.mockResolvedValueOnce({ data: { blob: 'still' } }).mockResolvedValue({ data: { blob: 'video' } })
+  const adapter = new LuminframePublishAdapter(connect())
+  return { input, createRecord, uploadBlob, save: () => adapter.publishImage(input) }
 }
-test('a rejected clip can fall back to a still under the reserved address', async () => {
+test.each([400, 404])('only confirmed absence permits a still fallback under the reserved address (%i)', async status => {
+  lookup.mockResolvedValueOnce(missing(status))
   const { createRecord, save } = setup()
   createRecord.mockRejectedValueOnce({ status: 400 })
   await expect(save()).resolves.toMatchObject({ videoSaved: false })
@@ -34,16 +36,27 @@ test('an uncertain write never triggers a second write with a different payload'
   expect(createRecord).toHaveBeenCalledTimes(1)
 })
 test('successful animation uploads are reported and attached to the photo', async () => {
-  const { createRecord, uploadBlob, save } = setup()
+  const { input, createRecord, uploadBlob, save } = setup()
   await expect(save()).resolves.toMatchObject({ videoSaved: true })
   expect(uploadBlob).toHaveBeenLastCalledWith(input.video!.bytes, { encoding: 'video/mp4' })
   expect(createRecord.mock.calls[0][0].record.video).toBe('video')
 })
 
+test.each([401, 403, 408, 429, 500, 503])('RecordNotFound on HTTP %i cannot downgrade the video', async status => {
+  const { createRecord, save, uploadBlob } = setup()
+  createRecord.mockRejectedValueOnce({ status: 400 })
+  lookup.mockResolvedValueOnce(missing(status))
+  await expect(save()).rejects.toMatchObject({ status: 400 })
+  expect(createRecord).toHaveBeenCalledTimes(1)
+  await expect(save()).resolves.toMatchObject({ videoSaved: true })
+  expect(createRecord.mock.calls[1]).toEqual(createRecord.mock.calls[0])
+  expect(uploadBlob).toHaveBeenCalledTimes(2)
+})
+
 test('a 400 with an unreachable record cannot justify a second, different write', async () => {
   const { createRecord, save } = setup()
   createRecord.mockRejectedValueOnce({ status: 400 })
-  jest.mocked(readRecordByUri).mockRejectedValueOnce(Error('offline'))
+  lookup.mockRejectedValueOnce(Error('offline'))
   await expect(save()).rejects.toMatchObject({ status: 400 })
   expect(createRecord).toHaveBeenCalledTimes(1)
 })

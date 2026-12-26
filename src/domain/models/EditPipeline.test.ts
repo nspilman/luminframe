@@ -6,7 +6,36 @@ import { ShaderType } from '@/types/shader';
 const makeImage = (id = 'img-1') =>
   new Image(id, new Dimensions(4, 2), { url: `blob:${id}` });
 
+const threeEffects = () =>
+  EditPipeline.empty()
+    .append('colorTint', { amount: 0.2 })
+    .append('vignette', { amount: 0.5 })
+    .append('wave', {});
+
 describe('EditPipeline', () => {
+  it.each<[string, (p: EditPipeline) => EditPipeline]>([
+    ['withSource', p => p.withSource(makeImage())],
+    ['append', p => p.append('wave', {})],
+    ['replaceAt', p => p.replaceAt(0, { amount: 0.9 })],
+    ['toggleHiddenAt', p => p.toggleHiddenAt(0)],
+    ['removeAt', p => p.removeAt(0)],
+    ['move', p => p.move(0, 2)],
+  ])('%s leaves the original intact', (_, apply) => {
+    const original = threeEffects();
+    expect(apply(original)).not.toBe(original);
+    expect(original).toEqual(threeEffects());
+  });
+
+  it.each([-1, 3, 1.5, NaN])('ignores invalid layer index %p', index => {
+    const pipeline = threeEffects();
+    expect(pipeline.replaceAt(index, {})).toBe(pipeline);
+    expect(pipeline.toggleHiddenAt(index)).toBe(pipeline);
+    expect(pipeline.removeAt(index)).toBe(pipeline);
+    expect(pipeline.move(index, 1)).toBe(pipeline);
+    expect(pipeline.move(1, index)).toBe(pipeline);
+    expect(pipeline).toEqual(threeEffects());
+  });
+
   describe('empty', () => {
     it('has no source', () => {
       expect(EditPipeline.empty().source).toBeNull();
@@ -21,12 +50,6 @@ describe('EditPipeline', () => {
     it('anchors the edit to the given image', () => {
       const source = makeImage();
       expect(EditPipeline.empty().withSource(source).source).toBe(source);
-    });
-
-    it('does not mutate the original', () => {
-      const original = EditPipeline.empty();
-      original.withSource(makeImage());
-      expect(original.source).toBeNull();
     });
 
     it('keeps the committed effects', () => {
@@ -47,12 +70,6 @@ describe('EditPipeline', () => {
     it('carries the params it was committed with', () => {
       const pipeline = EditPipeline.empty().append('colorTint' as ShaderType, { a: 1 });
       expect(pipeline.effects[0].params).toEqual({ a: 1 });
-    });
-
-    it('does not mutate the original', () => {
-      const original = EditPipeline.empty();
-      original.append('colorTint' as ShaderType, {});
-      expect(original.effects).toHaveLength(0);
     });
   });
 
@@ -76,17 +93,6 @@ describe('EditPipeline', () => {
       const result = twoEffects().replaceAt(0, { amount: 0.9 });
       expect(result.effects[1].params).toEqual({ amount: 0.5 });
     });
-
-    it('leaves the pipeline unchanged for an out-of-range index', () => {
-      const result = twoEffects().replaceAt(5, { amount: 0.9 });
-      expect(result.effects.map((e) => e.params)).toEqual([{ amount: 0.2 }, { amount: 0.5 }]);
-    });
-
-    it('does not mutate the original', () => {
-      const original = twoEffects();
-      original.replaceAt(0, { amount: 0.9 });
-      expect(original.effects[0].params).toEqual({ amount: 0.2 });
-    });
   });
 
   describe('toggleHiddenAt', () => {
@@ -105,11 +111,6 @@ describe('EditPipeline', () => {
       expect(toggled.effects.map((e) => e.type)).toEqual(['colorTint', 'vignette']);
       expect(toggled.effects[0].params).toEqual({ a: 1 });
     });
-
-    it('leaves the pipeline unchanged for an out-of-range index', () => {
-      const pipeline = one();
-      expect(pipeline.toggleHiddenAt(5)).toBe(pipeline);
-    });
   });
 
   describe('replaceAt on a hidden effect', () => {
@@ -123,36 +124,13 @@ describe('EditPipeline', () => {
   });
 
   describe('removeAt', () => {
-    const threeEffects = () =>
-      EditPipeline.empty()
-        .append('colorTint' as ShaderType, {})
-        .append('vignette' as ShaderType, {})
-        .append('wave' as ShaderType, {});
-
     it('drops the effect at the given index', () => {
       const result = threeEffects().removeAt(1);
       expect(result.effects.map((e) => e.type)).toEqual(['colorTint', 'wave']);
     });
-
-    it('leaves the pipeline unchanged for an out-of-range index', () => {
-      const result = threeEffects().removeAt(5);
-      expect(result.effects.map((e) => e.type)).toEqual(['colorTint', 'vignette', 'wave']);
-    });
-
-    it('does not mutate the original', () => {
-      const original = threeEffects();
-      original.removeAt(0);
-      expect(original.effects).toHaveLength(3);
-    });
   });
 
   describe('move', () => {
-    const threeEffects = () =>
-      EditPipeline.empty()
-        .append('colorTint' as ShaderType, {})
-        .append('vignette' as ShaderType, {})
-        .append('wave' as ShaderType, {});
-
     it('moves an effect later in the order', () => {
       const result = threeEffects().move(0, 2);
       expect(result.effects.map((e) => e.type)).toEqual(['vignette', 'wave', 'colorTint']);
@@ -161,17 +139,6 @@ describe('EditPipeline', () => {
     it('moves an effect earlier in the order', () => {
       const result = threeEffects().move(2, 0);
       expect(result.effects.map((e) => e.type)).toEqual(['wave', 'colorTint', 'vignette']);
-    });
-
-    it('leaves the pipeline unchanged for an out-of-range index', () => {
-      const result = threeEffects().move(0, 9);
-      expect(result.effects.map((e) => e.type)).toEqual(['colorTint', 'vignette', 'wave']);
-    });
-
-    it('does not mutate the original', () => {
-      const original = threeEffects();
-      original.move(0, 2);
-      expect(original.effects.map((e) => e.type)).toEqual(['colorTint', 'vignette', 'wave']);
     });
   });
 });

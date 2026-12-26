@@ -44,7 +44,7 @@ test('one stable fingerprint per used key survives JSON, portable looks and reor
   }
   expect(sameEffectDefinition(gatedEffect, wave)).toBe(true)
   const restored = JSON.parse(JSON.stringify(toMusicSession(captured)))
-  await expect(verifyEffectVersions(restored, { ...registry, wave })).resolves.toBeUndefined()
+  await expect(verifyEffectVersions(restored, { ...registry, wave })).resolves.toEqual({ ...registry, wave })
 })
 
 test('a changed definition, hidden step or draft aborts before decoding or mutating the live edit', async () => {
@@ -67,7 +67,7 @@ test('legacy projects need no Web Crypto, and previously recorded versions canno
   const captured = await withEffectVersions(document, registry)
   Object.defineProperty(globalThis, 'crypto', { configurable: true, value: {} })
   await expect(withEffectVersions(document, registry)).resolves.toBe(document)
-  await expect(verifyEffectVersions(document, registry)).resolves.toBeUndefined()
+  await expect(verifyEffectVersions(document, registry)).resolves.toEqual(registry)
   await expect(verifyEffectVersions(captured, registry)).rejects.toThrow(/HTTPS/)
 })
 

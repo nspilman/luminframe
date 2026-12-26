@@ -2,8 +2,9 @@ import { validCategories } from '@/effects-contract'
 import { categoryIndex, type CategoryIndex } from '@/lib/shaders/catalog'
 import { useEffect, useSyncExternalStore } from 'react'
 import { fetchOfficialLibrary, type OfficialLibrary } from '@/infrastructure/atproto/effectRecords'
-import { officialRecipeKey } from '@/lib/shaders/toEffectDefinition'
-import { buildCustomEffectEntries, CustomEffectEntry } from './useCustomEffects'
+import { compileCollection, type CustomEffectEntry } from '@/lib/shaders/effectEntries'
+
+export { rekeyOfficialEntries } from '@/lib/shaders/effectEntries'
 
 /**
  * The official effect library, loaded from canon — the effects the featured
@@ -45,42 +46,15 @@ export interface OfficialEffectsState {
   names: Record<string, string>
 }
 
-/**
- * Re-key canon entries to the recipe wire format where the slug is known.
- * Only luminframe.com's own records qualify — a featured community effect
- * whose rkey happens to match a builtin slug is a different effect and keeps
- * its at:// key.
- */
-export function rekeyOfficialEntries(entries: CustomEffectEntry[]): CustomEffectEntry[] {
-  return entries.map((entry) => {
-    const short = officialRecipeKey(entry.key)
-    if (!short) return entry
-    return { ...entry, key: short }
-  })
-}
-
 function compileLibrary(library: OfficialLibrary, fallback?: OfficialEffectsState) {
-  const raw = [...library.archive, ...library.records]
-  const { entries: compiled } = buildCustomEffectEntries(raw)
-  const members = library.incomplete?.members ?? library.records.map(r => r.uri)
-  const unavailable: string[] = []
-  const usingSaved: string[] = []
   const previous = new Map([...(fallback?.archive ?? []), ...(fallback?.entries ?? [])].map(e => [e.key, e]))
-  const current = new Map(compiled.map(e => [e.key, e]))
-  const names = Object.create(null) as Record<string, string>
-  function resolve(uri: string): CustomEffectEntry[] {
-    const key = officialRecipeKey(uri) ?? uri
-    const entry = current.get(uri) ?? previous.get(key)
-    if (!entry) {
-      unavailable.push(uri)
-      return []
-    }
-    if (!current.has(uri)) usingSaved.push(uri)
-    names[uri] = names[key] = entry.effect.name
-    return [entry.key === key ? entry : { ...entry, key }]
-  }
-  const entries = members.flatMap(resolve)
-  const archive = library.archive.flatMap(record => resolve(record.uri))
+  const members = library.incomplete?.members ?? library.records.map(r => r.uri)
+  const { entries, unavailable, names, usingSaved } = compileCollection(members, library.records, previous)
+  const history = compileCollection(library.archive.map(record => record.uri), library.archive, previous)
+  const archive = history.entries
+  unavailable.push(...history.unavailable)
+  usingSaved.push(...history.usingSaved)
+  Object.assign(names, history.names)
   const archiveUnavailable = library.incomplete?.archiveUnavailable
   if (archiveUnavailable) {
     // An unreachable publisher cannot tell us which historical recipes

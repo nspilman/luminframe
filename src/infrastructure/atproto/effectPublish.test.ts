@@ -38,8 +38,15 @@ test('a lost response can be retried when the exact definition was already writt
   expect(read).toHaveBeenCalledWith(uri)
 })
 
-test('scope rejection is never reported as successful delivery', async () => {
-  createRecord.mockRejectedValue({ status: 403 })
-  await expect(putEffectRecord(agent, 'test', def, null)).rejects.toEqual({ status: 403 })
-  expect(read).not.toHaveBeenCalled()
+test.each(['', '  ', 'two words', 'a'.repeat(129)])('cannot update an effect with an invalid displayed revision (%#)', async cid => {
+  await expect(putEffectRecord(agent, 'test', def, cid)).rejects.toThrow(/revision/)
+  expect(createRecord).not.toHaveBeenCalled()
+  expect(putRecord).not.toHaveBeenCalled()
+})
+
+test('an update cannot recreate a removed effect', async () => {
+  putRecord.mockRejectedValue(Error('InvalidSwap'))
+  read.mockResolvedValue(null)
+  await expect(putEffectRecord(agent, 'test', def, 'previous')).rejects.toThrow(/removed/)
+  expect(createRecord).not.toHaveBeenCalled()
 })

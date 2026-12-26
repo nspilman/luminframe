@@ -29,15 +29,18 @@ export class InMemoryShaderRepositoryAdapter implements ShaderRepositoryPort {
     this.reconcile()
   }
 
-  retain(keys: Iterable<EffectKey>): void {
+  // A restored document starts a new history. Pin the definitions it verified,
+  // even if the previous workspace or a refresh used the same keys differently.
+  retain(keys: Iterable<EffectKey>, restored?: EffectRegistry): void {
     this.references = new Set(keys)
-    this.reconcile()
+    this.reconcile(restored)
   }
 
-  private reconcile(): void {
+  private reconcile(restored?: EffectRegistry): void {
     const next: EffectRegistry = {}
     for (const key of this.references) {
-      if (Object.hasOwn(this.retained, key)) next[key] = this.retained[key]
+      if (restored && Object.hasOwn(restored, key)) next[key] = restored[key]
+      else if (Object.hasOwn(this.retained, key)) next[key] = this.retained[key]
       else if (Object.hasOwn(this.catalog, key)) next[key] = this.catalog[key]
     }
     if (Object.keys(next).length === Object.keys(this.retained).length &&

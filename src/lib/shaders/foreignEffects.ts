@@ -1,69 +1,122 @@
 import { EFFECT_COLLECTION } from '@/effects-contract'
-import { EffectRegistry } from '@/types/shader'
-import { fetchRecordByUri, RawRecord } from '@/infrastructure/atproto/repoRecords'
+import type { EffectRegistry } from '@/types/shader'
+import { fetchRecordByUri } from '@/infrastructure/atproto/repoRecords'
 import { parseAtUri } from '@/infrastructure/atproto/publicNetwork'
-import { CustomEffectEntry, buildCustomEffectEntries } from '@/hooks/useCustomEffects'
+import { type CustomEffectEntry, buildCustomEffectEntries } from './effectEntries'
+import { officialEffectUri, officialRecipeKey } from './toEffectDefinition'
+import { parseDraftKey } from '../effectDrafts'
+import type { ReplaySources } from './effectVersions'
 
-/**
- * Other authors' effects, resolved on demand. A Look (or a shared image's
- * recipe) may reference at:// effects the local registry doesn't hold —
- * anyone's, not just the signed-in user's. Resolving fetches each record once
- * and runs it through the identical parse → hydrate → compile pipeline as
- * every other source, so a foreign effect can't bypass the grammar either.
- *
- * Resolved entries live in a module cache and are announced with one event;
- * useForeignEffects folds them into the registry, so the render path, the
- * hydrator, and macro bounds all see them the same way.
- */
-
-const cache = new Map<string, CustomEffectEntry | { reasons: string[] }>()
+// Projects, shared recipes and visualizers name records by exact URI or by
+// legacy recipe alias. Share one read per URI but expose only requested keys
+// to the render registry. Replay never changes the curated library.
+type Resolution = CustomEffectEntry | { reasons: string[] }
+const pending = new Map<string, Promise<Resolution>>()
+const entries = new Map<string, CustomEffectEntry>()
 
 export const FOREIGN_EFFECTS_CHANGED_EVENT = 'luminframe.foreignEffects.changed'
 
-/** Every foreign effect resolved so far, registry-ready. */
 export function foreignEffectEntries(): CustomEffectEntry[] {
-  return [...cache.values()].filter((v): v is CustomEffectEntry => 'effect' in v)
+  return [...entries.values()]
 }
 
-/** True for a key this module could resolve: an at:// effect-collection URI. */
-function isForeignEffectKey(key: string, registry: EffectRegistry): boolean {
-  return (
-    !(key in registry) &&
-    (!cache.has(key) || 'reasons' in cache.get(key)!) &&
-    parseAtUri(key)?.collection === EFFECT_COLLECTION
-  )
+function resolveRecord(uri: string, fetchRecord: typeof fetchRecordByUri): Promise<Resolution> {
+  const existing = pending.get(uri)
+  if (existing) return existing
+
+  const request = fetchRecord(uri).then(record => {
+    if (!record || record.uri !== uri) {
+      return { reasons: ['record not found (deleted, or its PDS is unreachable)'] }
+    }
+    const { entries, skipped } = buildCustomEffectEntries([record])
+    return entries[0] ?? { reasons: skipped[0]?.reasons ?? ['record failed validation'] }
+  })
+  pending.set(uri, request)
+  // Share only in-flight reads. A cached definition may belong to a different revision.
+  const release = () => pending.delete(uri)
+  request.then(release, release)
+  return request
 }
 
-/**
- * Fetch and validate every unresolved at:// effect among the step keys.
- * Returns the keys that stayed unresolvable, with their named reasons; the
- * resolved land in the cache (and, via the change event, the registry).
- */
+function alternateKey(key: string) {
+  return officialEffectUri(key) ?? officialRecipeKey(key)
+}
+
+/** A project or viewer can use a retained version or recover from a stale
+ * catalog without mutating the active workspace or its discovery results. */
+export function replaySources(
+  catalog: EffectRegistry, retained: EffectRegistry = {}, fetchRecord = fetchRecordByUri
+): ReplaySources & { remember(): void } {
+  const reads = new Map<string, { before?: CustomEffectEntry; entry: CustomEffectEntry }>()
+  return {
+    *candidates(key, versioned) {
+      const alias = alternateKey(key)
+      if (alias && Object.hasOwn(catalog, alias)) yield catalog[alias]
+      for (const k of alias ? [key, alias] : [key]) {
+        if (Object.hasOwn(retained, k)) yield retained[k]
+        const cached = entries.get(k)
+        if (cached) yield cached.effect
+      }
+      // Reverting a local draft allocates another revision key. Only a
+      // fingerprinted save can prove that a sibling revision is identical.
+      const draft = versioned && parseDraftKey(key)
+      if (draft) {
+        for (const registry of [catalog, retained]) {
+          for (const k of Object.keys(registry)) {
+            if (k !== key && parseDraftKey(k) === draft) yield registry[k]
+          }
+        }
+      }
+    },
+    async read(key) {
+      const uri = officialEffectUri(key) ?? key
+      if (parseAtUri(uri)?.collection !== EFFECT_COLLECTION) return
+      const before = entries.get(key)
+      const result = await resolveRecord(uri, fetchRecord)
+      if ('reasons' in result) return
+      reads.set(key, { before, entry: { ...result, key } })
+      return result.effect
+    },
+    // Publish to the shared replay cache only after the caller accepts the whole edit.
+    remember() {
+      let changed = false
+      for (const [key, { before, entry }] of reads) {
+        if (entries.get(key) !== before) continue
+        entries.set(key, entry)
+        changed = true
+      }
+      if (changed) window.dispatchEvent(new Event(FOREIGN_EFFECTS_CHANGED_EVENT))
+    },
+  }
+}
+
 export async function resolveForeignEffects(
   stepKeys: readonly string[],
   registry: EffectRegistry,
-  fetchRecord: (uri: string) => Promise<RawRecord | null> = fetchRecordByUri
+  fetchRecord = fetchRecordByUri
 ): Promise<{ unresolved: Array<{ key: string; reasons: string[] }> }> {
-  const wanted = [...new Set(stepKeys)].filter((key) => isForeignEffectKey(key, registry))
-  if (wanted.length > 0) {
-    await Promise.all(
-      wanted.map(async (key) => {
-        const record = await fetchRecord(key)
-        if (!record) {
-          cache.set(key, { reasons: ['record not found (deleted, or its PDS is unreachable)'] })
-          return
-        }
-        const { entries, skipped } = buildCustomEffectEntries([record])
-        cache.set(key, entries[0] ?? { reasons: skipped[0]?.reasons ?? ['record failed validation'] })
-      })
-    )
-    window.dispatchEvent(new Event(FOREIGN_EFFECTS_CHANGED_EVENT))
-  }
+  const wanted = [...new Set(stepKeys)].filter(key => !Object.hasOwn(registry, key) && !entries.has(key))
+  const results = await Promise.all(wanted.map(async key => {
+    const uri = officialEffectUri(key) ?? key
+    if (parseAtUri(uri)?.collection !== EFFECT_COLLECTION) return
+    const alias = alternateKey(key)
+    const cached = alias && entries.get(alias)
+    return { key, result: cached || await resolveRecord(uri, fetchRecord) }
+  }))
+
   const unresolved: Array<{ key: string; reasons: string[] }> = []
-  for (const key of stepKeys) {
-    const cached = cache.get(key)
-    if (cached && 'reasons' in cached) unresolved.push({ key, reasons: cached.reasons })
+  let changed = false
+  for (const item of results) {
+    if (!item || entries.has(item.key)) continue
+    const { key, result } = item
+    if ('reasons' in result) {
+      unresolved.push({ key, reasons: result.reasons })
+    } else {
+      entries.set(key, result.key === key ? result : { ...result, key })
+      changed = true
+    }
   }
+  if (changed) window.dispatchEvent(new Event(FOREIGN_EFFECTS_CHANGED_EVENT))
   return { unresolved }
 }
 

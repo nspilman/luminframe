@@ -41,63 +41,31 @@ export class Image {
       throw new Error(`File must be an image, got ${file.type}`);
     }
 
-    return new Promise((resolve, reject) => {
-      const img = new window.Image();
-      const url = URL.createObjectURL(file);
-
-      img.onload = () => {
-        try {
-          const dimensions = new Dimensions(img.width, img.height);
-          const image = new Image(
-            crypto.randomUUID(),
-            dimensions,
-            { url, blob: file }
-          );
-          resolve(image);
-        } catch (error) {
-          URL.revokeObjectURL(url);
-          reject(error);
-        }
-      };
-
-      img.onerror = () => {
-        URL.revokeObjectURL(url);
-        reject(new Error('Failed to load image'));
-      };
-
-      img.src = url;
-    });
+    const url = URL.createObjectURL(file);
+    try {
+      return await Image.load({ url, blob: file });
+    } catch (error) {
+      URL.revokeObjectURL(url);
+      throw error;
+    }
   }
 
-  /**
-   * Load image from a URL
-   */
-  static async fromUrl(url: string): Promise<Image> {
-    return new Promise((resolve, reject) => {
-      const img = new window.Image();
+  static fromUrl(url: string): Promise<Image> {
+    return Image.load({ url });
+  }
 
-      img.onload = () => {
-        try {
-          const dimensions = new Dimensions(img.width, img.height);
-          const image = new Image(
-            crypto.randomUUID(),
-            dimensions,
-            { url }
-          );
-          resolve(image);
-        } catch (error) {
-          reject(error);
-        }
-      };
-
-      img.onerror = () => {
-        // A saved image URL can contain the entire private photo.
-        reject(new Error('Could not read this image. Check the file or try a different copy.'));
-      };
-
-      img.crossOrigin = 'anonymous';
-      img.src = url;
+  private static async load(data: ImageData): Promise<Image> {
+    const img = new window.Image();
+    if (!data.blob) img.crossOrigin = 'anonymous';
+    await new Promise<void>((resolve, reject) => {
+      img.onload = () => resolve();
+      // A saved URL can contain the entire private photo.
+      img.onerror = () => reject(new Error(data.blob
+        ? 'Failed to load image'
+        : 'Could not read this image. Check the file or try a different copy.'));
+      img.src = data.url;
     });
+    return new Image(crypto.randomUUID(), new Dimensions(img.width, img.height), data);
   }
 
   /**

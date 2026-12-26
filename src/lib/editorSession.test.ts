@@ -111,6 +111,27 @@ describe('sound session persistence', () => {
       expect(loadEditorSession()).toBeNull();
     } finally { global.fetch = originalFetch; }
   });
+  it('round-trips a long shader parameter alongside strength and refuses lossy saves', async () => {
+    const originalFetch = global.fetch
+    global.fetch = jest.fn().mockResolvedValue({ blob: async () => new Blob(['pixels'], { type: 'image/png' }) })
+    const routes = [{ ...binding, target: 'opacity' }, { ...binding, target: 'a'.repeat(65) }]
+    const state = {
+      source: image, selectedShader: 'wave', draftVars: {}, draftSound: routes,
+      effects: [{ type: 'wave', params: {}, sound: routes }],
+    }
+    try {
+      const saved = await serializeSession(state)
+      const restored = await deserializeSession(JSON.parse(JSON.stringify(saved)))
+      expect(restored.draftSound).toEqual(routes)
+      expect(restored.effects[0].sound).toEqual(routes)
+      const broken = [...routes, { ...binding, target: 'bad-name' }]
+      await expect(serializeSession({ ...state, draftSound: broken })).rejects.toThrow('sound connection')
+      await expect(serializeSession({ ...state, effects: [{ ...state.effects[0], sound: broken }] }))
+        .rejects.toThrow('sound connection')
+    } finally {
+      global.fetch = originalFetch
+    }
+  })
   it('discards malformed connections without losing the edit', async () => {
     const restored = await deserializeSession({
       version: 4, sourceId: 'source', selectedShader: null, draft: {},

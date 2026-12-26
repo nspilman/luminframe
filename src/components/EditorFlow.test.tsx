@@ -37,10 +37,8 @@ const snapshot = {
   selectedShader: 'wave',
 }
 const editor = {
-  appliedEffects: [],
   source,
-  selectedShader: 'wave',
-  varValues: {},
+  editRevision: 'wave', visualizerRevision: 'wave',
   captureComposition: jest.fn(async () => snapshot),
   restoreComposition: jest.fn(),
   resetWorkspace: jest.fn(),
@@ -53,12 +51,10 @@ const listening = {
   reducedMotion: false,
   setReducedMotion: jest.fn(),
 }
-const registry = { wave: {} }
 function Workspace({ photo = true }: { photo?: boolean }) {
   const work = useProjects(
     { ...editor, source: photo ? source : null } as any,
     listening as any,
-    registry as any,
     true,
     true
   )
@@ -121,7 +117,7 @@ test('a blank workspace can reopen a complete project, with no premature share o
   expect(screen.queryByText('Share')).toBeNull()
   fireEvent.click(screen.getByText('Open project'))
   fireEvent.click(await screen.findByText('Home'))
-  await waitFor(() => expect(editor.restoreComposition).toHaveBeenCalledWith(snapshot, registry, expect.any(Function)))
+  await waitFor(() => expect(editor.restoreComposition).toHaveBeenCalledWith(snapshot, expect.any(Function)))
   expect(listening.audio.restoreSelection).toHaveBeenCalledWith(c.music)
 })
 test('publishing a second photo starts without the prior alt text or destinations', () => {
@@ -197,7 +193,7 @@ jest.mock('./sound/sound.css', () => ({}))
 test('an unsuccessful sign-in keeps unsaved work dirty, and a failed backup prevents redirect', async () => {
   let project!: ReturnType<typeof useProjects>
   function Checkpoint() {
-    project = useProjects(editor as any, listening as any, registry as any, true, true)
+    project = useProjects(editor as any, listening as any, true, true)
     return null
   }
   render(

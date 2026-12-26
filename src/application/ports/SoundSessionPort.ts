@@ -1,37 +1,30 @@
+import { LISTENING_DEFAULTS, type ListeningPreferences } from '@/domain/audio/ListeningSettings';
+import type { TrackMetadata } from './TrackCatalogPort';
 import { SoundRaw, SoundSignals, zeroRaw, zeroSignals } from '@/domain/audio/SoundAnalysis';
 export type { SoundSignals } from '@/domain/audio/SoundAnalysis';
-export interface SoundTrack {
-    id: string;
-    title: string;
-    artist: string;
-}
+export type SoundTrack = Pick<TrackMetadata, 'id' | 'title' | 'artist' | 'access'>;
 /** Durable musical choice; playback and analysis state are intentionally absent. */
-export interface SoundSelection {
+export interface SoundSelection extends ListeningPreferences {
     trackUrl: string;
     title: string;
     artist: string;
-    volume: number;
-    sensitivity: number;
-    hitSensitivity: number;
 }
-export interface SoundSnapshot {
+export interface SoundSnapshot extends SoundSelection {
     signals: SoundSignals;
     raw: SoundRaw;
     status: 'idle' | 'loading' | 'playing' | 'paused' | 'buffering' | 'ended' | 'error';
     validity: 'unavailable' | 'valid' | 'suspended';
-    title: string;
-    artist: string;
-    trackUrl: string;
+    /** Pause remains available from the start of lookup through any buffering. */
+    playRequested: boolean;
     playing: boolean;
     position: number;
     duration: number;
+    /** The submitted query that owns results, progress and feedback. */
+    searchQuery: string;
     results: SoundTrack[];
     searching: boolean;
     searchMessage: string;
     error: string;
-    volume: number;
-    sensitivity: number;
-    hitSensitivity: number;
     audioTime: number;
     sequence: number;
     generation: number;
@@ -67,12 +60,16 @@ export function clampPlaybackPosition(position: number, duration: number): numbe
     return Math.max(0, Math.min(duration, position));
 }
 
-export const initialSoundSnapshot = (): SoundSnapshot => ({
-    signals: zeroSignals(), raw: zeroRaw(), status: 'idle', validity: 'unavailable', title: '', artist: '', trackUrl: '', playing: false, position: 0, duration: 0, results: [], searching: false, searchMessage: '', error: '', volume: .65, sensitivity: 1, hitSensitivity: 1, audioTime: 0, sequence: 0, generation: 0
+export const initialSoundSelection = (): SoundSelection => ({
+    trackUrl: '', title: '', artist: '', ...LISTENING_DEFAULTS,
 });
 
-export const initialSoundSelection = (): SoundSelection => ({
-    trackUrl: '', title: '', artist: '', volume: .65, sensitivity: 1, hitSensitivity: 1,
+export const initialSoundSnapshot = (): SoundSnapshot => ({
+    ...initialSoundSelection(),
+    playRequested: false, playing: false, status: 'idle', validity: 'unavailable',
+    signals: zeroSignals(), raw: zeroRaw(), position: 0, duration: 0, audioTime: 0,
+    searchQuery: '', results: [], searching: false, searchMessage: '', error: '',
+    sequence: 0, generation: 0,
 });
 
 export function soundSelection(snapshot: SoundSnapshot): SoundSelection {

@@ -9,24 +9,28 @@ import * as store from '@/infrastructure/composition/CompositionStore'
 import { CompositionControls } from './CompositionControls'
 
 const mockPublishState = jest.fn()
-jest.mock('@/hooks/useMusicPublish', () => ({ useMusicPublish: () => mockPublishState() }))
+jest.mock('@/hooks/useMusicPublish', () => ({
+  useMusicPublish: (_session: unknown, _work: unknown, active: boolean) => mockPublishState(active),
+}))
 jest.mock('../BlueskyAuth', () => ({ BlueskyAuth: () => null }))
-jest.mock('@/lib/shaders/foreignEffects', () => ({}))
 jest.mock('@/infrastructure/composition/CompositionStore', () => ({
   listCompositions: jest.fn(async () => []),
   saveComposition: jest.fn(),
 }))
 
-function Editor({ active = true, hasPhoto = true, title = '' }: { active?: boolean; hasPhoto?: boolean; title?: string }) {
+function Editor({ active = true, hasPhoto = true, title = '', loading = false }: {
+  active?: boolean; hasPhoto?: boolean; title?: string; loading?: boolean
+}) {
   const project = useProjects({
+    isLoadingImage: loading,
     source: hasPhoto ? { id: 'photo' } : null,
-    remixParent: null, appliedEffects: [], selectedShader: null, editingIndex: null, varValues: {},
+    editRevision: hasPhoto ? 'photo' : null, visualizerRevision: hasPhoto ? 'photo' : null,
     captureComposition: async () => ({
       version: 4, sourceId: 'photo', selectedShader: null, draft: {}, effects: [],
       images: [{ id: 'photo', url: 'data:image/png;base64,AAAA' }],
     }),
     resetWorkspace: jest.fn(), restoreComposition: jest.fn(),
-  }, { audio: { snapshot: { ...initialSoundSelection(), title }, restoreSelection: jest.fn() } }, {}, true, true)
+  }, { audio: { snapshot: { ...initialSoundSelection(), title }, restoreSelection: jest.fn() } }, true, true)
   return (
     <CompositionControls active={active} work={project} hasPhoto={hasPhoto} hasSong music
       sourceUrl={null} session={{ agent: {} } as AtprotoSession} />
@@ -36,6 +40,23 @@ function Editor({ active = true, hasPhoto = true, title = '' }: { active?: boole
 beforeEach(() => {
   jest.clearAllMocks()
   mockPublishState.mockReturnValue({})
+})
+
+test('a replacement in progress suspends project and publication actions, including keyboard Save', async () => {
+  const { rerender } = render(<Editor loading />, { wrapper: MemoryRouter })
+  expect(mockPublishState).toHaveBeenLastCalledWith(false)
+  expect(screen.getByRole('button', { name: 'Save project' })).toBeDisabled()
+  expect(screen.getByRole('button', { name: 'Share visualizer' })).toBeDisabled()
+  fireEvent.keyDown(document.body, { key: 's', metaKey: true })
+  expect(screen.queryByRole('dialog')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Projects' }))
+  await screen.findByText(/No saved projects/)
+  expect(screen.getByText('Export backup')).toBeDisabled()
+  expect(screen.getByText('Export look without photos')).toBeDisabled()
+  rerender(<Editor />)
+  expect(screen.getByText('Export backup')).toBeEnabled()
+  expect(mockPublishState).toHaveBeenLastCalledWith(true)
+  expect(store.saveComposition).not.toHaveBeenCalled()
 })
 
 test('keyboard Save goes straight to a selected name, submits once and skips the library lookup', async () => {

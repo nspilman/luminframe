@@ -1,4 +1,5 @@
 import { useCallback, useLayoutEffect, useRef } from 'react'
+import { isRecordCid } from '@/types/atproto'
 import type { AtprotoSession } from './useAtprotoSession'
 import type { EFFECT_COLLECTION } from '@/effects-contract'
 import { parseAtUri, type LUMINFRAME_COLLECTION } from '@/infrastructure/atproto/luminframeFeed'
@@ -19,7 +20,7 @@ export function useLuminframeDelete(
     const parsed = parseAtUri(uri)
     if (!parsed || parsed.did !== agent.assertDid || parsed.collection !== collection)
       throw Error('This record does not belong to the current account or collection.')
-    if (typeof cid !== 'string' || !cid.trim()) throw Error('Reload to verify the record before deleting.')
+    if (!isRecordCid(cid)) throw Error('Reload to verify the record before deleting.')
     try {
       await agent.com.atproto.repo.deleteRecord({
         repo: parsed.did,

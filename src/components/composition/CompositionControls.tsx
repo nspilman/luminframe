@@ -174,7 +174,8 @@ export function CompositionControls({
     : work.changedPhoto ? 'Replace saved photo'
     : renaming ? 'Rename and save'
     : 'Save project'
-  const publishing = useMusicPublish(session, work, active && music)
+  const captureBlocked = busy || work.isLoadingImage
+  const publishing = useMusicPublish(session, work, active && music && !work.isLoadingImage)
   const original = useRef(project)
   // A successful write may keep the dialog open when a newer edit arrived.
   // Cancel can only roll back name edits made since that write.
@@ -186,9 +187,9 @@ export function CompositionControls({
     if (active && !music && panel === 'share') show(null)
     if (active && work.returnAction === 'share' && session.agent && music && hasPhoto && hasSong) {
       show('share')
-      work.setReturnAction(undefined)
+      work.finishReturn()
     }
-  }, [active, panel, work.returnAction, work.setReturnAction, session.agent, music, hasPhoto, hasSong])
+  }, [active, panel, work.returnAction, work.finishReturn, session.agent, music, hasPhoto, hasSong])
   useEffect(() => {
     if (!active || !hasPhoto || panel) return
     const shortcut = (event: KeyboardEvent) => {
@@ -221,7 +222,7 @@ export function CompositionControls({
     if (next === 'projects') void run(work.refresh)
   }
   const save = (kind: 'project' | 'copy' = 'project') => {
-    if (busy || !project.name.trim()) return
+    if (captureBlocked || !project.name.trim()) return
     void run(async () => {
       if (await work.save(kind)) done()
     })
@@ -266,7 +267,7 @@ export function CompositionControls({
             title="Save project (⌘S or Ctrl+S)"
             aria-label="Save project"
             className="shrink-0"
-            disabled={busy}
+            disabled={captureBlocked}
           >
             <Save size={15} /> Save<span className="hidden sm:inline">project</span>
           </button>
@@ -274,7 +275,7 @@ export function CompositionControls({
         {music && hasPhoto && hasSong && (
           <button
             className="primary shrink-0"
-            disabled={busy}
+            disabled={captureBlocked}
             aria-label="Share visualizer"
             aria-haspopup="dialog"
             onClick={() => open('share')}
@@ -288,7 +289,7 @@ export function CompositionControls({
         <div className="lf-notice">
           {status}
           {work.conflict && work.error && hasPhoto && (
-            <button disabled={busy || !project.name.trim()} onClick={() => save('copy')}>Save a copy</button>
+            <button disabled={captureBlocked || !project.name.trim()} onClick={() => save('copy')}>Save a copy</button>
           )}
           {work.returnId && (
             <button disabled={busy} onClick={() => run(work.resume)}>
@@ -359,11 +360,11 @@ export function CompositionControls({
                         <p>Your photos, effects, draft and song stay in this browser.</p>
                       )}
                       <div className="flex flex-wrap gap-2">
-                        <button type="submit" className="primary" disabled={busy || !project.name.trim()}>
+                        <button type="submit" className="primary" disabled={captureBlocked || !project.name.trim()}>
                           {saveLabel}
                         </button>
                         {project.id && !work.conflict && (
-                          <button type="button" disabled={busy || !project.name.trim()} onClick={() => save('copy')}>
+                          <button type="button" disabled={captureBlocked || !project.name.trim()} onClick={() => save('copy')}>
                             Save a copy
                           </button>
                         )}
@@ -377,10 +378,10 @@ export function CompositionControls({
                     <>
                       {hasPhoto && (
                         <div className="flex flex-wrap gap-2">
-                          <button disabled={busy} onClick={() => run(() => exportProject(work, 'backup'))}>
+                          <button disabled={captureBlocked} onClick={() => run(() => exportProject(work, 'backup'))}>
                             Export backup
                           </button>
-                          <button disabled={busy} onClick={() => run(() => exportProject(work, 'look'))}>
+                          <button disabled={captureBlocked} onClick={() => run(() => exportProject(work, 'look'))}>
                             Export look without photos
                           </button>
                         </div>
@@ -408,7 +409,7 @@ export function CompositionControls({
                     is removed. The audio stays on plyr.fm.
                   </p>
                   {session.agent ? (
-                    <button disabled={busy} className="primary" onClick={() => run(publishing.publish)}>
+                    <button disabled={captureBlocked} className="primary" onClick={() => run(publishing.publish)}>
                       {publishing.retry ? 'Retry page' : 'Publish public visualizer'}
                     </button>
                   ) : (

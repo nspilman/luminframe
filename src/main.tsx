@@ -1,3 +1,4 @@
+import 'unicode-segmenter/intl-polyfill'
 import '@/lib/debugLog'
 import React from 'react'
 import { createRoot } from 'react-dom/client'

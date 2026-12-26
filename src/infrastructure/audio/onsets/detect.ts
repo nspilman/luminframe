@@ -8,10 +8,10 @@ export type { HitMap } from './protocol'
 /** Library owns filtering, spectral analysis, novelty, adaptive peak picking and event times. */
 const engine = new Essentia(wasm)
 export function releaseDetector() { engine.shutdown(); engine.delete() }
-export function detectChannel(samples: Float32Array, hitSensitivity = 1): HitMap {
+export function detectChannel(samples: Float32Array, hitSensitivity?: number): HitMap {
   const signal = engine.arrayToVector(samples)
   let filtered: any
-  const detect = (input: any, sensitivity = 1): number[] => {
+  const detect = (input: any, sensitivity?: number): number[] => {
     const thresholds = transientThresholds(sensitivity)
     const result = engine.SuperFluxExtractor(input, DETECTOR.combineMs, DETECTOR.frameSize,
       DETECTOR.hopSize, thresholds.ratioThreshold, DETECTOR.sampleRate, thresholds.threshold)

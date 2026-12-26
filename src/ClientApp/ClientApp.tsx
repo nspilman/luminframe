@@ -94,7 +94,7 @@ export function ClientApp(): JSX.Element {
 
   const ready = registryReady && officialStatus !== 'idle' && session.status !== 'initializing'
   const editor = useShaderEditor(registry, { active: onEditor, catalog })
-  const work = useProjects(editor, listening, registry, ready, onMusic)
+  const work = useProjects(editor, listening, ready, onMusic)
   const {
     canvasRef,
     draftSound,
@@ -147,7 +147,7 @@ export function ClientApp(): JSX.Element {
       remixOf: remixParent ?? undefined,
     }
   }, [visibleEffects, remixParent, publicationError])
-  const publish = usePublish(session, exportAtSourceSize, publishEdit, encodeAnimatedEdit, onEditor)
+  const publish = usePublish(session, exportAtSourceSize, publishEdit, encodeAnimatedEdit, onEditor && !isLoadingImage)
 
   const cancelLink = useGalleryLinks(editor, registry, { active: onEditor, ready })
   const deleteImage = useLuminframeDelete(session.agent, LUMINFRAME_COLLECTION)
@@ -156,14 +156,14 @@ export function ClientApp(): JSX.Element {
   // restores when the user lands back here. Other session methods pass through.
   const signIn = useCallback(
     async (handle: string, action?: 'image' | 'share') => {
-      if (!(await work.checkpoint(action))) return
+      if (!(await work.checkpoint(action, action === 'image' ? publish.checkpointShares : undefined))) return
       try {
         await session.signIn(handle)
       } finally {
         await work.cancelCheckpoint()
       }
     },
-    [work, session.signIn]
+    [work, session.signIn, publish.checkpointShares]
   )
   const headerSession = useMemo(
     () => ({ ...session, signIn, error: work.error || session.error }),
@@ -261,8 +261,8 @@ export function ClientApp(): JSX.Element {
               active={onEditor}
               mode={onMusic ? 'music' : 'image'}
               session={{ ...headerSession, signIn: (handle) => signIn(handle, 'image') }}
-              resumePublish={work.returnAction === 'image' && session.status === 'signed-in'}
-              onResumed={() => work.setReturnAction(undefined)}
+              resumePublish={work.returnAction === 'image' && session.status === 'signed-in' ? work.restoredFrom : undefined}
+              onResumed={work.finishReturn}
               imageNeeds={recipeImageNeeds(publishEdit.recipe, registry)}
               ref={canvasRef}
               dimensions={aspectRatioArray}

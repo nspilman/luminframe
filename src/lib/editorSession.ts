@@ -1,6 +1,6 @@
 import type { SerializedSession, SerializedImage, SerializedValue, SerializedVars } from '@/domain/composition/SerializedSession'
 export type { SerializedSession } from '@/domain/composition/SerializedSession'
-import { SoundBinding, SoundRouting, readSoundRouting } from '@/domain/audio/SoundBinding'
+import { SoundRouting, readSoundRouting } from '@/domain/audio/SoundBinding'
 import { Image } from '@/domain/models/Image'
 import { Color } from '@/domain/value-objects/Color'
 import { EffectKey, ShaderInputVars } from '@/types/shader'
@@ -115,6 +115,15 @@ async function toDataUrl(url: string): Promise<string> {
 
 // --- session (de)serialization ---------------------------------------------
 
+// Recovery tolerates damaged old snapshots. A new save must preserve every connection.
+function serializeRouting(routing?: SoundRouting) {
+  const parsed = readSoundRouting(routing)
+  if (routing !== undefined && parsed === undefined) {
+    throw new Error('A sound connection is invalid. Check the connections before saving.')
+  }
+  return parsed
+}
+
 export async function serializeSession(state: EditorSessionState): Promise<SerializedSession> {
   const imageMap = new Map<string, Image>([[state.source.id, state.source]])
   collectImages(state.draftVars, imageMap)
@@ -132,13 +141,13 @@ export async function serializeSession(state: EditorSessionState): Promise<Seria
     sourceId: state.source.id,
     selectedShader: state.selectedShader,
     draft: serializeVars(state.draftVars),
-    draftSound: readSoundRouting(state.draftSound),
+    draftSound: serializeRouting(state.draftSound),
     editingIndex: state.editingIndex ?? null,
     effects: state.effects.map((e) => ({
       type: e.type,
       params: serializeVars(e.params),
       hidden: e.hidden,
-      sound: readSoundRouting(e.sound),
+      sound: serializeRouting(e.sound),
     })),
     images,
   }

@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'react'
 import { ApplicationContext } from '@/application/ApplicationContext'
 import type { EffectRegistry } from '@/types/shader'
 import { readVisualizer } from '@/infrastructure/atproto/readVisualizer'
-import { resolveForeignEffects, registryWithForeign } from '@/lib/shaders/foreignEffects'
+import { replaySources } from '@/lib/shaders/foreignEffects'
 import { useEditorSound } from '@/hooks/useEditorSound'
 import { useRenderingEngine } from '@/hooks/useRenderingEngine'
 import { restoreEdit, restoredPreview } from '@/lib/restoreEdit'
@@ -99,16 +99,13 @@ function Playback({
     let active = true
     let source: Image | undefined
     const start = async () => {
-      const keys = c.editor.effects.map((e) => e.type)
-      if (c.editor.selectedShader) keys.push(c.editor.selectedShader)
-      await resolveForeignEffects(keys, definitions)
-      if (!active) return
-      const all = registryWithForeign(definitions)
       source = await context.getLoadImageUseCase().loadFromFile(work.file)
       if (!active) return source.dispose()
-      const state = await restoreEdit(c.editor, all, source)
-      if (!active) return
-      context.registerCustomEffects(all)
+      const recovery = replaySources(definitions)
+      const state = await restoreEdit(c.editor, definitions, source, recovery)
+      if (!active) return state.discard()
+      recovery.remember()
+      context.registerCustomEffects(state.definitions)
       setPreview(restoredPreview(state))
       restoreSelection(c.music)
     }

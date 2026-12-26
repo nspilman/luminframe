@@ -41,14 +41,20 @@ export function categoryKey(key: string) {
 export function categoryIndex(assignments: readonly CollectionCategory[]): CategoryIndex {
   const result = new Map<string, EffectCategory>()
   for (const { effect, family } of assignments) {
-    if (isEffectCategory(family)) result.set(categoryKey(effect), family)
+    if (!isEffectCategory(family)) continue
+    const exact = officialRecipeKey(effect) ?? effect
+    result.set(exact, family)
+    // Old recipes can follow a newer revision's family until explicitly assigned their own.
+    const base = originalKey(exact)
+    if (!result.has(base)) result.set(base, family)
   }
   return result
 }
 
 export function familyOf(key: string, curated?: CategoryIndex): EffectCategory | null {
-  const base = categoryKey(key)
-  return curated?.get(base) ?? legacy.get(base) ?? null
+  const exact = officialRecipeKey(key) ?? key
+  const base = originalKey(exact)
+  return curated?.get(exact) ?? curated?.get(base) ?? legacy.get(base) ?? null
 }
 
 export function familiesOf(keys: readonly string[], curated?: CategoryIndex): Set<EffectCategory> {

@@ -1,11 +1,6 @@
 import { buildLuminframeImageRecord } from './luminframeRecords'
 import type { BlobRef } from '@atproto/api'
-
-// The builder only places the blob by reference and never inspects it, so a
-// stand-in keeps the test off the multiformats/CID machinery a real BlobRef
-// would drag in.
-const blob = { ref: 'fake-blob' } as unknown as BlobRef
-const ISO = '2026-01-01T00:00:00.000Z'
+import { blob, ISO } from './publicationFixture'
 
 describe('buildLuminframeImageRecord', () => {
   it('builds a com.luminframe.image with the blob and aspect ratio', () => {
@@ -73,6 +68,9 @@ describe('buildLuminframeImageRecord', () => {
 
     expect(record.alt).toBe('a misty forest')
     expect('title' in record).toBe(false)
+    expect(buildLuminframeImageRecord({
+      blob, alt: '   ', aspectRatio: { width: 1, height: 1 }, createdAt: ISO,
+    })).not.toHaveProperty('alt')
   })
 
   it('attaches the executable recipe, JSON-encoding params where present', () => {

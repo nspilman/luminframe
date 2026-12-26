@@ -31,6 +31,10 @@ export class EditPipeline {
     public readonly remixOf: StrongRef | null = null
   ) {}
 
+  private hasLayer(index: number): boolean {
+    return Number.isInteger(index) && index >= 0 && index < this.effects.length
+  }
+
   /** An edit with no source and no committed effects. */
   static empty(): EditPipeline {
     return new EditPipeline(null, [])
@@ -78,9 +82,7 @@ export class EditPipeline {
    * meaningless, so touching its knobs is the gesture that reveals it.
    */
   replaceAt(index: number, params: ShaderInputVars, sound?: SoundRouting): EditPipeline {
-    if (index < 0 || index >= this.effects.length) {
-      return this
-    }
+    if (!this.hasLayer(index)) return this
     return new EditPipeline(
       this.source,
       this.effects.map((e, i) =>
@@ -96,9 +98,7 @@ export class EditPipeline {
    * no-op.
    */
   toggleHiddenAt(index: number): EditPipeline {
-    if (index < 0 || index >= this.effects.length) {
-      return this
-    }
+    if (!this.hasLayer(index)) return this
     return new EditPipeline(
       this.source,
       this.effects.map((e, i) => (i === index ? { ...e, hidden: !e.hidden } : e)),
@@ -108,9 +108,7 @@ export class EditPipeline {
 
   /** Drop the effect at `index`. An out-of-range index is a no-op. */
   removeAt(index: number): EditPipeline {
-    if (index < 0 || index >= this.effects.length) {
-      return this
-    }
+    if (!this.hasLayer(index)) return this
     return new EditPipeline(
       this.source,
       this.effects.filter((_, i) => i !== index),
@@ -124,10 +122,7 @@ export class EditPipeline {
    * out-of-range index is a no-op.
    */
   move(from: number, to: number): EditPipeline {
-    const last = this.effects.length - 1
-    if (from < 0 || from > last || to < 0 || to > last || from === to) {
-      return this
-    }
+    if (from === to || !this.hasLayer(from) || !this.hasLayer(to)) return this
     const next = [...this.effects]
     const [moved] = next.splice(from, 1)
     next.splice(to, 0, moved)

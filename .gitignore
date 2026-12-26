@@ -14,3 +14,6 @@ coverage/
 .env
 .env.*
 !.env.example
+
+# Project-local MCP registration can contain absolute paths and private settings.
+/.codex/config.toml

@@ -1,4 +1,5 @@
 import type { AppBskyFeedPost, BlobRef, Facet } from '@atproto/api'
+import { imageAlt } from '@/lib/text'
 
 export interface ImagePostParts {
   /** The uploaded image blob reference returned by `uploadBlob`. */
@@ -36,7 +37,7 @@ export function buildImagePostRecord(parts: ImagePostParts): AppBskyFeedPost.Rec
       images: [
         {
           image: blob,
-          alt,
+          alt: imageAlt(alt),
           aspectRatio: { width: aspectRatio.width, height: aspectRatio.height },
         },
       ],

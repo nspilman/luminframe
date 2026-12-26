@@ -63,7 +63,7 @@ export function createVisualizerJournal() {
     return { attempt, input }
   }
 
-  function remember(attempt: VisualizerDelivery, finished = false) {
+  function persist(attempt: VisualizerDelivery, finished: boolean) {
     inTab = updated(inTab, attempt, finished)
     try {
       const entries = updated(pending(), attempt, finished)
@@ -74,5 +74,9 @@ export function createVisualizerJournal() {
       return false
     }
   }
-  return { reserve, remember }
+  return {
+    reserve,
+    remember: (attempt: VisualizerDelivery) => persist(attempt, false),
+    forget: (attempt: VisualizerDelivery) => persist(attempt, true),
+  }
 }

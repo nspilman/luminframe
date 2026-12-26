@@ -3,16 +3,16 @@ import { ApplicationContext } from '@/application/ApplicationContext'
 import { Image } from '@/domain/models/Image'
 import { Dimensions } from '@/domain/value-objects/Dimensions'
 import { readVisualizer } from '@/infrastructure/atproto/readVisualizer'
+import { fetchRecordByUri } from '@/infrastructure/atproto/repoRecords'
+import { LUMINFRAME_DID } from '@/effects-contract'
 import type { EffectRegistry } from '@/types/shader'
 import { VisualizerViewer } from './VisualizerViewer'
 jest.mock('./sound/sound.css', () => ({}))
 
 jest.mock('@/application/ApplicationContext', () => ({ ApplicationContext: { forViewer: jest.fn() } }))
 jest.mock('@/infrastructure/atproto/readVisualizer')
-jest.mock('@/lib/shaders/foreignEffects', () => ({
-  resolveForeignEffects: async () => ({}),
-  registryWithForeign: (registry: EffectRegistry) => registry,
-}))
+jest.mock('@/infrastructure/atproto/repoRecords', () => ({ fetchRecordByUri: jest.fn() }))
+jest.mock('@/lib/shaders/compileCheck', () => ({ checkEffectCompiles: () => ({ status: 'unavailable' }) }))
 
 const registry: EffectRegistry = {
   wave: {
@@ -97,13 +97,23 @@ test('playback restores the visible trial once, borrowing no editor state or dev
   expect(source.dispose).toHaveBeenCalledTimes(1)
 })
 
-test('an unavailable effect blocks playback before drawing and can be retried', async () => {
-  const view = render(<VisualizerViewer uri="example" ready registry={{}} />)
+test('Try again restores a missing official effect even if the featured catalog remains offline', async () => {
+  const uri = `at://${LUMINFRAME_DID}/com.luminframe.effect/wave`
+  jest.mocked(fetchRecordByUri).mockResolvedValueOnce(null).mockResolvedValueOnce({
+    uri,
+    value: {
+      name: 'Wave', env: 1,
+      params: JSON.stringify([{ type: 'range', name: 'amount', label: 'Amount', min: 0, max: 1, step: 0.1, default: 0 }]),
+      body: 'void main() { gl_FragColor = texture2D(imageTexture, vUv); }',
+    },
+  })
+  render(<VisualizerViewer uri="example" ready registry={{}} />)
   expect(await screen.findByRole('alert')).toHaveTextContent('wave')
   expect(draw).not.toHaveBeenCalled()
-  view.rerender(<VisualizerViewer uri="example" ready registry={registry} />)
   fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
   expect(await screen.findByRole('button', { name: 'Play music' })).toBeEnabled()
+  expect(jest.mocked(fetchRecordByUri).mock.calls).toEqual([[uri], [uri]])
+  expect(draw.mock.calls[0][0].effects).toMatchObject([{ type: 'wave', params: { amount: 0.6 } }])
 })
 
 test('a rendering failure is visible and leaves no active player', async () => {

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { parseParamsJson, type EffectDefinition } from '@/effects-contract'
-import { unfinishedDraft, rememberUnfinished, rememberParameters, unfinishedParameters } from '@/lib/draftRecovery'
+import { unfinishedDraft, rememberUnfinished } from '@/lib/draftRecovery'
 import { deleteDraft, DraftConflict, draftEffectKey, loadDrafts, remixSlug, saveDraft, type StoredDraft } from '@/lib/effectDrafts'
 
 const SAVE_DEBOUNCE_MS = 500
@@ -31,23 +31,29 @@ void main() {
 // explicit discard may abandon work that cannot be saved under its slug.
 export function useWorkingDraft(onEdit: () => void, onSwitch: () => void) {
   const [drafts, setDrafts] = useState<StoredDraft[]>(() => loadDrafts())
-  const [recovery] = useState(unfinishedDraft)
-  const [buffer] = useState(unfinishedParameters)
-  const [current, setCurrent] = useState<StoredDraft | null>(() =>
-    recovery?.draft ?? drafts.find((d) => (d.id ?? d.slug) === buffer?.id) ?? drafts[0] ?? null)
+  const [recovery] = useState(() => unfinishedDraft(drafts))
+  const [current, setCurrent] = useState<StoredDraft | null>(recovery?.draft ?? drafts[0] ?? null)
   const [parameterJson, setParameterJson] = useState<{ text: string; errors: string[] } | null>(() => {
-    if (!buffer || !current || (current.id ?? current.slug) !== buffer.id) return null
-    return { text: buffer.text, errors: parseParamsJson(buffer.text).errors }
+    const text = recovery?.parameterText
+    return text === undefined ? null : { text, errors: parseParamsJson(text).errors }
   })
   const invalidJson = !!parameterJson?.errors.length
-  const closeParameters = useCallback(() => {
-    setParameterJson(null)
-    rememberParameters(null)
-  }, [])
-
   const [saveError, setSaveError] = useState('')
   const [conflict, setConflict] = useState(false)
   const baseline = useRef(recovery ? recovery.baseline : current)
+  const pendingSaveRef = useRef<StoredDraft | null>(recovery?.draft ?? null)
+  const incomplete = useRef(recovery?.parameterText)
+  const remember = useCallback((unsaved: StoredDraft | null) => {
+    const parameterText = incomplete.current
+    const draft = unsaved ?? (parameterText !== undefined ? baseline.current : null)
+    rememberUnfinished(draft ? { draft, baseline: baseline.current, parameterText } : null)
+  }, [])
+  const closeParameters = useCallback(() => {
+    setParameterJson(null)
+    incomplete.current = undefined
+    remember(pendingSaveRef.current)
+  }, [remember])
+
   const selectedSlug = drafts.find((draft) =>
     (draft.id ?? draft.slug) === (current?.id ?? current?.slug))?.slug ?? null
   const persist = useCallback((draft: StoredDraft) => {
@@ -59,19 +65,18 @@ export function useWorkingDraft(onEdit: () => void, onSwitch: () => void) {
       if (!latest) throw Error('Could not verify the saved draft. Check browser storage.')
       baseline.current = latest
       setDrafts(saved)
-      rememberUnfinished(null)
+      remember(null)
       setSaveError('')
       setConflict(false)
       return draftEffectKey(latest)
     } catch (error) {
-      rememberUnfinished(draft, baseline.current)
+      remember(draft)
       setConflict(error instanceof DraftConflict)
       setSaveError(error instanceof Error ? error.message : 'Draft not saved.')
       return false
     }
-  }, [])
+  }, [remember])
 
-  const pendingSaveRef = useRef<StoredDraft | null>(recovery?.draft ?? null)
   useEffect(() => {
     if (!pendingSaveRef.current) return
     const draft = pendingSaveRef.current
@@ -90,7 +95,7 @@ export function useWorkingDraft(onEdit: () => void, onSwitch: () => void) {
       return true
     }
     const leave = (event: BeforeUnloadEvent) => {
-      if (!flush() || invalidJson) {
+      if (!flush() || incomplete.current !== undefined) {
         event.preventDefault()
         event.returnValue = ''
       }
@@ -100,7 +105,7 @@ export function useWorkingDraft(onEdit: () => void, onSwitch: () => void) {
       window.removeEventListener('beforeunload', leave)
       flush()
     }
-  }, [persist, invalidJson])
+  }, [persist])
 
   const updateDraft = useCallback((patch: Partial<StoredDraft>) => {
     const previous = pendingSaveRef.current ?? current
@@ -120,13 +125,10 @@ export function useWorkingDraft(onEdit: () => void, onSwitch: () => void) {
     const { params, errors } = parseParamsJson(text)
     setParameterJson({ text, errors })
     if (!parameterJson && text === JSON.stringify(current.params, null, 2)) return
-    if (errors.length) {
-      rememberParameters({ id: current.id ?? current.slug, text })
-      onEdit()
-    } else {
-      rememberParameters(null)
-      if (JSON.stringify(params) !== JSON.stringify(current.params)) updateDraft({ params })
-    }
+    incomplete.current = errors.length ? text : undefined
+    if (errors.length) onEdit()
+    else if (JSON.stringify(params) !== JSON.stringify(current.params)) updateDraft({ params })
+    remember(pendingSaveRef.current)
   }
   const canSwitch = useCallback(() => {
     if (pendingSaveRef.current && !persist(pendingSaveRef.current)) return false
@@ -167,7 +169,6 @@ export function useWorkingDraft(onEdit: () => void, onSwitch: () => void) {
     setDrafts(loadDrafts())
     if (selectedSlug === slug) {
       pendingSaveRef.current = null
-      rememberUnfinished(null)
       setSaveError('')
       closeParameters()
       onSwitch()
@@ -221,7 +222,6 @@ export function useWorkingDraft(onEdit: () => void, onSwitch: () => void) {
     const slug = remixSlug(current.slug, [...loadDrafts().map(d => d.slug), current.slug])
     const copy = { ...current, id, slug, revision: undefined }
     baseline.current = null
-    if (invalidJson && parameterJson) rememberParameters({ id, text: parameterJson.text })
     setCurrent(copy)
     pendingSaveRef.current = persist(copy) ? null : copy
     onEdit()
@@ -235,7 +235,6 @@ export function useWorkingDraft(onEdit: () => void, onSwitch: () => void) {
     baseline.current = previous ?? null
     setConflict(false)
     pendingSaveRef.current = null
-    rememberUnfinished(null)
     setSaveError('')
     closeParameters()
     setCurrent(previous ?? null)

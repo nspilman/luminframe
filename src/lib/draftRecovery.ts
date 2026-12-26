@@ -1,55 +1,44 @@
 import type { StoredDraft } from './effectDrafts'
 
-// One unfinished authoring form per tab. This is deliberately separate from the
-// list of usable drafts so a duplicate slug cannot overwrite another shader.
+// One unfinished form per tab. Raw parameters belong to the exact draft being
+// edited, even if a different tab later changes or removes the saved version.
 const key = 'luminframe:unfinished-effect'
-type Recovery = { draft: StoredDraft; baseline: StoredDraft | null }
+const legacyParameters = 'luminframe:unfinished-parameters'
+type Recovery = { draft: StoredDraft; baseline: StoredDraft | null; parameterText?: string }
 let pending: Recovery | null = null
 
-export function rememberUnfinished(draft: StoredDraft | null, baseline: StoredDraft | null = null) {
-  pending = draft ? { draft, baseline } : null
+export function rememberUnfinished(form: Recovery | null) {
+  pending = form
   try {
-    if (draft) sessionStorage.setItem(key, JSON.stringify(pending))
+    if (form) sessionStorage.setItem(key, JSON.stringify(form))
     else sessionStorage.removeItem(key)
+    sessionStorage.removeItem(legacyParameters)
   } catch {
     // Keep it available across client-side navigation if storage is full.
   }
 }
 
-export function unfinishedDraft(): Recovery | null {
-  if (pending) return pending
+function read(key: string) {
   try {
-    const value = JSON.parse(sessionStorage.getItem(key) ?? 'null')
-    // Legacy buffers cannot prove which saved draft they branched from.
-    const draft = value?.draft ?? value
-    if (draft && typeof draft.slug === 'string' && typeof draft.body === 'string' &&
-        typeof draft.name === 'string' && Array.isArray(draft.params))
-      return { draft, baseline: value.baseline ?? null }
-  } catch { /* A damaged temporary copy cannot replace a saved draft. */ }
-  return null
-}
-
-// Raw text can be incomplete even when the last usable definition saved
-// successfully. Never publish it or assign it to whichever draft sorts first.
-const parameterKey = 'luminframe:unfinished-parameters'
-type ParameterBuffer = { id: string; text: string }
-let parameterBuffer: ParameterBuffer | null = null
-
-export function rememberParameters(value: ParameterBuffer | null) {
-  parameterBuffer = value
-  try {
-    if (value) sessionStorage.setItem(parameterKey, JSON.stringify(value))
-    else sessionStorage.removeItem(parameterKey)
+    return JSON.parse(sessionStorage.getItem(key) ?? 'null')
   } catch {
-    // In-memory copy still survives navigation within this tab.
+    return null
   }
 }
 
-export function unfinishedParameters(): ParameterBuffer | null {
-  if (parameterBuffer) return parameterBuffer
-  try {
-    const saved = JSON.parse(sessionStorage.getItem(parameterKey) ?? 'null')
-    if (typeof saved?.id === 'string' && typeof saved?.text === 'string') return saved
-  } catch { /* Ignore an unreadable buffer. */ }
-  return null
+export function unfinishedDraft(drafts: readonly StoredDraft[]): Recovery | null {
+  if (pending) return pending
+  const form = read(key)
+  const legacy = read(legacyParameters)
+  // Old parameter-only buffers have no known baseline. Offer a copy if
+  // their original ID still exists, never silently adopt its latest version.
+  const draft = form?.draft ?? form ?? drafts.find(d => (d.id ?? d.slug) === legacy?.id)
+  if (!draft || typeof draft.slug !== 'string' || typeof draft.body !== 'string' ||
+      typeof draft.name !== 'string' || !Array.isArray(draft.params)) return null
+  const text = form?.parameterText ?? ((draft.id ?? draft.slug) === legacy?.id ? legacy.text : undefined)
+  return {
+    draft,
+    baseline: form?.baseline ?? null,
+    parameterText: typeof text === 'string' ? text : undefined,
+  }
 }

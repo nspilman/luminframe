@@ -1,4 +1,4 @@
-import { hydrateRecipe, readRecipe } from './hydrateRecipe'
+import { readRecipe } from './hydrateRecipe'
 import { serializeRecipe } from './serializeRecipe'
 import { Color } from '@/domain/value-objects/Color'
 import { tintEffect, twoImageEffect } from './testEffects'
@@ -25,9 +25,9 @@ describe('an incompatible step is reported before anything is applied', () => {
   })
 })
 
-describe('hydrateRecipe', () => {
+describe('readRecipe', () => {
   it('rebuilds a tint step: hex → Color, number preserved, defaults filled', () => {
-    const [step] = hydrateRecipe(
+    const { steps: [step] } = readRecipe(
       [{ type: 'tint', params: { tintColor: '#3366ff', opacity: 0.8 } }],
       registry
     )
@@ -40,13 +40,13 @@ describe('hydrateRecipe', () => {
   })
 
   it('drops an effect the registry cannot resolve', () => {
-    expect(hydrateRecipe([{ type: 'notARealEffect', params: {} }], registry)).toEqual([])
+    expect(readRecipe([{ type: 'notARealEffect', params: {} }], registry).steps).toEqual([])
   })
 
   it('hydrates a custom effect when the registry resolves its AT-URI', () => {
     const uri = 'at://did:plc:example/com.luminframe.effect/invert'
     const withUri = { ...registry, [uri]: tintEffect }
-    const [step] = hydrateRecipe([{ type: uri, params: { opacity: 0.4 } }], withUri)
+    const { steps: [step] } = readRecipe([{ type: uri, params: { opacity: 0.4 } }], withUri)
     expect(step.type).toBe(uri)
     // Params coerce against the custom effect's own defaults, same as builtins.
     expect(step.params.opacity).toBe(0.4)
@@ -54,7 +54,7 @@ describe('hydrateRecipe', () => {
 
   it('round-trips through serializeRecipe: a stored recipe hydrates and re-serializes identically', () => {
     const stored = [{ type: 'tint', params: { tintColor: '#3366ff', opacity: 0.7 } }]
-    const reSerialized = serializeRecipe(hydrateRecipe(stored, registry))
+    const reSerialized = serializeRecipe(readRecipe(stored, registry).steps)
     const step = reSerialized.find((s) => s.type === 'tint')!
     expect(step.params?.tintColor).toBe('#3366ff')
     expect(step.params?.opacity).toBe(0.7)
@@ -63,7 +63,7 @@ describe('hydrateRecipe', () => {
 
 it('identifies omitted photos on publish and replay without sharing them or dropping the layer', () => {
   const type = 'at://did:plc:example/com.luminframe.effect/composite'
-  const all = { ...registry, [type]: twoImageEffect }
+  const all = { ...registry, [type]: twoImageEffect, unrelated: tintEffect }
   const image = new Image('private', new Dimensions(4, 2), { url: 'blob:private' })
   const stack = [{ type, params: { mixAmount: 0.4, imageTextureTwo: image } }]
   const recipe = serializeRecipe(stack)
@@ -71,6 +71,7 @@ it('identifies omitted photos on publish and replay without sharing them or drop
   expect(recipeImageNeeds(recipe, all)).toEqual(['Layer 1 · Two Image (Second Image)'])
   const read = readRecipe([{ type: 'unknown' }, { type: 'tint' }, ...recipe, ...recipe], all)
   expect(read.missing).toEqual(['unknown'])
+  expect(read.definitions).toEqual({ tint: tintEffect, [type]: twoImageEffect })
   expect(read.imageNeeds).toEqual(['Layer 2 · Two Image (Second Image)', 'Layer 3 · Two Image (Second Image)'])
   expect(read.steps[1]).toMatchObject({ type, params: { mixAmount: 0.4 } })
 })

@@ -8,6 +8,10 @@ revision clean, and opening a project keeps the current view. Playback volume an
 reduced motion belong to the listener. New documents use neutral values in those
 legacy fields so older readers can still load them.
 
+While a replacement photo loads, the project counts as unsaved. Save,
+export and publishing wait for the photo. If loading fails, the previous
+photo and its controls remain available.
+
 ## What each action keeps
 
 | Action | Contents | Destination |
@@ -49,11 +53,20 @@ Changing the edit or song during an open cancels the pending restore.
 
 Effects are references. A backup with a local shader needs that shader in the
 receiving browser. New projects, portable looks, visualizers and recovery backups record a
-fingerprint for every used effect when Web Crypto is available. A change to
-the shader, input definitions, defaults or motion rules stops the open before
-photo decoding and identifies the affected effects. The fingerprint detects
-changes but cannot reconstruct a previous version. Older documents still open
-after validation of the available definitions and saved parameters.
+fingerprint for every used effect when Web Crypto is available. The editor
+and viewer check available definitions against that fingerprint. If none
+match, they can request the exact published URI once. A mismatch leaves
+the current work intact. A successful open keeps the verified
+definitions through decoding and undo, even if the catalog refreshes.
+Reverting a local draft can give it a new revision key. A project with a
+fingerprint can use that revision if both the draft ID and the fingerprint
+match. A fingerprint alone cannot recreate missing code. Older documents
+still need their original draft keys.
+
+Refreshing the catalog leaves the current edit alone. Choosing a new version
+of an effect counts as an edit even when all the slider values stay the same.
+The editor checks for unsaved changes and clears the previous sharing link.
+
 Gallery recipes can be partially applied only with explicit consent. When a
 link includes both a photo and a look, they open together. One Undo restores
 the previous photo, attribution and applied layers. Playback waits for Play.
@@ -67,13 +80,25 @@ and a 10 MB upload limit. The optional source blob is defined in
 `lexicons/com/luminframe/visualizer.json`. Existing visualizers with no source
 display a labeled sample. New records that reference a missing source fail visibly.
 
-A page points to a specific visualizer revision. A failed page write can retry
-against the same visualizer. Changing the author or authored work invalidates
-the receipt. The read-only viewer checks the referenced CID when supplied and
-owns a separate rendering context. Publishing the updated lexicon and deploying
-the compatible viewer are release steps.
+A page must name the visualizer URI and its exact CID. Both the viewer and
+a page retry check that revision. A temporary failure keeps the pending
+reservation for another retry. If the author deleted or replaced the
+visualizer, retry stops and a new publication requires a separate action.
+Changing the author or authored work invalidates the receipt. The read-only
+viewer owns a separate rendering context. Publishing the updated lexicon
+and deploying the compatible viewer are release steps.
+
+When a Grain share partly succeeds, retry checks the photo and gallery
+records already written. A temporary error leaves the retry available.
+An edited or deleted record stops that share and leaves the saved
+Luminframe image intact.
 
 Song search and track lookup use plyr.fm XRPC. Numeric IDs in old saves use
 `legacyId`. Current PLC-based links resolve through the track AT URI.
 The player accepts public, ungated audio on the supported plyr.fm media hosts.
+Search results and feedback belong to the submitted query. Known aliases
+appear once. Pause can cancel an outstanding play request during lookup or
+buffering. The new song's seek control appears once playback starts. The
+player follows browser Play and Pause commands. Muting survives a switch
+out of Music and back in the same tab even when preference storage fails.
 No audio bytes are stored in a project or published by Luminframe.

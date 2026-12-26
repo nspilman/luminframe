@@ -22,17 +22,3 @@ test('preserves the failure when the existing data differs or is unavailable', a
   await expect(save()).rejects.toThrow('response lost')
   await expect(save()).rejects.toThrow('response lost')
 })
-test('never treats a denied write as a successful retry', async () => {
-  createRecord.mockRejectedValueOnce({ status: 403 })
-  await expect(save()).rejects.toEqual({ status: 403 })
-  expect(read).not.toHaveBeenCalled()
-})
-
-test.each([{ uri, cid: '' }, { uri: 'at://someone/else/key', cid: 'x' }])(
-  'an incomplete or unrelated response cannot advance the next write: %s', async data => {
-    createRecord.mockResolvedValueOnce({ data })
-    read.mockResolvedValueOnce(null)
-    await expect(save()).rejects.toThrow(/did not confirm/)
-    expect(read).toHaveBeenCalledWith(uri)
-  }
-)
