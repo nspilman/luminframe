@@ -18,7 +18,7 @@ const original = global.fetch
 afterEach(() => { global.fetch = original; localStorage.clear() })
 
 it('keeps the last good library through network failure and incomplete validation, then recovers', async () => {
-  const saved = JSON.stringify({ records: [cached] })
+  const saved = JSON.stringify({ records: [cached], categories: [{ effect: cached.uri, family: 'texture' }] })
   localStorage.setItem(OFFICIAL_SNAPSHOT_KEY, saved)
   const fetch = jest.fn()
     .mockRejectedValueOnce(new Error('offline'))
@@ -34,6 +34,9 @@ it('keeps the last good library through network failure and incomplete validatio
   expect(result.current.refreshFailed).toBe(true)
   expect(result.current.status).toBe('snapshot')
   expect(result.current.entries[0].key).toBe('glitch')
+  expect(result.current.names[cached.uri]).toBe('Glitch')
+  expect(result.current.names.glitch).toBe('Glitch')
+  expect(result.current.categories?.get('glitch')).toBe('texture')
   expect(localStorage.getItem(OFFICIAL_SNAPSHOT_KEY)).toBe(saved)
   await act(async () => { window.dispatchEvent(new Event('online')) })
   expect(fetch).toHaveBeenCalledTimes(4)

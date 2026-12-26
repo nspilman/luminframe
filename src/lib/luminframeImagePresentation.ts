@@ -9,7 +9,7 @@ import { LuminframeImageView } from '@/infrastructure/atproto/luminframeFeed'
 
 /**
  * Display name for an effect key, from the canon-loaded library's name map
- * (useOfficialEffectNames), falling back to the raw key. The fallback is
+ * (useOfficialEffects), falling back to the raw key. The fallback is
  * load-bearing: gallery keys come from untrusted network records and may name
  * an effect this build doesn't know — or the library may not have arrived yet
  * on a first visit, where the raw key is an honest placeholder.

@@ -11,6 +11,7 @@ import { tabFromPath, pathForTab, IMAGE_PARAM, FAMILY_PARAM } from '@/lib/galler
 import { useDocumentMeta } from '@/hooks/useDocumentMeta'
 import { imagePageMeta, staticPageMeta } from '@/lib/pageMeta'
 import { familiesOf, isEffectCategory, effectFamilies, EffectCategory } from '@/lib/shaders/catalog'
+import { useOfficialEffects } from '@/hooks/useOfficialEffects'
 import { EffectChip } from './EffectChip'
 
 interface GalleryPageProps {
@@ -176,18 +177,19 @@ export function GalleryPage({ editorMode, did, onDeleteImage }: GalleryPageProps
   // Discover by look. The active family is read from the URL (validated, so a junk
   // ?family= just means unfiltered); the rail offers only families present in this
   // feed; the grid narrows to images wearing the active look.
+  const { categories } = useOfficialEffects()
   const familyParam = searchParams.get(FAMILY_PARAM)
   const activeFamily = familyParam && isEffectCategory(familyParam) ? familyParam : null
 
   const availableFamilies = useMemo(() => {
     const present = new Set<EffectCategory>()
-    for (const image of images) for (const family of familiesOf(image.effects)) present.add(family)
+    for (const image of images) for (const family of familiesOf(image.effects, categories)) present.add(family)
     return effectFamilies.filter((family) => present.has(family.id))
-  }, [images])
+  }, [images, categories])
 
   const visibleImages = useMemo(
-    () => (activeFamily ? images.filter((i) => familiesOf(i.effects).has(activeFamily)) : images),
-    [images, activeFamily]
+    () => (activeFamily ? images.filter((i) => familiesOf(i.effects, categories).has(activeFamily)) : images),
+    [images, activeFamily, categories]
   )
 
   const setFamily = (id: EffectCategory | null) =>

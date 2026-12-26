@@ -1,3 +1,4 @@
+import * as official from '@/hooks/useOfficialEffects'
 import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter, useLocation } from 'react-router-dom'
 import * as feed from '@/infrastructure/atproto/luminframeFeed'
@@ -120,4 +121,31 @@ it('the standalone image page sends the reviewed version and keeps a conflict vi
   expect(remove).toHaveBeenCalledWith(a.uri, a.cid)
   expect(await screen.findByRole('alert')).toHaveTextContent('Reload and review')
   expect(screen.getByText('First')).toBeVisible()
+})
+
+it('links a newly categorized URI to the same family used by the gallery filter', async () => {
+  const uri = 'at://did:plc:another/com.luminframe.effect/frost'
+  const library = jest.spyOn(official, 'useOfficialEffects').mockReturnValue({
+    status: 'loaded', entries: [], archive: [], names: { [uri]: 'Frost' },
+    categories: new Map([[uri, 'texture']]),
+  })
+  try {
+    jest.mocked(feed.fetchNetworkImages).mockResolvedValue({
+      images: [{ ...a, effects: [uri] }, { ...b, effects: ['swirlV2'] }], incomplete: false,
+    })
+    render(<MemoryRouter initialEntries={['/gallery']}>
+      <GalleryPage did={null} onDeleteImage={jest.fn()} />
+    </MemoryRouter>)
+    const link = await screen.findByRole('link', { name: 'Frost' })
+    expect(link).toHaveAttribute('href', '/gallery?family=texture')
+    fireEvent.click(link)
+    expect(screen.getByRole('button', { name: 'Texture' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByLabelText('Open First')).toBeVisible()
+    expect(screen.queryByLabelText('Open Second')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Distort' }))
+    expect(screen.getByLabelText('Open Second')).toBeVisible()
+    expect(screen.queryByLabelText('Open First')).toBeNull()
+  } finally {
+    library.mockRestore()
+  }
 })

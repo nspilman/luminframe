@@ -144,8 +144,8 @@ src/
 The editor reads the featured collection from `@luminframe.com` on startup. It caches the last working library for offline use. Loading other authors and browsing their collections remain optional.
 
 1. Publish a new effect in Shader Editor while signed in as the intended author, or run `npm run publish:effect -- effects/<directory>`. Choose a fresh slug for a changed shader so old recipes stay reproducible.
-2. For effects owned by `@luminframe.com`, run `npm run effects:feature -- <slug>` as the curator. This appends only the specified records. The collection may also reference another author's URI while preserving their authorship.
-3. Reload the editor. Previously unknown keys appear in Featured and search without a new build. Known keys retain their family and icon.
+2. For effects owned by `@luminframe.com`, run `npm run effects:feature -- --family Texture <slug>` as the curator. Choose Tone, Color, Focus, Distort, Optics, Stylize, Light, Texture, Composite or Time. Passing an already featured slug changes its family in place. The collection may also reference another author's URI while preserving their authorship.
+3. Reload the editor. The assigned family applies to browsing, search, gallery filters and effect links. New effects without a recognized family remain discoverable under Featured.
 
 During development, append `?localEffects=1` to the editor URL to preview files from `effects/` under Yours. Saved local keys still resolve in development with this option off. Production excludes the authoring files.
 
@@ -156,7 +156,7 @@ CLI writes use `ATP_IDENTIFIER` and `ATP_APP_PASSWORD` from the shell environmen
 1. Run `npm run effects:migrate` for a public, read-only check. It verifies ownership, original CIDs, featured membership and any existing revision definitions.
 2. Run `npm run effects:migrate -- --stage` to create missing versioned records under the official DID. This leaves the current picker and all original records intact.
 3. Deploy the account-backed client before switching the list. Confirm the staged keys resolve for saved projects. While staged, new layers follow the original featured list.
-4. Run `npm run effects:migrate -- --activate` to change the 14 references in place. The update preserves order, descriptions and other authors. Refresh older tabs. Run the read-only check again and expect zero pending changes.
+4. Run `npm run effects:migrate -- --activate` to change the 14 references in place. The update fills in missing categories for known effects and preserves curator choices, order, descriptions and other authors. Refresh older tabs. Run the read-only check again and expect zero pending changes.
 
 Each write checks the repository revision. If the account changes during a run, check the new state before retrying. Keep both generations published for replay.
 

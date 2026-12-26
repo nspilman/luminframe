@@ -38,3 +38,15 @@ describe('parseCollectionRecord', () => {
     expect(parsed.ok && parsed.def.effectUris).toEqual(effects)
   })
 })
+
+it('preserves a category across reordering and rejects a duplicate or unlisted assignment', () => {
+  const first = validWire().effects[0]
+  const second = 'at://did:plc:other/com.luminframe.effect/pixelate'
+  const category = { effect: first, family: 'stylize' }
+  const def = { name: 'Featured', effectUris: [second, first], categories: [category] }
+  const record = buildCollectionRecord(def, validWire().createdAt)
+  expect(parseCollectionRecord(record)).toEqual({ ok: true, def })
+  expect(parseCollectionRecord({ ...record, effects: [second] }).ok).toBe(false)
+  expect(parseCollectionRecord({ ...record, categories: [category, category] }).ok).toBe(false)
+  expect(parseCollectionRecord({ ...record, categories: [null] }).ok).toBe(false)
+})

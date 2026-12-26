@@ -1,6 +1,7 @@
 import { COLLECTION_NSID, EFFECT_COLLECTION, FEATURED_COLLECTION_URI, LUMINFRAME_DID,
   parseCollectionRecord, parseEffectRecord, sameDefinition } from '../src/effects-contract'
 import type { RawRecord } from '../src/infrastructure/atproto/repoRecords'
+import { familyOf } from '../src/lib/shaders/catalog'
 import { revisionSources } from './revisionSources'
 
 const prefix = `at://${LUMINFRAME_DID}/${EFFECT_COLLECTION}/`
@@ -38,9 +39,18 @@ export function featuredPlan(featured: RawRecord, records: RawRecord[], now: str
       effects[effects.indexOf(source)] = destination
     }
   }
+  // Carry the curator's choices to the replacement URIs. Only backfill
+  // missing assignments for historical keys we can identify exactly.
+  const { effectUris, categories: previous = [] } = parsed.def
+  const assigned = new Map(previous.map(c => [c.effect, c.family]))
+  const categories = effects.flatMap((effect, index) => {
+    const family = assigned.get(effectUris[index]) ?? familyOf(effect)
+    return family ? [{ effect, family }] : []
+  })
+  const updateNeeded = replacements.length > 0 || categories.length !== previous.length
   const update = {
     $type: 'com.atproto.repo.applyWrites#update', collection: COLLECTION_NSID, rkey: 'featured',
-    value: { ...featured.value as object, effects },
+    value: { ...featured.value as object, effects, categories },
   }
-  return { creates, replacements, update }
+  return { creates, replacements, update, updateNeeded }
 }

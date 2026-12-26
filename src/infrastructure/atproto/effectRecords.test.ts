@@ -10,8 +10,8 @@ const did = LUMINFRAME_DID
 const first = { uri: `at://${did}/${EFFECT_COLLECTION}/one`, value: {} }
 const second = { uri: `at://${did}/${EFFECT_COLLECTION}/two`, value: {} }
 const response = (page: unknown, ok = true) => ({ ok, json: async () => page })
-const collection = (effects: string[]) =>
-  response({ uri: FEATURED_COLLECTION_URI, value: { name: 'Featured', effects } })
+const collection = (effects: string[], categories?: { effect: string; family: string }[]) =>
+  response({ uri: FEATURED_COLLECTION_URI, value: { name: 'Featured', effects, categories } })
 
 describe('effect record reads', () => {
   const original = global.fetch
@@ -51,10 +51,11 @@ describe('effect record reads', () => {
     const old = { ...first, uri: `at://${did}/${EFFECT_COLLECTION}/blend` }
     const current = { ...first, uri: old.uri + '-v2' }
     const other = { ...old, uri: old.uri.replace(did, 'did:plc:other') }
-    global.fetch = jest.fn().mockResolvedValueOnce(collection([current.uri, other.uri, first.uri]))
+    const categories = [{ effect: other.uri, family: 'light' }]
+    global.fetch = jest.fn().mockResolvedValueOnce(collection([current.uri, other.uri, first.uri], categories))
       .mockResolvedValueOnce(response({ records: [old, current, first, second] }))
       .mockResolvedValueOnce(response({ records: [other] }))
-    await expect(fetchOfficialLibrary()).resolves.toEqual({ records: [current, other, first], archive: [old] })
+    await expect(fetchOfficialLibrary()).resolves.toEqual({ records: [current, other, first], archive: [old], categories })
     expect(global.fetch).toHaveBeenCalledTimes(3)
   })
 

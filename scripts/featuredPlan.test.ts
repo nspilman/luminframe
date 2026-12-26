@@ -19,12 +19,14 @@ it('stages only the reviewed versions, preserves other authors and metadata, and
   const plan = featuredPlan(featured, originals, now)
   expect(plan.creates).toHaveLength(14)
   expect(plan.creates.map(c => prefix + c.rkey)).toEqual(staged.map(r => r.uri))
-  expect(plan.update.value).toEqual({ ...featured.value, effects: [other, ...staged.map(r => r.uri)] })
+  expect(plan.update.value).toMatchObject({ ...featured.value, effects: [other, ...staged.map(r => r.uri)] })
+  expect(plan.update.value.categories.map(c => c.effect)).toEqual(staged.map(r => r.uri))
+  expect(plan.updateNeeded).toBe(true)
   expect(featuredPlan(featured, [...originals, staged[0]], now).creates).toHaveLength(13)
   const records = [...originals, ...staged]
   expect(featuredPlan(featured, records, '2026-12-27T00:00:00Z').creates).toEqual([])
   const applied = { ...featured, value: plan.update.value }
-  expect(featuredPlan(applied, records, now)).toMatchObject({ creates: [], replacements: [] })
+  expect(featuredPlan(applied, records, now)).toMatchObject({ creates: [], replacements: [], updateNeeded: false })
 })
 
 it('refuses a changed source, different target, wrong owner, or a curator removal', () => {
@@ -34,4 +36,10 @@ it('refuses a changed source, different target, wrong owner, or a curator remova
   expect(() => featuredPlan({ ...featured, uri: other }, originals, now)).toThrow('luminframe.com')
   const removed = { ...featured, value: { ...featured.value, effects: [] } }
   expect(() => featuredPlan(removed, originals, now)).toThrow('membership')
+})
+
+it('keeps explicit curator choices on replacement and preserves another author’s category', () => {
+  const categories = [{ effect: other, family: 'tone' }, { effect: originals[0].uri, family: 'color' }]
+  const plan = featuredPlan({ ...featured, value: { ...featured.value, categories } }, originals, now)
+  expect(plan.update.value.categories.slice(0, 2)).toEqual([categories[0], { effect: staged[0].uri, family: 'color' }])
 })

@@ -1,4 +1,6 @@
-import { useEffect, useMemo, useSyncExternalStore } from 'react'
+import { validCategories } from '@/effects-contract'
+import { categoryIndex, type CategoryIndex } from '@/lib/shaders/catalog'
+import { useEffect, useSyncExternalStore } from 'react'
 import { fetchOfficialLibrary, type OfficialLibrary } from '@/infrastructure/atproto/effectRecords'
 import { officialRecipeKey } from '@/lib/shaders/toEffectDefinition'
 import { buildCustomEffectEntries, CustomEffectEntry } from './useCustomEffects'
@@ -36,6 +38,8 @@ export interface OfficialEffectsState {
   refreshFailed?: boolean
   entries: CustomEffectEntry[]
   archive: CustomEffectEntry[]
+  categories?: CategoryIndex
+  names: Record<string, string>
 }
 
 /**
@@ -55,10 +59,19 @@ export function rekeyOfficialEntries(entries: CustomEffectEntry[]): CustomEffect
 function compileLibrary(library: OfficialLibrary) {
   const { entries } = buildCustomEffectEntries(library.records)
   const { entries: archive } = buildCustomEffectEntries(library.archive)
-  return { entries: rekeyOfficialEntries(entries), archive: rekeyOfficialEntries(archive) }
+  const names = Object.create(null) as Record<string, string>
+  for (const { key, effect } of [...archive, ...entries]) {
+    names[key] = effect.name
+    const alias = officialRecipeKey(key)
+    if (alias) names[alias] = effect.name
+  }
+  return {
+    entries: rekeyOfficialEntries(entries), archive: rekeyOfficialEntries(archive),
+    categories: categoryIndex(library.categories ?? []), names,
+  }
 }
 
-function readSnapshot(): (Pick<OfficialLibrary, 'records'> & Partial<Pick<OfficialLibrary, 'archive'>>) | null {
+function readSnapshot(): (Pick<OfficialLibrary, 'records'> & Partial<OfficialLibrary>) | null {
   try {
     const raw = localStorage.getItem(OFFICIAL_SNAPSHOT_KEY)
     if (!raw) return null
@@ -67,6 +80,10 @@ function readSnapshot(): (Pick<OfficialLibrary, 'records'> & Partial<Pick<Offici
     // the account before deciding whether versioned projects can open.
     const valid = (records: unknown) => Array.isArray(records) && records.every(r => typeof r?.uri === 'string')
     if (!valid(parsed.records) || (parsed.archive !== undefined && !valid(parsed.archive))) return null
+    if (parsed.categories !== undefined) {
+      const members = parsed.records.map((r: { uri: string }) => r.uri)
+      if (!validCategories(parsed.categories, members)) return null
+    }
     return parsed
   } catch {
     return null
@@ -92,7 +109,7 @@ function setState(next: OfficialEffectsState): void {
 
 function getState(): OfficialEffectsState {
   if (state === null) {
-    state = { status: 'idle', entries: [], archive: [] }
+    state = { status: 'idle', entries: [], archive: [], names: Object.create(null) }
     const snapshot = readSnapshot()
     if (snapshot) {
       const compiled = compileLibrary({ ...snapshot, archive: snapshot.archive ?? [] })
@@ -141,13 +158,4 @@ export function useOfficialEffects(): OfficialEffectsState {
   const snapshot = useSyncExternalStore(subscribe, getState)
   useEffect(refreshOfficialEffects, [])
   return snapshot
-}
-
-/** Display names by effect key — the gallery's projection of the library. */
-export function useOfficialEffectNames(): Record<string, string> {
-  const { entries, archive } = useOfficialEffects()
-  return useMemo(
-    () => Object.fromEntries([...archive, ...entries].map((e) => [e.key, e.effect.name])),
-    [archive, entries]
-  )
 }

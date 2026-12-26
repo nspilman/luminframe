@@ -59,7 +59,7 @@ import {
 } from 'lucide-react'
 import { Card, CardContent } from './ui/card'
 import { motionOf, EffectMotion } from '@/lib/shaders/animation'
-import { effectFamilies, familyOf } from '@/lib/shaders/catalog'
+import { effectFamilies, familyOf, isEffectCategory } from '@/lib/shaders/catalog'
 import { textMatchesQuery } from '@/lib/shaders/effectSearch'
 import { loadCollapsed, saveCollapsed, toggleCollapsed } from '@/lib/shaders/collapsedFamilies'
 import { Image } from '@/domain/models/Image'
@@ -376,7 +376,7 @@ export function EffectPicker({
   stack,
   source,
 }: EffectPickerProps) {
-  const { refreshFailed, entries: featured, archive } = useOfficialEffects()
+  const { refreshFailed, entries: featured, archive, categories } = useOfficialEffects()
   // An updated definition cannot replace a layer or its undo state. Keep
   // the existing version for rendering and hide incompatible new selections.
   const available = useMemo(() => Object.fromEntries(
@@ -419,9 +419,9 @@ export function EffectPicker({
       .filter(key => customByKey.has(key)))
     add('yours', 'Yours', [...yours])
     const keys = [...defaults.values()]
-    add('featured', 'Featured', keys.filter(key => !familyOf(key)))
+    add('featured', 'Featured', keys.filter(key => !familyOf(key, categories)))
     for (const family of effectFamilies) {
-      add(family.id, family.label, keys.filter(key => familyOf(key) === family.id))
+      add(family.id, family.label, keys.filter(key => familyOf(key, categories) === family.id))
     }
     for (const c of followed.collections) {
       add(c.uri, c.curatorHandle ? `${c.name} · @${c.curatorHandle}` : c.name, c.entries.map(e => e.key))
@@ -429,19 +429,24 @@ export function EffectPicker({
     add(NETWORK_SECTION, 'From the network', network.map(e => e.key))
     add(COLLECTIONS_SECTION, 'Collections', [])
     return { rows, groups }
-  }, [available, featured, archive, personal, recent, followed.collections, followed.handles, networkEffects.entries, networkEffects.handles])
+  }, [available, featured, archive, categories, personal, recent, followed.collections, followed.handles, networkEffects.entries, networkEffects.handles])
 
   // A search has one result per effect, even when it belongs to several
   // collections. Prefer exact names over loose matches in the descriptions.
   const sections = useMemo<PickerSection[]>(() => {
     const term = query.trim().toLowerCase()
     if (!term) return groups
+    const family = groups.find(g => isEffectCategory(g.id) && g.label.toLowerCase() === term)
     const matches = new Set<EffectKey>()
     for (const group of groups) {
       if (group.id === 'recent') continue
       for (const key of group.effects) {
         const row = rows.get(key)!
-        if (textMatchesQuery(term, row.name, row.blurb) || group.label.toLowerCase() === term) matches.add(key)
+        if (family) {
+          if (!family.effects.includes(key) && row.name.toLowerCase().includes(term)) matches.add(key)
+        } else if (textMatchesQuery(term, row.name, row.blurb) || group.label.toLowerCase() === term) {
+          matches.add(key)
+        }
       }
     }
     const rank = (key: EffectKey) => {
@@ -449,6 +454,13 @@ export function EffectPicker({
       return name === term ? 0 : name.startsWith(term) ? 1 : name.includes(term) ? 2 : 3
     }
     const effects = [...matches].sort((a, b) => rank(a) - rank(b))
+    if (family) {
+      const count = family.effects.length
+      const label = `${family.label} · ${count} effect${count === 1 ? '' : 's'}`
+      const sections = [{ ...family, label }]
+      if (effects.length) sections.push({ id: 'other-names', label: 'Other matching names', effects })
+      return sections
+    }
     return [{
       id: 'results',
       label: effects.length ? `${effects.length} matching effect${effects.length === 1 ? '' : 's'}` : 'No matching effects',
@@ -647,7 +659,7 @@ export function EffectPicker({
               onScroll={measureMoreBelow}
               className="lf-choices max-h-[420px] space-y-3 overflow-y-auto pr-1 md:max-h-none md:min-h-0 md:flex-1"
             >
-              {sections.map((family) => {
+              {sections.map((family, sectionIndex) => {
                 const isCollapsed = !isSearching && collapsed.includes(family.id)
                 return (
                   <div
@@ -656,7 +668,7 @@ export function EffectPicker({
                     className="scroll-mt-14 space-y-1 md:scroll-mt-1"
                   >
                     {isSearching ? (
-                      <p role="status" className="py-1 text-xs text-zinc-400">{family.label}</p>
+                      <p role={sectionIndex === 0 ? 'status' : undefined} className="py-1 text-xs text-zinc-400">{family.label}</p>
                     ) : (
                       <button
                         type="button"
@@ -720,7 +732,7 @@ export function EffectPicker({
                         })}
                       </div>
                     )}
-                    {!isCollapsed && (family.id === NETWORK_SECTION || isSearching) && (
+                    {!isCollapsed && (family.id === NETWORK_SECTION || (isSearching && sectionIndex === sections.length - 1)) && (
                       <NetworkSectionNote
                         state={networkEffects}
                         hasEffects={!!family.effects.length}

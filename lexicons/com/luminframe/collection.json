@@ -27,12 +27,26 @@
             "items": { "type": "string", "format": "at-uri" },
             "description": "Ordered com.luminframe.effect record URIs. The order is the curator's — clients preserve it."
           },
+          "categories": {
+            "type": "array",
+            "maxLength": 100,
+            "items": { "type": "ref", "ref": "#category" },
+            "description": "Optional family assignments keyed by effect URI. Each listed effect may appear once."
+          },
           "createdAt": {
             "type": "string",
             "format": "datetime",
             "description": "When the record was created."
           }
         }
+      }
+    },
+    "category": {
+      "type": "object",
+      "required": ["effect", "family"],
+      "properties": {
+        "effect": { "type": "string", "format": "at-uri" },
+        "family": { "type": "string", "maxLength": 64 }
       }
     }
   }

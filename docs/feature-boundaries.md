@@ -43,6 +43,8 @@ The editor, music connections and layer summaries share the names in `controlPre
 
 The featured collection in the `luminframe.com` repository controls picker membership. The editor resolves its records once per author and keeps unlisted official short keys for existing recipes. Recents follow the current featured version. Explicit follows and old projects keep their exact keys. A new effect uses its full AT-URI unless a historical recipe alias exists. Other authors retain their own URIs even with a matching slug.
 
+The collection’s optional `categories` list assigns a family to each effect by its full URI. Each effect can have one assignment. The picker and gallery share that lookup. Original and revised recipe keys share a family, and existing Focus links retain the `soften` identifier. A missing or unfamiliar category uses the historical family for known keys and Featured for new keys.
+
 Production ships no effect definitions. The `effects/` directory supplies development previews, tests and publishing inputs. Each effect can specify an initial `opacityPercent` from 0 to 100. Omission means full strength. Keep released records stable and publish changes at new slugs. See the [migration sequence](../README.md#moving-the-14-previously-bundled-revisions).
 
 Run `tests/browser/effect-controls.html` through Vite to check the WebGL output and motion gates.

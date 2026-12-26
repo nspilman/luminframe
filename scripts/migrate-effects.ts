@@ -24,19 +24,20 @@ async function run() {
     const plan = featuredPlan(featured, records, new Date().toISOString())
     console.log(`@${handle} has ${records.length} effects and ${plan.update.value.effects.length} featured slots.`)
     console.log(`${plan.creates.length} new records, ${plan.replacements.length} featured replacements pending.`)
+    console.log(`${plan.update.value.categories.length} categorized effects. Collection update ${plan.updateNeeded ? 'pending' : 'complete'}.`)
     if (plan.replacements.length) console.log(plan.replacements.join(', '))
     return { ...plan, cid }
   }
   const plan = await inspect()
   if (mode === '--check') return console.log('Read-only check complete.')
   if (mode === '--activate' && plan.creates.length) throw Error('Stage and verify all versions before activation.')
-  const writes = mode === '--stage' ? plan.creates : (plan.replacements.length ? [plan.update] : [])
+  const writes = mode === '--stage' ? plan.creates : (plan.updateNeeded ? [plan.update] : [])
   if (!writes.length) return console.log('Already up to date.')
   const agent = await loginFromEnv()
   if (agent.assertDid !== did) throw Error('Only the luminframe.com account can publish this migration.')
   await agent.com.atproto.repo.applyWrites({ repo: did, writes, swapCommit: plan.cid })
   const after = await inspect()
-  if (after.creates.length || (mode === '--activate' && after.replacements.length)) {
+  if (after.creates.length || (mode === '--activate' && after.updateNeeded)) {
     throw Error('Could not verify the published changes. Run the read-only check before retrying.')
   }
   console.log('Public records verified.')

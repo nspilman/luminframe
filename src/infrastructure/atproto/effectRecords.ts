@@ -62,6 +62,7 @@ function selectRecords(def: CollectionDef, records: RawEffectRecord[]) {
 export interface OfficialLibrary {
   records: RawEffectRecord[]
   archive: RawEffectRecord[]
+  categories?: CollectionDef['categories']
 }
 
 /** Only featured records are offered for new layers. Keep the other released
@@ -73,7 +74,7 @@ export async function fetchOfficialLibrary(): Promise<OfficialLibrary> {
   const records = selectRecords(collection.def, all)
   const featured = new Set(collection.def.effectUris)
   const archive = all.filter(r => !featured.has(r.uri) && officialRecipeKey(r.uri))
-  return { records, archive }
+  return { records, archive, categories: collection.def.categories }
 }
 
 /**

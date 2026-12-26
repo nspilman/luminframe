@@ -19,7 +19,7 @@ const effect = (name: string, body = ''): ShaderEffect => ({
 const catalog = { exposure: effect('Exposure'), filmGrain: effect('Film Grain'), echo: effect('Echo') }
 function showFeatured(registry: Record<string, ShaderEffect>) {
   const entries = Object.entries(registry).map(([key, effect]) => ({ key, effect } as CustomEffectEntry))
-  jest.mocked(useOfficialEffects).mockReturnValue({ status: 'loaded', entries, archive: [] })
+  jest.mocked(useOfficialEffects).mockReturnValue({ status: 'loaded', entries, archive: [], names: {} })
 }
 const author = 'did:plc:author'
 const remote = {
@@ -176,11 +176,43 @@ it('shows a newly curated URI immediately and hides archived effects even in Rec
 
 it('uses the live record description in search and drops families that have no matches', () => {
   const entries = [{ key: 'exposure', effect: catalog.exposure, description: 'Moonlit evenings' } as CustomEffectEntry]
-  jest.mocked(useOfficialEffects).mockReturnValue({ status: 'loaded', entries, archive: [] })
+  jest.mocked(useOfficialEffects).mockReturnValue({ status: 'loaded', entries, archive: [], names: {} })
   render(<EffectPicker {...props} />)
   expect(screen.queryByRole('option', { name: 'Texture' })).toBeNull()
   type('moonlit')
   expect(screen.getByRole('button', { name: /Exposure Moonlit evenings/ })).toBeVisible()
   type('contrast')
   expect(screen.getByRole('status')).toHaveTextContent('No matching effects')
+})
+
+it('places a new featured effect under its assigned family, once, and finds it by family name', () => {
+  jest.mocked(useOfficialEffects).mockReturnValue({
+    status: 'loaded', entries: [remote], archive: [], names: {}, categories: new Map([[remote.key, 'texture']]),
+  })
+  const all = { [remote.key]: remote.effect }
+  render(<EffectPicker {...props} catalog={all} registry={all} />)
+  expect(screen.queryByRole('option', { name: 'Featured' })).toBeNull()
+  expect(screen.getByRole('option', { name: 'Texture' })).toBeVisible()
+  expect(screen.getAllByText('Frost')).toHaveLength(1)
+  type('texture')
+  expect(screen.getByRole('status')).toHaveTextContent('Texture · 1 effect')
+  enter()
+  expect(props.onShaderSelect).toHaveBeenCalledWith(remote.key)
+})
+
+it('puts the exact family first, separates related names and skips stray fuzzy matches', () => {
+  const all = { ...catalog, splitTone: effect('Split Tone'), lightThresholdSwap: effect('Tone Swap') }
+  showFeatured(all)
+  const draft = { ...remote, key: 'draft://frost', description: 'Tone' }
+  const registry = { ...all, [draft.key]: draft.effect }
+  render(<EffectPicker {...props} catalog={registry} registry={registry} customEffects={[draft]} />)
+  type('tone')
+  expect(screen.getByRole('status')).toHaveTextContent('Tone · 1 effect')
+  expect(screen.getByText('Other matching names')).toBeVisible()
+  expect(screen.getByText('Split Tone')).toBeVisible()
+  expect(screen.getByText('Tone Swap')).toBeVisible()
+  expect(screen.queryByText('Frost')).toBeNull()
+  expect(screen.getAllByRole('button', { name: /Load effects published/ })).toHaveLength(1)
+  enter()
+  expect(props.onShaderSelect).toHaveBeenCalledWith('exposure')
 })
