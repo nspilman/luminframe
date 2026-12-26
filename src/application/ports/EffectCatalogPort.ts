@@ -1,4 +1,4 @@
-import type { ShaderInputDefinition } from '@/types/shader'
+import type { ShaderEffect, ShaderInputDefinition } from '@/types/shader'
 
 /** A search result must fit the next inspection request. */
 export const MAX_EFFECT_URI_LENGTH = 640
@@ -34,4 +34,9 @@ export interface EffectMetadata extends EffectSummary {
 export interface EffectCatalogPort {
   search(filters: { query?: string; family?: string; limit: number }, signal: AbortSignal): Promise<{ effects: EffectSummary[]; unavailable: string[] }>
   inspect(uri: string, signal: AbortSignal, expectedCid?: string): Promise<EffectMetadata>
+}
+
+/** Drafts need the exact editor contract, never a best-effort summary or a newer revision. */
+export interface EffectDefinitionSource {
+  resolveDefinition(uri: string, signal: AbortSignal, expectedCid: string): Promise<ShaderEffect>
 }

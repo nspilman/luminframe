@@ -1,0 +1,86 @@
+import { withDeadline } from '@/infrastructure/catalogSignal'
+import { previewAssets } from './previewAssets'
+import type { Browser } from '@playwright/test'
+
+type Calibration = { level: number, restingRed: number, drivenRed: number, lowHits: number }
+const origin = 'https://preview.invalid'
+type Assets = Awaited<ReturnType<typeof previewAssets>>
+let bundle: Assets | undefined
+
+async function calibrate(browser: Browser, assets: Assets): Promise<Calibration | { error: string }> {
+  const page = await browser.newPage({ serviceWorkers: 'block' })
+  // Strictly in-memory. Even a future accidental catalog lookup cannot leave this context.
+  await page.context().route('**/*', route => {
+    const url = new URL(route.request().url())
+    const asset = url.origin === origin && assets.get(url.pathname)
+    return asset ? route.fulfill(asset) : route.abort()
+  })
+  await page.goto(origin + '/mcp/preview.html')
+  await page.getByRole('button').click()
+  const value = await page.locator('output[data-ready]').textContent()
+  return JSON.parse(value ?? '')
+}
+
+export async function openPreview(signal: AbortSignal) {
+  const assets = bundle ?? await previewAssets().catch(() => {
+    throw Error('Could not build the local preview. Check the Vite installation.')
+  })
+  signal.throwIfAborted()
+  bundle = assets
+  let browser: Browser
+  try {
+    const { chromium } = await import('@playwright/test')
+    signal.throwIfAborted()
+    browser = await chromium.launch({
+      timeout: 10_000,
+      args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--mute-audio'],
+    })
+  } catch {
+    throw Error('Preview unavailable. Install Playwright Chromium with npx playwright install chromium and allow headless launch.')
+  }
+  return {
+    async run() {
+      const result = await calibrate(browser, assets).catch(() => {
+        throw Error('Preview browser closed or failed to load the local fixture.')
+      })
+      if ('error' in result) throw Error(result.error)
+      return result
+    },
+    close: () => browser.close(),
+  }
+}
+
+// One isolated browser per job. Only a successful launch may start rendering.
+export function createPreviewWorker(open = openPreview, timeoutMs = 20_000) {
+  let active: AbortSignal | undefined
+  return async (request: AbortSignal) => {
+    request.throwIfAborted()
+    if (active && !active.aborted) throw Error('Preview busy. Retry when the current job finishes.')
+    // A browser that stops responding even to close() cannot block later jobs
+    // past its deadline, nor free a newer job's slot when it finally exits.
+    const deadline = AbortSignal.timeout(timeoutMs)
+    active = deadline
+    const signal = withDeadline(request, deadline)
+    const canceled = new Promise<never>((_, reject) => {
+      signal.addEventListener('abort', () => reject(Error(request.aborted ? 'Preview canceled.' : 'Preview timed out.')), { once: true })
+    })
+    const job = async () => {
+      const opening = open(signal)
+      const worker = await Promise.race([opening, canceled]).catch(error => {
+        // A stalled launch must not lock the worker. Reap a late browser
+        // without running any page or interfering with a newer job.
+        if (signal.aborted) void opening.then(late => late.close()).catch(() => {})
+        throw error
+      })
+      try {
+        signal.throwIfAborted()
+        return await Promise.race([worker.run(), canceled])
+      } finally {
+        await worker.close()
+      }
+    }
+    return Promise.race([job().finally(() => { if (active === deadline) active = undefined }), canceled])
+  }
+}
+
+export const runPreviewCheck = createPreviewWorker()

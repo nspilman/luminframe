@@ -47,7 +47,11 @@ export class BrowserSoundSession implements SoundSessionPort {
     };
     // Media events from the last pause can arrive before the next play() is issued.
     private mediaPhase: 'awaiting-play' | 'buffering' | 'playing' = 'awaiting-play';
-    constructor(private readonly scope: ListeningScope = 'editor', listenerVolume?: number) {
+    constructor(
+        private readonly scope: ListeningScope = 'editor',
+        listenerVolume?: number,
+        private readonly playback = resolvePlayback,
+    ) {
         Object.assign(this.state, readListeningPreferences());
         if (listenerVolume !== undefined) this.state.volume = clampPreference('volume', listenerVolume);
         window.addEventListener('pagehide', this.onPageHide);
@@ -266,7 +270,7 @@ export class BrowserSoundSession implements SoundSessionPort {
             if (this.disposed || generation !== this.state.generation)
                 return;
             this.request = new AbortController();
-            const { track, source } = await resolvePlayback(String(id), this.request.signal);
+            const { track, source } = await this.playback(String(id), this.request.signal);
             if (this.disposed || generation !== this.state.generation)
                 return;
             const media = new Audio();

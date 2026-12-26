@@ -1,20 +1,15 @@
 import { normalizePower } from '../../src/domain/audio/SoundAnalysis'
 import { ThreeJSRenderingAdapter } from '../../src/infrastructure/adapters/ThreeJSRenderingAdapter'
-import { readPixels, solidSquare } from './pixels'
-import { Dimensions } from '../../src/domain/value-objects/Dimensions'
-import { createShaderRecord, createShaderVariable } from '../../src/lib/shaderConfig'
+import { readPixels } from './pixels'
+import { renderCalibration } from '../../fixtures/calibration'
 const result=document.querySelector('#results')!
 document.querySelector<HTMLButtonElement>('#run')!.onclick=async()=>{
  const canvas=document.createElement('canvas');canvas.width=32;canvas.height=32;document.body.append(canvas)
  const renderer=new ThreeJSRenderingAdapter(canvas)
  try{
-  renderer.updateDimensions(new Dimensions(32,32))
-  const source = await solidSquare('black')
-  const effect=createShaderRecord({name:'Calibration',variables:[createShaderVariable('imageTexture').asImage('Image')],body:'void main(){gl_FragColor=vec4(1.,0.,0.,1.);}'})
-  const params={opacity:1}
   let energy=0
   renderer.setSoundInput({sample:()=>({level:energy,bass:0,mids:0,highs:0,accents:0}),active:()=>true,reducedMotion:()=>false})
-  renderer.renderChain(source,[{effect,params,sound:{feature:'level',depth:-1,enabled:true}}],[32,32])
+  const params=await renderCalibration(renderer)
   const pixels = async () => {
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
     return (await readPixels(canvas, 16, 16))[0]

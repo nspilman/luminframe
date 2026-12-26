@@ -1,13 +1,10 @@
 import type { RenderPass } from '../../src/application/ports/RenderingPort'
-import { Image as SourceImage } from '../../src/domain/models/Image'
+import { solidSquare } from '../../fixtures/calibration'
 import { workspaceLayout } from '../../src/domain/rendering/RenderLayout'
 import { Dimensions } from '../../src/domain/value-objects/Dimensions'
 import { ThreeJSRenderingAdapter } from '../../src/infrastructure/adapters/ThreeJSRenderingAdapter'
 
-export function solidSquare(color: 'red' | 'black') {
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="${color}"/></svg>`
-  return SourceImage.fromUrl('data:image/svg+xml,' + encodeURIComponent(svg))
-}
+export { solidSquare }
 
 export async function readPixels(canvas: HTMLCanvasElement, x: number, y: number, width = 1) {
   const image = new Image()

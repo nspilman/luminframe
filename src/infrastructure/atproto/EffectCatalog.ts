@@ -1,11 +1,11 @@
 import { withDeadline } from '@/infrastructure/catalogSignal'
-import { MAX_EFFECT_URI_LENGTH, type EffectCatalogPort } from '@/application/ports/EffectCatalogPort'
+import { MAX_EFFECT_URI_LENGTH, type EffectCatalogPort, type EffectDefinitionSource } from '@/application/ports/EffectCatalogPort'
 import { isRecordCid } from '@/types/atproto'
 import {
   EFFECT_COLLECTION, EFFECT_SLUG_PATTERN, FEATURED_COLLECTION_URI, LUMINFRAME_DID,
   MAX_COLLECTION_EFFECTS, parseEffectRecord,
 } from '@/effects-contract'
-import { categoryIndex, effectFamilies, familyOf, type CategoryIndex } from '@/lib/shaders/catalog'
+import { categoryIndex, effectFamilies, familyOf } from '@/lib/shaders/catalog'
 import { angleUnits, controlCondition, controlInputs } from '@/lib/shaders/controlPresentation'
 import { hydrateEffectDefinition } from '@/lib/shaders/customEffects'
 import { effectNameRank, textMatchesQuery } from '@/lib/shaders/effectSearch'
@@ -13,6 +13,7 @@ import { resolveMembers } from '@/lib/shaders/resolveMembers'
 import { officialType } from '@/lib/shaders/toEffectDefinition'
 import { fetchCollectionByUri, type RawEffectRecord } from './effectRecords'
 import { parseAtUri, type PublicRead } from './publicNetwork'
+import { publisherRead } from './publicRead'
 import { verifiedRecord } from './recordVersion'
 import { fetchMemberRecords, readRecordByUri } from './repoRecords'
 
@@ -22,19 +23,6 @@ function isPublisherEffect(uri: string) {
   return ref?.did === LUMINFRAME_DID && ref.collection === EFFECT_COLLECTION && EFFECT_SLUG_PATTERN.test(ref.rkey)
 }
 
-// Both discovery and exact reads have the same publisher and transport restrictions.
-function publisherRead(signal: AbortSignal, request: typeof fetch): PublicRead {
-  return async url => {
-    signal.throwIfAborted()
-    const target = new URL(url)
-    const directory = target.origin === 'https://plc.directory'
-    if (!directory && !(target.protocol === 'https:' && !target.port && target.hostname.endsWith('.bsky.network'))) {
-      throw new Error('Unrecognized publisher endpoint.')
-    }
-    return request(url, { signal, redirect: 'error', credentials: 'omit' })
-  }
-}
-
 // Membership is optional. Bound it separately and keep caller cancellation intact.
 async function readMembership(request: typeof fetch, signal: AbortSignal, deadline: AbortSignal) {
   if (deadline.aborted) return null
@@ -42,12 +30,12 @@ async function readMembership(request: typeof fetch, signal: AbortSignal, deadli
   return fetchCollectionByUri(FEATURED_COLLECTION_URI, read).catch(() => null)
 }
 
-function describe(record: RawEffectRecord, categories: CategoryIndex) {
+function describe(record: RawEffectRecord) {
   const { uri, cid } = record
   const parsed = parseEffectRecord(record.value)
   if (!isPublisherEffect(uri) || !isRecordCid(cid) || !parsed.ok) return
   const { name, description } = parsed.def
-  const summary = { uri, cid, name, family: familyOf(uri, categories), ...(description && { description }) }
+  const summary = { uri, cid, name, ...(description && { description }) }
   return { summary, def: parsed.def }
 }
 
@@ -70,12 +58,35 @@ async function featuredEffects(read: PublicRead, signal: AbortSignal) {
   const categories = categoryIndex(collection.def.categories ?? [])
   return resolveMembers(members, uri => {
     const record = byUri.get(uri)
-    return record && describe(record, categories)?.summary
+    const summary = record && describe(record)?.summary
+    return summary && { ...summary, family: familyOf(uri, categories) }
   })
 }
 
-export function createEffectCatalog(request: typeof fetch = fetch): EffectCatalogPort {
+export function createEffectCatalog(request: typeof fetch = fetch): EffectCatalogPort & EffectDefinitionSource {
+  async function resolve(uri: string, signal: AbortSignal, expectedCid?: string) {
+    if (!isPublisherEffect(uri)) throw new Error('Choose a luminframe.com effect AT URI.')
+    if (expectedCid !== undefined && !isRecordCid(expectedCid)) throw new Error('Invalid effect CID.')
+    signal.throwIfAborted()
+    const response = await readRecordByUri(uri, publisherRead(signal, request))
+    signal.throwIfAborted()
+    const record = verifiedRecord(uri, response)
+    if (!record) throw new Error('Effect version not found. Search for a published version.')
+    if (expectedCid !== undefined && expectedCid !== record.cid) {
+      throw new Error('Effect version changed. Review the current definition before proceeding.')
+    }
+    const detail = describe(record)
+    if (!detail) throw new Error('Invalid effect record. Refresh the library.')
+    const effect = hydrateEffectDefinition(detail.def)
+    effect.officialKey = officialType(uri)
+    return { ...detail, effect }
+  }
+
   return {
+    async resolveDefinition(uri, signal, expectedCid) {
+      return (await resolve(uri, signal, expectedCid)).effect
+    },
+
     async search({ query = '', family, limit }, signal) {
       if (!Number.isInteger(limit) || limit < 1 || limit > MAX_COLLECTION_EFFECTS) {
         throw new Error(`Expected an effect limit from 1 to ${MAX_COLLECTION_EFFECTS}.`)
@@ -95,29 +106,15 @@ export function createEffectCatalog(request: typeof fetch = fetch): EffectCatalo
     },
 
     async inspect(uri, signal, expectedCid) {
-      if (!isPublisherEffect(uri)) throw new Error('Choose a luminframe.com effect AT URI.')
-      if (expectedCid !== undefined && !isRecordCid(expectedCid)) throw new Error('Invalid effect CID.')
-      signal.throwIfAborted()
       // Budget optional curation from the start, so even a slow record read
       // can return before the caller's deadline without waiting for membership.
       const membershipDeadline = AbortSignal.timeout(10_000)
-      const response = await readRecordByUri(uri, publisherRead(signal, request))
-      signal.throwIfAborted()
-      const record = verifiedRecord(uri, response)
-      if (!record) throw new Error('Effect version not found. Search for a published version.')
-      if (expectedCid !== undefined && expectedCid !== record.cid) {
-        throw new Error('Effect version changed. Review the current definition before proceeding.')
-      }
-
+      const { summary, def, effect } = await resolve(uri, signal, expectedCid)
       // Curation enriches the result. It never decides whether the record exists.
       const collection = await readMembership(request, signal, membershipDeadline)
       signal.throwIfAborted()
-      const detail = describe(record, categoryIndex(collection?.def.categories ?? []))
-      if (!detail) throw new Error('Invalid effect record. Refresh the library.')
-      const { summary, def } = detail
+      const family = familyOf(uri, categoryIndex(collection?.def.categories ?? []))
       const featured = collection?.def.effectUris.includes(uri) ?? null
-      const effect = hydrateEffectDefinition(def)
-      effect.officialKey = officialType(uri)
       const defaults = new Map(def.params.map(p => [p.name, 'default' in p ? p.default : null]))
       const controls = Array.from(controlInputs(effect), ([key, input]) => {
         const condition = controlCondition(effect, key)
@@ -128,7 +125,7 @@ export function createEffectCatalog(request: typeof fetch = fetch): EffectCatalo
           default: key === 'opacity' ? Number(effect.defaultValues.opacity) : defaults.get(key) ?? null,
         }
       })
-      return { ...summary, featured, env: def.env, controls }
+      return { ...summary, family, featured, env: def.env, controls }
     },
   }
 }

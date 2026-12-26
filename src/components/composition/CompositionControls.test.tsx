@@ -1,3 +1,4 @@
+import type { ImageCredit } from '@/domain/models/ImageCredit'
 import { StrictMode } from 'react'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
@@ -18,8 +19,8 @@ jest.mock('@/infrastructure/composition/CompositionStore', () => ({
   saveComposition: jest.fn(),
 }))
 
-function Editor({ active = true, hasPhoto = true, title = '', loading = false }: {
-  active?: boolean; hasPhoto?: boolean; title?: string; loading?: boolean
+function Editor({ active = true, hasPhoto = true, title = '', loading = false, credit }: {
+  active?: boolean; hasPhoto?: boolean; title?: string; loading?: boolean; credit?: ImageCredit
 }) {
   const project = useProjects({
     isLoadingImage: loading,
@@ -33,7 +34,7 @@ function Editor({ active = true, hasPhoto = true, title = '', loading = false }:
   }, { audio: { snapshot: { ...initialSoundSelection(), title }, restoreSelection: jest.fn() } }, true, true)
   return (
     <CompositionControls active={active} work={project} hasPhoto={hasPhoto} hasSong music
-      sourceUrl={null} session={{ agent: {} } as AtprotoSession} />
+      sourceUrl={null} credit={credit} session={{ agent: {} } as AtprotoSession} />
   )
 }
 
@@ -176,4 +177,18 @@ test('a published visualizer still offers a selectable URL without clipboard per
   const field = await screen.findByLabelText('Select and copy the link')
   expect(field).toHaveValue(url)
   expect(field).toHaveFocus()
+})
+
+test('Projects credits the active photo only and falls back to a curator DID', async () => {
+  const credit = {
+    uri: 'at://did:plc:a/social.grain.photo/p', cid: 'p', sourceUrl: 'https://grain.social',
+    photographer: { did: 'did:plc:a', handle: 'photo.test' },
+    curator: { did: 'did:plc:b', handle: null }, galleryUri: 'at://did:plc:b/social.grain.gallery/g',
+  }
+  const { rerender } = render(<Editor credit={credit} />, { wrapper: MemoryRouter })
+  fireEvent.click(screen.getByRole('button', { name: 'Projects' }))
+  await screen.findByText(/No saved projects/)
+  expect(screen.getByText('Photo by @photo.test · Curated by did:plc:b')).toBeVisible()
+  rerender(<Editor />)
+  expect(screen.queryByText(/Photo by/)).toBeNull()
 })

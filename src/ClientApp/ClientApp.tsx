@@ -235,6 +235,7 @@ export function ClientApp(): JSX.Element {
             music={onMusic}
             hasSong={!!sound.snapshot.trackUrl}
             sourceUrl={sourceUrl}
+            credit={source?.data.credit}
           />
           {cancelLink ? (
             <div className="lf-notice" role="status">

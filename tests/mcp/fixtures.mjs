@@ -1,3 +1,5 @@
+import { png, blobCid } from './pixel.ts'
+
 // Loaded only into the test server. Exercise the production readers without
 // reaching the network, downloading audio, or relying on anyone's credentials.
 const did = 'did:plc:5mo4amsmatgfmzpeqqsuetot'
@@ -44,6 +46,15 @@ const missing = effect.uri.replace('split-tone', 'missing')
 const id = 'trk_aaaaaaaaaaaaaaaaaaaaaaaa.demo'
 const uri = 'at://did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/fm.plyr.track/demo'
 
+const pixels = Buffer.from(png, 'base64')
+const photo = {
+  uri: `at://${did}/social.grain.photo/sky`, cid: 'revision-1',
+  value: {
+    $type: 'social.grain.photo', alt: 'Night sky', aspectRatio: { width: 1, height: 1 }, createdAt,
+    photo: { $type: 'blob', ref: { $link: blobCid }, mimeType: 'image/png', size: pixels.length },
+  },
+}
+
 function lookup({ origin, pathname, searchParams: params }) {
   if (origin === 'https://plc.directory' && decodeURIComponent(pathname) === '/' + did) {
     return {
@@ -51,7 +62,13 @@ function lookup({ origin, pathname, searchParams: params }) {
       service: [{ id: '#atproto_pds', serviceEndpoint: pds }],
     }
   }
+  if (origin === pds && params.get('did') === did && pathname === '/xrpc/com.atproto.sync.getBlob' &&
+      params.get('cid') === blobCid && process.env.LUMINFRAME_DRAFT_DIR) {
+    return new Response(pixels, { headers: { 'content-type': 'image/png' } })
+  }
   if (origin === pds && params.get('repo') === did) {
+    if (pathname === '/xrpc/com.atproto.repo.getRecord' &&
+        params.get('collection') === 'social.grain.photo' && params.get('rkey') === 'sky') return photo
     if (pathname === '/xrpc/com.atproto.repo.getRecord' &&
         params.get('collection') === 'com.luminframe.collection' && params.get('rkey') === 'featured') {
       return {
@@ -96,5 +113,5 @@ globalThis.fetch = async (input, init) => {
     console.error('Unexpected fixture request', request.method, url.origin, url.pathname)
     process.exit(1)
   }
-  return Response.json(data)
+  return data instanceof Response ? data : Response.json(data)
 }

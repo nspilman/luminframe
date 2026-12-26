@@ -1,3 +1,4 @@
+import type { ImageCredit } from '@/domain/models/ImageCredit'
 import type { SoundRouting } from '@/domain/audio/SoundBinding'
 import type { EffectKey } from '@/types/shader'
 
@@ -17,6 +18,7 @@ export interface SerializedImage {
   id: string
   /** A data URL — self-contained pixels that survive a reload. */
   url: string
+  credit?: ImageCredit
 }
 
 interface SerializedEffect {

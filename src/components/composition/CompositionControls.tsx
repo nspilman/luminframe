@@ -1,3 +1,4 @@
+import type { ImageCredit } from '@/domain/models/ImageCredit'
 import { useEffect, useRef, useState } from 'react'
 import { FolderOpen, Save, X, Share2 } from 'lucide-react'
 import { compositionJson, importedComposition, MAX_COMPOSITION_BYTES } from '@/domain/composition/Composition'
@@ -150,6 +151,10 @@ function PublishedPage({ url }: { url: string }) {
   )
 }
 
+function creatorName({ handle, did }: ImageCredit['photographer']) {
+  return handle ? '@' + handle : did
+}
+
 export function CompositionControls({
   work,
   session,
@@ -157,6 +162,7 @@ export function CompositionControls({
   hasSong,
   music,
   sourceUrl,
+  credit,
   active = true,
 }: {
   work: Projects
@@ -165,6 +171,7 @@ export function CompositionControls({
   hasSong: boolean
   music: boolean
   sourceUrl: string | null
+  credit?: ImageCredit
   active?: boolean
 }) {
   const [panel, show] = useState<'projects' | 'save' | 'share' | null>(null)
@@ -330,6 +337,12 @@ export function CompositionControls({
                 </button>
               </div>
               {status}
+              {hasPhoto && credit && panel !== 'share' && (
+                <p>
+                  Photo by {creatorName(credit.photographer)}
+                  {credit.curator && ' · Curated by ' + creatorName(credit.curator)}
+                </p>
+              )}
               {panel !== 'share' ? (
                 <>
                   {hasPhoto && (
