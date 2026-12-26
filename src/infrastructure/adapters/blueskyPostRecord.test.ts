@@ -1,17 +1,12 @@
 import { buildImagePostRecord } from './blueskyPostRecord'
-import type { BlobRef, Facet } from '@atproto/api'
-
-// The builder only ever places these by reference and never inspects them, so
-// stand-ins are enough — and keep the test off the multiformats/CID machinery a
-// real BlobRef would drag in.
-const blob = { ref: 'fake-blob' } as unknown as BlobRef
-const ISO = '2026-01-01T00:00:00.000Z'
+import type { Facet } from '@atproto/api'
+import { blob, ISO } from './publicationFixture'
 
 describe('buildImagePostRecord', () => {
   it('wraps the blob as a single app.bsky.embed.images entry', () => {
     const record = buildImagePostRecord({
       blob,
-      alt: 'a misty forest',
+      alt: '  a misty forest  ',
       text: '',
       aspectRatio: { width: 1600, height: 900 },
       createdAt: ISO,
@@ -23,6 +18,13 @@ describe('buildImagePostRecord', () => {
         { image: blob, alt: 'a misty forest', aspectRatio: { width: 1600, height: 900 } },
       ],
     })
+  })
+
+  it('keeps the required alt field for a blank description', () => {
+    const record = buildImagePostRecord({
+      blob, alt: '   ', text: '', aspectRatio: { width: 1, height: 1 }, createdAt: ISO,
+    })
+    expect(record.embed).toMatchObject({ images: [{ alt: '' }] })
   })
 
   it('carries the caption text and attaches detected facets', () => {

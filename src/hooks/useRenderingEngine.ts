@@ -1,6 +1,7 @@
 import { RenderLayout } from '@/domain/rendering/RenderLayout'
 import { useEffect, useRef, useCallback, useState } from 'react'
 import { ApplicationContext } from '@/application/ApplicationContext'
+import type { EffectRegistry } from '@/types/shader'
 import { Image } from '@/domain/models/Image'
 import { Dimensions } from '@/domain/value-objects/Dimensions'
 import { EditPipeline } from '@/domain/models/EditPipeline'
@@ -131,9 +132,9 @@ export function useRenderingEngine(context?: ApplicationContext, active = true) 
     []
   )
 
-  const retainEffects = useCallback((keys: Iterable<string>) => {
+  const retainEffects = useCallback((keys: Iterable<string>, restored?: EffectRegistry) => {
     const owner = contextRef.current ?? ApplicationContext.getInstance()
-    owner.retainEffects(keys)
+    owner.retainEffects(keys, restored)
   }, [])
 
   const clearEdit = useCallback(() => {

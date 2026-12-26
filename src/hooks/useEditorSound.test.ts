@@ -9,8 +9,20 @@ const context = { getRenderingAdapter: () => ({}) } as ApplicationContext
 const original = window.matchMedia
 
 afterEach(() => {
+  jest.restoreAllMocks()
   localStorage.clear()
   window.matchMedia = original
+})
+
+test('a successful motion choice replaces the temporary fallback after storage recovers', () => {
+  const editor = renderHook(() => useEditorSound(true, context))
+  const other = renderHook(() => useEditorSound(true, context))
+  jest.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => { throw Error('Full') })
+  act(() => editor.result.current.setReducedMotion(false))
+  act(() => editor.result.current.setReducedMotion(true))
+  expect(localStorage.getItem(key)).toBe('true')
+  expect(editor.result.current.reducedMotion).toBe(true)
+  expect(other.result.current.reducedMotion).toBe(true)
 })
 
 test('system motion follows changes until explicitly chosen and the viewer can override its own setting', () => {

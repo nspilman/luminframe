@@ -1,4 +1,12 @@
 import { BrowserSoundSession } from './BrowserSoundSession';
+import { act, fireEvent, render, renderHook, screen } from '@testing-library/react';
+import { createElement } from 'react';
+import { SoundPlayer } from '@/components/sound/SoundControls';
+import { useSoundMode } from '@/hooks/useSoundMode';
+jest.mock('@/components/sound/sound.css', () => ({}));
+jest.mock('./onsets/OnsetClient', () => ({
+    analyzeSong: async () => ({ hits: [1, 2, 3], lowHits: [1], analyzedUntil: 12 }),
+}));
 const deferred = <T>() => {
     let resolve!: (v: T) => void;
     const promise = new Promise<T>(r => resolve = r);
@@ -27,6 +35,9 @@ class FakeContext {
     analysers: any[] = [];
     resume = jest.fn(async () => {
         this.state = 'running';
+    });
+    suspend = jest.fn(async () => {
+        this.state = 'suspended';
     });
     close = jest.fn(async () => {
         this.state = 'closed';
@@ -98,7 +109,7 @@ test('stereo channels analysed independently before output volume; no channel ca
 test('pause during resolving track prevents stale media startup', async () => {
     const pending = deferred<Response>();
     global.fetch = jest.fn(() => pending.promise);
-    const session = new BrowserSoundSession(), opening = session.playTrack('x');
+    const session = new BrowserSoundSession(), opening = session.playTrack('42');
     await Promise.resolve();
     session.pause();
     pending.resolve(track('Late'));
@@ -110,7 +121,7 @@ test('pause during resolving track prevents stale media startup', async () => {
 test('dispose pending request closes graph and late response cannot start', async () => {
     const pending = deferred<Response>();
     global.fetch = jest.fn(() => pending.promise);
-    const session = new BrowserSoundSession(), opening = session.playTrack('x');
+    const session = new BrowserSoundSession(), opening = session.playTrack('42');
     await Promise.resolve();
     session.dispose();
     session.dispose();
@@ -122,9 +133,9 @@ test('dispose pending request closes graph and late response cannot start', asyn
 test('replacing track disconnects old media and ignores late resolution', async () => {
     const pending = deferred<Response>();
     global.fetch = jest.fn().mockReturnValueOnce(pending.promise).mockResolvedValueOnce(track('New'));
-    const session = new BrowserSoundSession(), first = session.playTrack('old');
+    const session = new BrowserSoundSession(), first = session.playTrack('1');
     await Promise.resolve();
-    await session.playTrack('new');
+    await session.playTrack('2');
     pending.resolve(track('Old'));
     await first;
     expect(session.snapshot().title).toBe('New');
@@ -155,7 +166,7 @@ test('restricted streams never create media', async () => {
         media:{origins:[{url:'https://media.plyr.fm/private.mp3'}]},access:{visibility:'public',gate:'supporters'}
     }));
     const session = new BrowserSoundSession();
-    await session.playTrack('x');
+    await session.playTrack('42');
     expect(session.snapshot().status).toBe('error');
     expect(HTMLMediaElement.prototype.play).not.toHaveBeenCalled();
     session.dispose();
@@ -196,6 +207,181 @@ test('pause while media play promise is pending remains paused', async () => {
     session.dispose();
 });
 
+function renderPlayer() {
+    let audio!: ReturnType<typeof useSoundMode>;
+    function Player() {
+        audio = useSoundMode(true);
+        return createElement(SoundPlayer, {
+            audio, enabled: true, onEnabled: jest.fn(), reducedMotion: false, onReducedMotion: jest.fn()
+        });
+    }
+    render(createElement(Player));
+    return audio.session;
+}
+
+test('Pause can cancel the first lookup before a track is confirmed', async () => {
+    const session = renderPlayer();
+    const pending = deferred<Response>();
+    global.fetch = jest.fn(() => pending.promise);
+    let opening!: Promise<void>;
+    await act(async () => { opening = session.playTrack(42); });
+    const signal = (global.fetch as jest.Mock).mock.calls[0][1].signal;
+    fireEvent.click(screen.getByRole('button', { name: 'Pause music' }));
+    expect(signal.aborted).toBe(true);
+    await act(async () => { pending.resolve(track()); await opening; });
+    expect(screen.getByRole('button', { name: 'Play music' })).toBeDisabled();
+    expect(contexts[0].media).toHaveLength(0);
+});
+
+test('buffering keeps Pause available and never retries the previous track during a switch', async () => {
+    const session = renderPlayer();
+    await act(async () => { await session.playTrack(42); });
+    const first = contexts[0].media[0];
+    first.dispatchEvent(new Event('waiting'));
+    await screen.findByText('Buffering…');
+    fireEvent.click(screen.getByRole('button', { name: 'Pause music' }));
+    first.dispatchEvent(new Event('playing'));
+    expect(session.snapshot()).toMatchObject({ status: 'paused', playing: false });
+    const started = deferred<void>(), waiting = deferred<void>();
+    const play = HTMLMediaElement.prototype.play as jest.Mock;
+    play.mockImplementationOnce(() => { started.resolve(); return waiting.promise; });
+    let next!: Promise<void>;
+    await act(async () => {
+        next = session.playTrack(43);
+        await started.promise;
+        contexts[0].media[1].dispatchEvent(new Event('waiting'));
+    });
+    await screen.findByText('Buffering…');
+    await act(async () => { await session.resume(); });
+    fireEvent.click(screen.getByRole('button', { name: 'Pause music' }));
+    await act(async () => { waiting.resolve(); await next; });
+    expect(session.snapshot()).toMatchObject({ status: 'paused', trackUrl: 'https://plyr.fm/track/42' });
+    expect(contexts[0].sources[1].disconnect).toHaveBeenCalled();
+    expect(global.fetch).toHaveBeenCalledTimes(2);
+});
+
+test('analysis, progress and seek belong to the confirmed song, never an incoming candidate', async () => {
+    const session = renderPlayer();
+    await act(async () => { await session.playTrack(42); });
+    const started = deferred<void>(), waiting = deferred<void>();
+    (HTMLMediaElement.prototype.play as jest.Mock).mockImplementationOnce(() => {
+        started.resolve();
+        return waiting.promise;
+    });
+    let next!: Promise<void>;
+    await act(async () => {
+        next = session.playTrack(43);
+        await started.promise;
+    });
+    const incoming = contexts[0].media[1];
+    jest.spyOn(incoming, 'duration', 'get').mockReturnValue(234);
+    incoming.dispatchEvent(new Event('waiting'));
+    await screen.findByText('Buffering…');
+    expect(session.snapshot()).toMatchObject({
+        trackUrl: 'https://plyr.fm/track/42', duration: 0, hitCount: 0, lowHitCount: 0, analyzedUntil: 0,
+        analysisCoverage: 'unavailable', hitAnalysis: '',
+    });
+    expect(screen.queryByText('Ready to follow the music')).toBeNull();
+    expect(screen.queryByLabelText('Track position')).toBeNull();
+    act(() => session.seek(121));
+    expect(incoming.currentTime).toBe(0);
+    await act(async () => { waiting.resolve(); await next; });
+    expect(session.snapshot()).toMatchObject({
+        trackUrl: 'https://plyr.fm/track/43', duration: 234, hitCount: 3, lowHitCount: 1, analyzedUntil: 12,
+    });
+    expect(await screen.findByText('Ready to follow the music')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Track position'), { target: { value: '121' } });
+    expect(incoming.currentTime).toBe(121);
+});
+
+test('an external play restores Pause and analysis only for the current, unpaused song', async () => {
+    const session = renderPlayer();
+    await act(async () => { await session.playTrack(42); });
+    const media = contexts[0].media[0];
+    const paused = jest.spyOn(media, 'paused', 'get').mockReturnValue(true);
+    media.dispatchEvent(new Event('pause'));
+    await screen.findByRole('button', { name: 'Play music' });
+    media.dispatchEvent(new Event('play'));
+    media.dispatchEvent(new Event('playing'));
+    expect(session.snapshot().playRequested).toBe(false);
+    paused.mockReturnValue(false);
+    media.dispatchEvent(new Event('play'));
+    expect(session.snapshot()).toMatchObject({ playRequested: true, status: 'buffering' });
+    media.dispatchEvent(new Event('playing'));
+    await screen.findByRole('button', { name: 'Pause music' });
+    expect(session.snapshot()).toMatchObject({ status: 'playing', playing: true, validity: 'valid' });
+    await act(async () => { await session.playTrack(43); session.pause(); });
+    media.dispatchEvent(new Event('play'));
+    media.dispatchEvent(new Event('playing'));
+    expect(session.snapshot()).toMatchObject({ status: 'paused', playRequested: false });
+});
+
+test('an external pause updates the transport without disturbing newer playback or a completed song', async () => {
+    const session = renderPlayer();
+    await act(async () => { await session.playTrack(42); });
+    const media = contexts[0].media[0];
+    const paused = jest.spyOn(media, 'paused', 'get').mockReturnValue(true);
+    media.dispatchEvent(new Event('pause'));
+    expect(session.snapshot()).toMatchObject({ status: 'paused', playing: false, validity: 'unavailable' });
+    const replay = await screen.findByRole('button', { name: 'Play music' });
+    paused.mockReturnValue(false);
+    await act(async () => { fireEvent.click(replay); });
+    media.dispatchEvent(new Event('pause'));
+    expect(session.snapshot()).toMatchObject({ status: 'playing', playing: true });
+    paused.mockReturnValue(true);
+    jest.spyOn(media, 'ended', 'get').mockReturnValue(true);
+    media.dispatchEvent(new Event('pause'));
+    media.dispatchEvent(new Event('ended'));
+    media.dispatchEvent(new Event('pause'));
+    expect(session.snapshot()).toMatchObject({ status: 'ended', playing: false });
+    await act(async () => { await session.playTrack(43); });
+    media.dispatchEvent(new Event('pause'));
+    expect(session.snapshot()).toMatchObject({ status: 'playing', playing: true });
+});
+
+test('seek completion and pause events cannot steal a newer Play gesture', async () => {
+    const session = new BrowserSoundSession();
+    await session.playTrack(42);
+    const media = contexts[0].media[0];
+    const paused = jest.spyOn(media, 'paused', 'get').mockReturnValue(true);
+    media.dispatchEvent(new Event('seeking'));
+    media.dispatchEvent(new Event('seeked'));
+    media.dispatchEvent(new Event('pause'));
+    expect(session.snapshot()).toMatchObject({ status: 'paused', playRequested: false, playing: false });
+    const pending = deferred<void>();
+    contexts[0].resume.mockReturnValueOnce(pending.promise);
+    const replay = session.resume();
+    media.dispatchEvent(new Event('pause'));
+    paused.mockReturnValue(false);
+    pending.resolve();
+    await replay;
+    expect(session.snapshot()).toMatchObject({ status: 'playing', playRequested: true, playing: true });
+    session.dispose();
+});
+
+test('a delayed seek after Back cannot cancel Play while the output resumes', async () => {
+    const session = new BrowserSoundSession();
+    await session.playTrack(42);
+    const context = contexts[0], media = context.media[0];
+    window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
+    window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+    const paused = jest.spyOn(media, 'paused', 'get').mockReturnValue(true);
+    const pending = deferred<void>();
+    context.resume.mockReturnValueOnce(pending.promise);
+    session.seek(20);
+    const replay = session.resume();
+    media.dispatchEvent(new Event('seeking'));
+    media.dispatchEvent(new Event('seeked'));
+    expect(session.snapshot()).toMatchObject({ position: 20, playRequested: true, playing: false });
+    paused.mockReturnValue(false);
+    context.state = 'running';
+    pending.resolve();
+    await replay;
+    expect(session.snapshot()).toMatchObject({ position: 20, playing: true, status: 'playing' });
+    expect(media.play).toHaveBeenCalledTimes(2);
+    session.dispose();
+});
+
 test('late playing event after pause cannot revive the transport', async () => {
     const session = new BrowserSoundSession();
     await session.playTrack(1);
@@ -205,6 +391,196 @@ test('late playing event after pause cannot revive the transport', async () => {
     expect(session.snapshot().playing).toBe(false);
     expect(session.snapshot().status).toBe('paused');
     session.dispose();
+});
+test.each(['first', 'second'])('two Play presses keep the latest intent when the %s one finishes first', async order => {
+    const session = new BrowserSoundSession();
+    await session.playTrack(42);
+    session.pause();
+    const media = contexts[0].media[0];
+    let paused = true;
+    const first = deferred<void>(), second = deferred<void>();
+    const start = (ready: Promise<void>) => () => {
+        paused = false;
+        return ready;
+    };
+    jest.spyOn(media, 'pause').mockImplementation(() => { paused = true; });
+    jest.spyOn(media, 'play').mockImplementationOnce(start(first.promise)).mockImplementationOnce(start(second.promise));
+    const a = session.resume();
+    await Promise.resolve();
+    const b = session.resume();
+    await Promise.resolve();
+    if (order === 'first') {
+        first.resolve();
+        await a;
+        second.resolve();
+    } else {
+        second.resolve();
+        await b;
+        first.resolve();
+    }
+    await Promise.all([a, b]);
+    expect(session.snapshot()).toMatchObject({ status: 'playing', playing: true });
+    expect(paused).toBe(false);
+    session.dispose();
+});
+test('explicit pause wins over an already started media resume', async () => {
+    const session = new BrowserSoundSession();
+    await session.playTrack(42);
+    session.pause();
+    const media = contexts[0].media[0];
+    const pending = deferred<void>();
+    let paused = true;
+    jest.spyOn(media, 'pause').mockImplementation(() => { paused = true; });
+    jest.spyOn(media, 'play').mockImplementationOnce(async () => {
+        await pending.promise;
+        paused = false;
+    });
+    const playing = session.resume();
+    await Promise.resolve();
+    session.pause();
+    pending.resolve();
+    await playing;
+    expect(paused).toBe(true);
+    expect(session.snapshot()).toMatchObject({ status: 'paused', playing: false });
+    session.dispose();
+});
+test('Back restores a paused song, position and search without toggling Sound or autoplay', async () => {
+    const { result, unmount } = renderHook(() => useSoundMode(true));
+    const { session } = result.current;
+    await act(async () => { await session.playTrack(42); });
+    const context = contexts[0];
+    context.media[0].currentTime = 17;
+    act(() => {
+        window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
+        window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+    });
+    expect(session.snapshot()).toMatchObject({ title: 'Song', position: 17, playing: false, status: 'paused' });
+    expect(result.current.snapshot.playing).toBe(false);
+    expect(context.suspend).toHaveBeenCalledTimes(1);
+    expect(context.close).not.toHaveBeenCalled();
+    expect(HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(1);
+    (global.fetch as jest.Mock).mockResolvedValueOnce(response({ results: [{ type: 'track', id: 43, title: 'Next' }] }));
+    await act(async () => { await session.search('Next'); });
+    expect(session.snapshot().results[0]?.title).toBe('Next');
+    await act(async () => { await session.resume(); });
+    expect(result.current.snapshot).toMatchObject({ title: 'Song', playing: true, position: 17 });
+    act(() => { window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: false })); });
+    expect(context.close).toHaveBeenCalledTimes(1);
+    unmount();
+    expect(context.close).toHaveBeenCalledTimes(1);
+});
+test('browser Play after Back resumes audio without issuing another media play', async () => {
+    const session = new BrowserSoundSession();
+    await session.playTrack(42);
+    const context = contexts[0], media = context.media[0];
+    window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
+    window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+    expect(context.state).toBe('suspended');
+    jest.spyOn(media, 'paused', 'get').mockReturnValue(false);
+    media.dispatchEvent(new Event('play'));
+    media.dispatchEvent(new Event('playing'));
+    await Promise.resolve();
+    expect(context.state).toBe('running');
+    expect(session.snapshot()).toMatchObject({ playing: true, validity: 'valid' });
+    expect(HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(1);
+    session.dispose();
+});
+
+test.each(['media', 'output'])('browser Play waits for both media and output when %s is ready first', async first => {
+    const session = new BrowserSoundSession();
+    await session.playTrack(42);
+    const context = contexts[0], media = context.media[0];
+    window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
+    window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+    jest.spyOn(media, 'paused', 'get').mockReturnValue(false);
+    const pending = deferred<void>();
+    context.resume.mockReturnValueOnce(pending.promise);
+    const ready = async (source: string) => {
+        if (source === 'media') media.dispatchEvent(new Event('playing'));
+        else {
+            context.state = 'running';
+            pending.resolve();
+            await pending.promise;
+        }
+    };
+    media.dispatchEvent(new Event('play'));
+    await ready(first);
+    expect(session.snapshot()).toMatchObject({ playRequested: true, playing: false, status: 'buffering' });
+    await ready(first === 'media' ? 'output' : 'media');
+    expect(session.snapshot()).toMatchObject({ playing: true, status: 'playing' });
+    expect(media.play).toHaveBeenCalledTimes(1);
+    session.dispose();
+});
+
+test('context interruption preserves media readiness only until the next wait or pause', async () => {
+    const session = new BrowserSoundSession();
+    await session.playTrack(42);
+    const context = contexts[0], media = context.media[0];
+    await context.suspend();
+    context.onstatechange();
+    expect(session.snapshot()).toMatchObject({ playing: false, playRequested: true, status: 'buffering' });
+    media.dispatchEvent(new Event('waiting'));
+    await context.resume();
+    context.onstatechange();
+    expect(session.snapshot().playing).toBe(false);
+    media.dispatchEvent(new Event('playing'));
+    expect(session.snapshot().playing).toBe(true);
+    session.pause();
+    context.onstatechange();
+    expect(session.snapshot()).toMatchObject({ playing: false, playRequested: false, status: 'paused' });
+    session.dispose();
+});
+
+test('a blocked external resume permits a manual retry and cannot pause a newer track', async () => {
+    const session = new BrowserSoundSession();
+    await session.playTrack(42);
+    const context = contexts[0], media = context.media[0];
+    jest.spyOn(media, 'paused', 'get').mockReturnValue(false);
+    session.pause();
+    await context.suspend();
+    context.resume.mockRejectedValueOnce(Error('blocked'));
+    media.dispatchEvent(new Event('play'));
+    await Promise.resolve();
+    expect(session.snapshot()).toMatchObject({ playRequested: false, status: 'paused', title: 'Song' });
+    expect(session.snapshot().error).toMatch(/Play/);
+    await session.resume();
+    expect(session.snapshot()).toMatchObject({ playing: true, error: '' });
+    session.pause();
+    await context.suspend();
+    let reject!: (e: Error) => void;
+    context.resume.mockReturnValueOnce(new Promise<void>((_, failed) => { reject = failed; }));
+    media.dispatchEvent(new Event('play'));
+    await session.playTrack(43);
+    reject(Error('late'));
+    await Promise.resolve();
+    expect(session.snapshot()).toMatchObject({ playing: true, error: '', trackUrl: 'https://plyr.fm/track/43' });
+    session.dispose();
+});
+
+test('navigating away during buffering cancels an unconfirmed song and Back can play the prior selection', async () => {
+    const { result, unmount } = renderHook(() => useSoundMode(true));
+    const { session } = result.current;
+    await act(async () => { await session.playTrack(42); });
+    const started = deferred<void>(), ready = deferred<void>();
+    (HTMLMediaElement.prototype.play as jest.Mock).mockImplementationOnce(() => {
+        started.resolve();
+        return ready.promise;
+    });
+    await act(async () => {
+        const next = session.playTrack(43);
+        await started.promise;
+        contexts[0].media[1].dispatchEvent(new Event('waiting'));
+        expect(session.snapshot().status).toBe('buffering');
+        window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
+        ready.resolve();
+        await next;
+        window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+    });
+    expect(contexts[0].sources[1].disconnect).toHaveBeenCalled();
+    expect(result.current.snapshot).toMatchObject({ trackUrl: 'https://plyr.fm/track/42', playing: false });
+    await act(async () => { await session.resume(); });
+    expect(result.current.snapshot).toMatchObject({ trackUrl: 'https://plyr.fm/track/42', playing: true });
+    unmount();
 });
 test('seek moves the media playhead, clamps to duration, and preserves transport ownership', async () => {
     const session = new BrowserSoundSession();
@@ -260,6 +636,39 @@ test.each([
     expect(session.snapshot()).toMatchObject({ volume: .65, sensitivity: 1, playing: false });
     session.dispose();
 });
+test('out-of-range saved sensitivity uses defaults per field, preserving mute', () => {
+    localStorage.setItem('luminframe.sound.preferences.v1', JSON.stringify({ volume: 0, sensitivity: 0, hitSensitivity: 9 }));
+    const session = new BrowserSoundSession();
+    expect(session.snapshot()).toMatchObject({ volume: 0, sensitivity: 1, hitSensitivity: 1 });
+    session.dispose();
+});
+
+test('controls clamp finite values and reset non-finite input to the same defaults', () => {
+    const session = new BrowserSoundSession();
+    session.setVolume(2);
+    session.setSensitivity(10);
+    session.setHitSensitivity(-2);
+    expect(session.snapshot()).toMatchObject({ volume: 1, sensitivity: 4, hitSensitivity: .25 });
+    session.setVolume(NaN);
+    session.setSensitivity(Infinity);
+    session.setHitSensitivity(-Infinity);
+    expect(session.snapshot()).toMatchObject({ volume: .65, sensitivity: 1, hitSensitivity: 1 });
+    session.dispose();
+});
+
+test('independent editors save only the preference their listener changed', () => {
+    const first = new BrowserSoundSession(), second = new BrowserSoundSession();
+    first.setVolume(0);
+    second.setSensitivity(2);
+    first.setHitSensitivity(1.5);
+    expect(second.snapshot().volume).toBe(.65);
+    const reopened = new BrowserSoundSession();
+    expect(reopened.snapshot()).toMatchObject({ volume: 0, sensitivity: 2, hitSensitivity: 1.5 });
+    first.dispose();
+    second.dispose();
+    reopened.dispose();
+});
+
 test('storage failures do not prevent playback or current-session controls', async () => {
     jest.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('Storage disabled'); });
     jest.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('Storage disabled'); });
@@ -310,7 +719,7 @@ test('search, load and reopen a public XRPC track without a legacy number', asyn
  global.fetch=jest.fn().mockResolvedValueOnce(response({data:[{type:'track',id,title:'Test',owner:{display_name:'Maker'}},{type:'playlist',id:1}]})).mockResolvedValue(track())
  const session=new BrowserSoundSession()
  await session.search('Test')
- expect(session.snapshot().results).toEqual([{id,title:'Test',artist:'Maker'}])
+ expect(session.snapshot().results).toEqual([{id,title:'Test',artist:'Maker',access:'unknown'}])
  await session.playTrack(id)
  expect(global.fetch).toHaveBeenCalledWith(expect.stringContaining('getTrack?uri=at%3A%2F%2Fdid%3Aplc%3Aabcdefghijklmnopqrstuvwx%2Ffm.plyr.track%2F3mtest'),expect.anything())
  expect(session.snapshot().trackUrl).toBe('https://plyr.fm/track/'+id)
@@ -336,6 +745,30 @@ test('track identity is unavailable while starting and after rejected playback',
     await playing;
     expect(session.snapshot()).toMatchObject({ trackUrl: '', title: '', status: 'error' });
     session.dispose();
+});
+
+test('when storage writes fail, disabling and re-enabling Sound preserves the listener’s mute', async () => {
+    const { result, rerender, unmount } = renderHook((active: boolean) => useSoundMode(active), { initialProps: true });
+    const writes = jest.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw Error('Full'); });
+    const { session } = result.current;
+    await act(async () => { await session.playTrack(42); });
+    act(() => session.setVolume(0));
+    rerender(false);
+    rerender(true);
+    expect(result.current.snapshot).toMatchObject({ volume: 0, playing: false });
+    expect(writes).toHaveBeenCalledTimes(1);
+    await act(async () => { await session.resume(); });
+    expect(contexts[1].gains[0].gain.value).toBe(0);
+    unmount();
+});
+
+test('restoring before the first listener opens uses device volume, never project volume', () => {
+    localStorage.setItem('luminframe.sound.preferences.v1', JSON.stringify({ volume: .15 }));
+    const { result, rerender, unmount } = renderHook((active: boolean) => useSoundMode(active), { initialProps: false });
+    act(() => result.current.restoreSelection({ trackId: '42', title: 'Song', artist: '', volume: .9, sensitivity: 1, hitSensitivity: 1 }));
+    rerender(true);
+    expect(result.current.snapshot).toMatchObject({ volume: .15, playing: false });
+    unmount();
 });
 
 test('a viewer can listen at its own volume without changing editor preferences', () => {
@@ -364,4 +797,35 @@ test('changing volume after project restore preserves the device calibration', (
     const other = new BrowserSoundSession();
     expect(other.snapshot()).toMatchObject({ volume: .3, sensitivity: 1.3, hitSensitivity: 2 });
     other.dispose();
+});
+
+test('playing a legacy project preserves its saved reference even if plyr resolves a modern one', async () => {
+    global.fetch = jest.fn(async () => response({
+        id: 'trk_abcdefghijklmnopqrstuvwx.3mtest', legacy_id: 321,
+        access: { visibility: 'public' }, metadata: { title: 'Resolved' },
+        media: { origins: [{ url: 'https://media.plyr.fm/fixture.mp3' }] },
+    }));
+    const session = new BrowserSoundSession();
+    await session.playTrack(321);
+    expect(session.snapshot()).toMatchObject({ title: 'Resolved', trackUrl: 'https://plyr.fm/track/321' });
+    session.dispose();
+});
+
+test('conflicting identities never reach media and a corrected lookup can reopen by AT URI', async () => {
+    const id = 'trk_abcdefghijklmnopqrstuvwx.3mtest';
+    const uri = 'at://did:plc:abcdefghijklmnopqrstuvwx/fm.plyr.track/3mtest';
+    const view = {
+        record: { uri }, access: { visibility: 'public' }, metadata: { title: 'Resolved' },
+        media: { origins: [{ url: 'https://media.plyr.fm/fixture.mp3' }] },
+    };
+    global.fetch = jest.fn().mockResolvedValueOnce(response({ ...view, id: id + 'other' }))
+        .mockResolvedValueOnce(response({ ...view, id }));
+    const session = new BrowserSoundSession();
+    await session.playTrack(id);
+    expect(session.snapshot()).toMatchObject({ status: 'error', trackUrl: '', title: '' });
+    expect(contexts[0].media).toHaveLength(0);
+    expect(HTMLMediaElement.prototype.play).not.toHaveBeenCalled();
+    await session.playTrack(uri);
+    expect(session.snapshot()).toMatchObject({ status: 'playing', trackUrl: 'https://plyr.fm/track/' + id });
+    session.dispose();
 });

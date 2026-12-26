@@ -5,7 +5,7 @@
  *   - RecipeStep: what Luminframe *writes* — params already flattened to
  *     constrained JSON (see serializeRecipe).
  *   - RawRecipeStep: what we *read* from a record — params are `unknown` until
- *     validated back into editor types (see hydrateRecipe), because a record
+ *     validated back into editor types (see readRecipe), because a record
  *     from the network is untrusted.
  */
 

@@ -1,3 +1,4 @@
+import { LISTENING_DEFAULTS } from '@/domain/audio/ListeningSettings'
 import OnsetWorker from './onsets.worker?worker'
 import type { DetectorMessage, AnalysisProgress, AnalysisResult } from './protocol'
 export const MAX_ANALYSIS_BYTES = 64 * 1024 * 1024
@@ -8,7 +9,7 @@ const canceled = (signal:AbortSignal) => { if(signal.aborted) throw new DOMExcep
 type Progress = (value:string, partial?:AnalysisProgress) => void
 /** Native decode cannot be interrupted. Serialize jobs so rapid source changes
  * cannot overlap decodes; queued canceled jobs are skipped before downloading. */
-export function analyzeSong(url:string, signal:AbortSignal, progress:Progress, hitSensitivity = 1): Promise<AnalysisResult> {
+export function analyzeSong(url:string, signal:AbortSignal, progress:Progress, hitSensitivity = LISTENING_DEFAULTS.hitSensitivity): Promise<AnalysisResult> {
   const job = analysisTail.catch(()=>{}).then(()=>{ canceled(signal); return runAnalysis(url,signal,progress,hitSensitivity) })
   analysisTail = job.then(()=>{},()=>{})
   return job

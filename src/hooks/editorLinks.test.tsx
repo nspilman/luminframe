@@ -112,9 +112,10 @@ test('a look waiting for the library respects edits made before the library is r
   await waitFor(() => expect(editor.setNotice).toHaveBeenCalledWith(expect.stringContaining('newer work')))
   expect(editor.applyRecipe).not.toHaveBeenCalled()
   act(() => result.current('/?recipe=two'))
-  await waitFor(() => expect(editor.applyRecipe).toHaveBeenCalledWith([
-    { type: 'still', params: expect.objectContaining({ amount: 0.3 }) },
-  ]))
+  await waitFor(() => expect(editor.applyRecipe).toHaveBeenCalledWith(expect.objectContaining({
+    steps: [{ type: 'still', params: expect.objectContaining({ amount: 0.3 }) }],
+    definitions: { still: stillEffect },
+  }), undefined, undefined))
 })
 
 test('the initial recipe link survives a StrictMode remount while the library starts', async () => {

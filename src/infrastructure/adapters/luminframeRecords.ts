@@ -1,4 +1,5 @@
 import type { BlobRef } from '@atproto/api'
+import { imageAlt } from '@/lib/text'
 import { StrongRef } from '@/types/atproto'
 import { RecipeStep } from '@/types/recipe'
 
@@ -76,7 +77,8 @@ export interface LuminframeImageParts {
 }
 
 export function buildLuminframeImageRecord(parts: LuminframeImageParts): LuminframeImageRecord {
-  const { blob, videoBlob, aspectRatio, createdAt, alt, title, effects, recipe, remixOf } = parts
+  const { blob, videoBlob, aspectRatio, createdAt, title, effects, recipe, remixOf } = parts
+  const alt = imageAlt(parts.alt)
 
   const record: LuminframeImageRecord = {
     $type: 'com.luminframe.image',
@@ -90,9 +92,7 @@ export function buildLuminframeImageRecord(parts: LuminframeImageParts): Luminfr
   if (videoBlob) {
     record.video = videoBlob
   }
-  if (alt && alt.trim().length > 0) {
-    record.alt = alt.trim()
-  }
+  if (alt) record.alt = alt
   if (title && title.trim().length > 0) {
     record.title = title.trim()
   }

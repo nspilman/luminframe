@@ -42,7 +42,11 @@ export interface SerializedSession {
   images: SerializedImage[]
 }
 
-export function sessionEffectKeys(session: SerializedSession): EffectKey[] {
+/** Live edits and portable documents must identify the same set of effects. */
+export function sessionEffectKeys(session: {
+  effects: readonly { type: EffectKey }[]
+  selectedShader: EffectKey | null
+}): EffectKey[] {
   const keys = new Set(session.effects.map((step) => step.type))
   if (session.selectedShader) keys.add(session.selectedShader)
   return [...keys]

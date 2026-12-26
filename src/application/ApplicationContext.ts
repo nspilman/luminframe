@@ -8,7 +8,7 @@ import { RenderEditUseCase } from '@/application/usecases/RenderEditUseCase'
 import { LoadImageUseCase } from '@/application/usecases/LoadImageUseCase'
 import { ExportCanvasUseCase } from '@/application/usecases/ExportCanvasUseCase'
 import { SaveCanvasAsInputUseCase } from '@/application/usecases/SaveCanvasAsInputUseCase'
-import { EffectKey, ShaderEffect } from '@/types/shader'
+import { EffectKey, EffectRegistry, ShaderEffect } from '@/types/shader'
 
 /**
  * Application context that holds all dependencies and provides them to use cases.
@@ -72,8 +72,8 @@ export class ApplicationContext {
     this.shaderRepository.replace(effects)
   }
 
-  retainEffects(keys: Iterable<EffectKey>): void {
-    this.shaderRepository.retain(keys)
+  retainEffects(keys: Iterable<EffectKey>, restored?: EffectRegistry): void {
+    this.shaderRepository.retain(keys, restored)
   }
 
   getRetainedEffects = () => this.shaderRepository.getRetained()

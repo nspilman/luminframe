@@ -52,7 +52,11 @@ test('a failed swap can be dismissed without losing photo tools and a retry can 
   expect(screen.queryByRole('alert')).toBeNull()
   expect(button('Swap photo, keeping your effects')).toBeEnabled()
   rerender(<CanvasWorkspace {...props} isLoadingImage />)
+  expect(button('Download')).toBeDisabled()
+  expect(button('Publish image')).toBeDisabled()
   rerender(retry)
+  expect(button('Download')).toBeEnabled()
+  expect(button('Publish image')).toBeEnabled()
   expect(screen.getByRole('alert')).toHaveTextContent('Choose a smaller image.')
 })
 

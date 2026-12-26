@@ -14,6 +14,7 @@
  */
 import { effectLabel } from './effectLabel.ts'
 import { pageFromPath, parseImagePath, tabFromPath } from './galleryRoute.ts'
+import { ellipsize } from './text.ts'
 
 export const SITE = {
   name: 'Luminframe',
@@ -106,13 +107,9 @@ function ended(text: string): string {
   return /[.!?…]$/.test(text) ? text : `${text}.`
 }
 
-/**
- * Every crawler truncates long card text, and a record's alt may run to 2000
- * graphemes — cutting it here means the cut lands on a word and ends in an
- * ellipsis instead of mid-syllable wherever the reader's platform decides.
- */
+/** Card previews drop trailing whitespace before the ellipsis. */
 function clamp(text: string, max: number): string {
-  return text.length <= max ? text : text.slice(0, max - 1).trimEnd() + '…'
+  return ellipsize(text, max, { trimEnd: true })
 }
 
 /** Metadata for one image record — its own render is the card. */

@@ -1,3 +1,4 @@
+import { type ListeningPreferences, validPreference } from '../audio/ListeningSettings'
 import { isTrackId } from '../audio/TrackId'
 import { isValidSoundRouting } from '@/domain/audio/SoundBinding'
 import { sessionEffectKeys, type SerializedSession } from './SerializedSession'
@@ -29,13 +30,10 @@ export interface Composition {
   updatedAt: string
   /** Version 1 includes images. Version 2 is a reusable music record with no images. */
   editor: SerializedSession
-  music: {
+  music: ListeningPreferences & {
     trackId?: string
     title: string
     artist: string
-    volume: number
-    sensitivity: number
-    hitSensitivity: number
     reducedMotion: boolean
   }
 }
@@ -155,15 +153,9 @@ export function readComposition(value: unknown): Composition {
     typeof m.artist !== 'string' ||
     typeof m.reducedMotion !== 'boolean' ||
     (m.trackId !== undefined && !isTrackId(m.trackId)) ||
-    !Number.isFinite(m.volume) ||
-    m.volume < 0 ||
-    m.volume > 1 ||
-    !Number.isFinite(m.sensitivity) ||
-    m.sensitivity < 0.25 ||
-    m.sensitivity > 4 ||
-    !Number.isFinite(m.hitSensitivity) ||
-    m.hitSensitivity < 0.25 ||
-    m.hitSensitivity > 4
+    !validPreference('volume', m.volume) ||
+    !validPreference('sensitivity', m.sensitivity) ||
+    !validPreference('hitSensitivity', m.hitSensitivity)
   )
     fail()
   const validVars = (vars: unknown) => {

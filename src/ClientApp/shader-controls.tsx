@@ -1,6 +1,6 @@
 'use client'
 
-import { controlInputs, degreeReadout } from '@/lib/shaders/controlPresentation'
+import { controlCondition, controlInputs, degreeReadout } from '@/lib/shaders/controlPresentation'
 import { soundRoutes, type SoundRouting } from '@/domain/audio/SoundBinding'
 import { ReactNode } from 'react'
 import { ShaderEffect, ShaderInputVars } from '@/types/shader'
@@ -20,10 +20,10 @@ export function ShaderControls({ effect, values, onChange, soundControl, sound }
   return (
     <div className="space-y-6">
       {[...controlInputs(effect)].map(([key, input]) => {
-        if (effect.officialKey === 'lightThresholdSwap' && key === 'transitionAmount' &&
-            (values.transitionSize ?? effect.defaultValues.transitionSize) === 0 &&
-            !soundRoutes(sound).some(r => r.target === 'transitionSize' || r.target === 'transitionAmount')) {
-          return <p key={key} className="text-xs text-zinc-400">Increase Feather Radius to adjust Feather Amount.</p>
+        const condition = controlCondition(effect, key, values)
+        if (condition && !condition.met &&
+            !soundRoutes(sound).some(r => r.target === condition.requires.key || r.target === key)) {
+          return <p key={key} className="text-xs text-zinc-400">{condition.hint}</p>
         }
 
         // The input descriptor is what the renderer consumes directly — no

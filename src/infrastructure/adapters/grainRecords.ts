@@ -1,4 +1,5 @@
 import type { BlobRef, Facet } from '@atproto/api'
+import { ellipsize, imageAlt } from '@/lib/text'
 
 /**
  * Grain (grain.social) record shapes. Unlike Bluesky, these lexicons
@@ -77,24 +78,18 @@ export const GRAIN_GALLERY_TITLE_MAX = 100
 export const GRAIN_DEFAULT_GALLERY_TITLE = 'Luminframe'
 
 /**
- * Derive a gallery title from the user's caption, guaranteed to satisfy the
- * lexicon's 100-char cap so the write can never be rejected for length.
- *
- * A gallery title is a short label, not the body — so it takes only the first
- * line of the caption (the full caption lives in the description). An empty
- * caption falls back to the app name. Over-long titles are cut at the cap with
- * an ellipsis rather than hard-truncated mid-word-cliff, so the budget is the
- * ellipsis included (99 chars + '…' = 100).
+ * Use the first caption line. Keep emoji and combining marks together and
+ * reserve one character for the ellipsis only when the line overflows.
  */
 export function deriveGalleryTitle(caption: string): string {
   const firstLine = caption.split('\n')[0].trim()
   if (firstLine.length === 0) return GRAIN_DEFAULT_GALLERY_TITLE
-  if (firstLine.length <= GRAIN_GALLERY_TITLE_MAX) return firstLine
-  return firstLine.slice(0, GRAIN_GALLERY_TITLE_MAX - 1) + '…'
+  return ellipsize(firstLine, GRAIN_GALLERY_TITLE_MAX)
 }
 
 export function buildGrainPhotoRecord(parts: GrainPhotoParts): GrainPhotoRecord {
-  const { blob, aspectRatio, alt, createdAt } = parts
+  const { blob, aspectRatio, createdAt } = parts
+  const alt = imageAlt(parts.alt)
 
   const record: GrainPhotoRecord = {
     $type: 'social.grain.photo',
@@ -103,11 +98,7 @@ export function buildGrainPhotoRecord(parts: GrainPhotoParts): GrainPhotoRecord 
     createdAt,
   }
 
-  // alt is optional on Grain — only attach it when there's something to say,
-  // rather than writing an empty string into the repo.
-  if (alt && alt.trim().length > 0) {
-    record.alt = alt
-  }
+  if (alt) record.alt = alt
 
   return record
 }

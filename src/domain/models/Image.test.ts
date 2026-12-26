@@ -34,189 +34,74 @@ describe('Image', () => {
     });
   });
 
+  const file = new File(['pixels'], 'test.png', { type: 'image/png' });
+  function simulateImage(event: 'load' | 'error', width = 100, height = 200) {
+    const img = document.createElement('img');
+    img.width = width;
+    img.height = height;
+    jest.spyOn(window, 'Image').mockImplementation(() => img);
+    jest.spyOn(img, 'src', 'set').mockImplementation(() => {
+      queueMicrotask(() => img.dispatchEvent(new Event(event)));
+    });
+    return img;
+  }
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+    jest.clearAllMocks();
+  });
+
   describe('fromFile', () => {
-    it('should load image from file', async () => {
-      // Create a mock file
-      const blob = new Blob(['fake image data'], { type: 'image/png' });
-      const file = new File([blob], 'test.png', { type: 'image/png' });
-
-      // Mock Image constructor
-      const originalImage = global.Image;
-      global.Image = class MockImage {
-        onload: (() => void) | null = null;
-        onerror: (() => void) | null = null;
-        private _src = '';
-        width = 100;
-        height = 200;
-
-        set src(value: string) {
-          this._src = value;
-          // Simulate async image load
-          setTimeout(() => {
-            if (this.onload) {
-              this.onload();
-            }
-          }, 0);
-        }
-
-        get src() {
-          return this._src;
-        }
-      } as any;
-
+    it('loads the file and owns its blob URL', async () => {
+      simulateImage('load');
       const image = await Image.fromFile(file);
-
-      expect(image.dimensions.width).toBe(100);
-      expect(image.dimensions.height).toBe(200);
+      expect(image.dimensions).toEqual(new Dimensions(100, 200));
       expect(image.data.blob).toBe(file);
       expect(image.data.url).toMatch(/^blob:/);
-
-      // Cleanup
+      expect(URL.revokeObjectURL).not.toHaveBeenCalled();
       image.dispose();
-      global.Image = originalImage;
+      expect(URL.revokeObjectURL).toHaveBeenCalledWith(image.data.url);
     });
 
-    it('should reject non-image files', async () => {
-      const file = new File(['test'], 'test.txt', { type: 'text/plain' });
-
-      await expect(Image.fromFile(file))
-        .rejects
-        .toThrow('File must be an image');
+    it('rejects non-image files before creating a URL', async () => {
+      const text = new File(['test'], 'test.txt', { type: 'text/plain' });
+      await expect(Image.fromFile(text)).rejects.toThrow('File must be an image');
+      expect(URL.createObjectURL).not.toHaveBeenCalled();
     });
 
-    it('should handle image load errors', async () => {
-      const blob = new Blob(['fake image data'], { type: 'image/png' });
-      const file = new File([blob], 'test.png', { type: 'image/png' });
-
-      // Mock Image constructor that fails
-      const originalImage = global.Image;
-      global.Image = class MockImage {
-        onload: (() => void) | null = null;
-        onerror: (() => void) | null = null;
-        private _src = '';
-
-        set src(value: string) {
-          this._src = value;
-          setTimeout(() => {
-            if (this.onerror) {
-              this.onerror();
-            }
-          }, 0);
-        }
-
-        get src() {
-          return this._src;
-        }
-      } as any;
-
-      await expect(Image.fromFile(file))
-        .rejects
-        .toThrow('Failed to load image');
-
-      global.Image = originalImage;
+    it.each([
+      ['error', 100, 'Failed to load image'],
+      ['load', 0, 'positive'],
+    ] as const)('revokes the URL on %s with width %i', async (event, width, message) => {
+      simulateImage(event, width);
+      jest.spyOn(URL, 'createObjectURL').mockReturnValueOnce('blob:failed');
+      await expect(Image.fromFile(file)).rejects.toThrow(message);
+      expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:failed');
     });
   });
 
   describe('fromUrl', () => {
-    it('should load image from URL', async () => {
-      const originalImage = global.Image;
-      global.Image = class MockImage {
-        onload: (() => void) | null = null;
-        onerror: (() => void) | null = null;
-        private _src = '';
-        crossOrigin = '';
-        width = 300;
-        height = 400;
-
-        set src(value: string) {
-          this._src = value;
-          setTimeout(() => {
-            if (this.onload) {
-              this.onload();
-            }
-          }, 0);
-        }
-
-        get src() {
-          return this._src;
-        }
-      } as any;
-
-      const image = await Image.fromUrl('https://example.com/image.jpg');
-
-      expect(image.dimensions.width).toBe(300);
-      expect(image.dimensions.height).toBe(400);
-      expect(image.data.url).toBe('https://example.com/image.jpg');
+    it('loads the original URL anonymously', async () => {
+      const img = simulateImage('load', 300, 400);
+      const url = 'https://example.com/image.jpg';
+      const image = await Image.fromUrl(url);
+      expect(img.crossOrigin).toBe('anonymous');
+      expect(image.dimensions).toEqual(new Dimensions(300, 400));
+      expect(image.data).toEqual({ url });
       expect(image.data.blob).toBeUndefined();
-
-      global.Image = originalImage;
     });
 
-    it('should handle URL load errors', async () => {
-      const originalImage = global.Image;
-      global.Image = class MockImage {
-        onload: (() => void) | null = null;
-        onerror: (() => void) | null = null;
-        private _src = '';
-        crossOrigin = '';
-
-        set src(value: string) {
-          this._src = value;
-          setTimeout(() => {
-            if (this.onerror) {
-              this.onerror();
-            }
-          }, 0);
-        }
-
-        get src() {
-          return this._src;
-        }
-      } as any;
-
+    it('keeps private image data out of load errors', async () => {
+      simulateImage('error');
       await expect(Image.fromUrl('data:image/png;base64,PRIVATE'))
-        .rejects
-        .toThrow(/^Could not read this image\. Check the file or try a different copy\.$/);
-
-      global.Image = originalImage;
+        .rejects.toThrow(/^Could not read this image\. Check the file or try a different copy\.$/);
     });
   });
 
   describe('dispose', () => {
-    it('should revoke blob URL', () => {
-      // Mock URL.revokeObjectURL
-      const originalRevoke = URL.revokeObjectURL;
-      const mockRevoke = jest.fn();
-      URL.revokeObjectURL = mockRevoke;
-
-      const dimensions = new Dimensions(100, 100);
-      const blob = new Blob(['test'], { type: 'image/png' });
-      const image = new Image('test-id', dimensions, {
-        url: 'blob:http://localhost/test',
-        blob
-      });
-
-      image.dispose();
-
-      expect(mockRevoke).toHaveBeenCalledWith('blob:http://localhost/test');
-      URL.revokeObjectURL = originalRevoke;
-    });
-
-    it('should not revoke non-blob URLs', () => {
-      // Mock URL.revokeObjectURL
-      const originalRevoke = URL.revokeObjectURL;
-      const mockRevoke = jest.fn();
-      URL.revokeObjectURL = mockRevoke;
-
-      const dimensions = new Dimensions(100, 100);
-      const image = new Image('test-id', dimensions, {
-        url: 'https://example.com/image.jpg'
-      });
-
-      image.dispose();
-
-      expect(mockRevoke).not.toHaveBeenCalled();
-      URL.revokeObjectURL = originalRevoke;
+    it.each(['https://example.com/image.jpg', 'blob:borrowed'])('leaves unowned URL %s alone', url => {
+      new Image('test-id', new Dimensions(100, 100), { url }).dispose();
+      expect(URL.revokeObjectURL).not.toHaveBeenCalled();
     });
   });
 });

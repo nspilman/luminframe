@@ -31,6 +31,16 @@ test('the same account can revise a failed submission, another account starts wi
   expect(screen.getByRole('button', { name: 'Publish publicly' })).toBeDisabled()
 })
 
+test('a changed Grain record stops retries without hiding the saved image', () => {
+  render(<PublishDialog {...props} phase="success" outcomes={[
+    { target: 'luminframe', status: 'ok', url: 'https://example.org/record' },
+    { target: 'grain', status: 'changed', url: null },
+  ]} />)
+  expect(screen.getByText(/photo or gallery was changed or removed/)).toBeInTheDocument()
+  expect(screen.getByRole('link', { name: /View record/ })).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Retry failed shares' })).toBeNull()
+})
+
 test('visiting a different screen releases the modal and preserves text on return', () => {
   const view = render(<PublishDialog {...props} />)
   const label = 'Alt text (image description)'
@@ -70,4 +80,13 @@ test('names only the extra photos needed to reuse this recipe', () => {
   expect(screen.getByText(/recipe omits extra photos/)).toHaveTextContent('Layer 2 · Chroma Key (Background Image)')
   rerender(<PublishDialog {...props} imageNeeds={[]} />)
   expect(screen.queryByText(/recipe omits extra photos/)).toBeNull()
+})
+
+test('reopening an unconfirmed publication restores its exact fields and opt-ins', () => {
+  const retryInput = { alt: 'Clouds', caption: 'Seattle', shareTo: ['grain' as const] }
+  render(<PublishDialog {...props} phase="error" error="Could not confirm the save." retryInput={retryInput} />)
+  expect(screen.getByLabelText(/Alt text/)).toHaveValue('Clouds')
+  expect(screen.getByRole('switch', { name: /Grain/ })).toBeChecked()
+  fireEvent.click(screen.getByRole('button', { name: 'Publish & cross-post' }))
+  expect(props.onPublish).toHaveBeenLastCalledWith(retryInput)
 })

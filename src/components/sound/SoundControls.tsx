@@ -1,3 +1,5 @@
+import { LISTENING_RANGES } from '@/domain/audio/ListeningSettings'
+import { MAX_TRACK_QUERY_LENGTH, trackSearchTerm } from '@/domain/audio/TrackSearch'
 import { degreeReadout } from '@/lib/shaders/controlPresentation'
 import { GestureControls } from './GestureControls'
 import { defaultSoundBinding, resolveSoundBinding } from '@/domain/audio/resolveSoundBinding'
@@ -5,7 +7,7 @@ import { ShaderEffect, ShaderInputVars } from '@/types/shader'
 import { soundDebug } from '@/infrastructure/diagnostics/SoundDebug'
 import { SoundDebugPanel } from './SoundDebugPanel'
 import { useEffect, useRef, useState } from 'react'
-import { AudioLines, ChevronDown, ExternalLink, Pause, Play, Search, X } from 'lucide-react'
+import { AudioLines, ChevronDown, ExternalLink, Lock, Pause, Play, Search, X } from 'lucide-react'
 import {
   SoundBinding,
   SoundRouting,
@@ -68,6 +70,8 @@ export function SoundPlayer({
   }, [enabled, viewOnly])
   const [query, setQuery] = useState('')
   const { snapshot: s, session } = audio
+  const matchesQuery = trackSearchTerm(query) === s.searchQuery
+  const searching = matchesQuery && s.searching
   return (
     <section className={`lf-sound ${enabled ? 'is-listening' : ''}`} aria-label="Sound mode">
       <div className="lf-sound-transport">
@@ -82,11 +86,11 @@ export function SoundPlayer({
           <>
             <button
               className="lf-sound-play"
-              disabled={!s.trackUrl || ['loading', 'idle'].includes(s.status)}
-              aria-label={s.playing ? 'Pause music' : 'Play music'}
-              onClick={() => (s.playing ? session.pause() : session.resume())}
+              disabled={!s.playRequested && !s.trackUrl}
+              aria-label={s.playRequested ? 'Pause music' : 'Play music'}
+              onClick={() => (s.playRequested ? session.pause() : session.resume())}
             >
-              {s.playing ? <Pause size={13} fill="currentColor" /> : <Play size={13} fill="currentColor" />}
+              {s.playRequested ? <Pause size={13} fill="currentColor" /> : <Play size={13} fill="currentColor" />}
             </button>
             <button
               disabled={viewOnly}
@@ -115,8 +119,7 @@ export function SoundPlayer({
               <input
                 aria-label="Listening volume"
                 type="range"
-                min="0"
-                max="1"
+                {...LISTENING_RANGES.volume}
                 step="0.01"
                 value={s.volume}
                 onChange={(e) => session.setVolume(Number(e.target.value))}
@@ -143,6 +146,7 @@ export function SoundPlayer({
           <form
             onSubmit={(e) => {
               e.preventDefault()
+              if (searching) return
               selection.current++
               session.search(query)
             }}
@@ -153,37 +157,41 @@ export function SoundPlayer({
                 autoFocus
                 id="sound-search"
                 value={query}
-                maxLength={100}
+                maxLength={MAX_TRACK_QUERY_LENGTH}
                 placeholder="Song or artist…"
                 onChange={(e) => {
                   selection.current++
                   setQuery(e.target.value)
                 }}
               />
-              <button disabled={s.searching} type="submit">
-                {s.searching ? 'Searching…' : 'Search'}
+              <button disabled={searching} type="submit">
+                {searching ? 'Searching…' : 'Search'}
               </button>
             </div>
           </form>
-          {s.searchMessage && <p role="status">{s.searchMessage}</p>}
-          {!!s.results.length && (
+          {matchesQuery && s.searchMessage && <p role="status">{s.searchMessage}</p>}
+          {matchesQuery && !!s.results.length && (
             <div className="lf-sound-results">
-              {s.results.map((track) => (
-                <button
-                  key={track.id}
-                  onClick={async () => {
-                    const request = ++selection.current
-                    await session.playTrack(track.id)
-                    if (request === selection.current && session.snapshot().playing) closeSearch()
-                  }}
-                >
-                  <Play size={12} />
-                  <span>
-                    <strong>{track.title}</strong>
-                    <small>{track.artist}</small>
-                  </span>
-                </button>
-              ))}
+              {s.results.map((track) => {
+                const restricted = track.access === 'restricted'
+                return (
+                  <button
+                    key={track.id}
+                    disabled={restricted}
+                    onClick={async () => {
+                      const request = ++selection.current
+                      await session.playTrack(track.id)
+                      if (request === selection.current && session.snapshot().playing) closeSearch()
+                    }}
+                  >
+                    {restricted ? <Lock size={12} /> : <Play size={12} />}
+                    <span>
+                      <strong>{track.title}</strong>
+                      <small>{track.artist}{restricted && ' · Restricted'}</small>
+                    </span>
+                  </button>
+                )
+              })}
             </div>
           )}
           {s.error ? (
@@ -253,8 +261,7 @@ export function SoundPlayer({
                     <input
                       aria-label="Transient sensitivity"
                       type="range"
-                      min="0.25"
-                      max="4"
+                      {...LISTENING_RANGES.hitSensitivity}
                       step="0.05"
                       value={s.hitSensitivity}
                       onChange={(e) => session.setHitSensitivity(Number(e.target.value))}
@@ -267,8 +274,7 @@ export function SoundPlayer({
                     <input
                       aria-label="Sound sensitivity"
                       type="range"
-                      min="0.25"
-                      max="4"
+                      {...LISTENING_RANGES.sensitivity}
                       step="0.05"
                       value={s.sensitivity}
                       onChange={(e) => session.setSensitivity(Number(e.target.value))}

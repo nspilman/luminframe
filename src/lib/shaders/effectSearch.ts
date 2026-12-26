@@ -14,3 +14,9 @@ export function textMatchesQuery(query: string, name: string, blurb: string): bo
   if (q === '') return true
   return subsequenceMatch(q, name) || subsequenceMatch(q, blurb)
 }
+
+/** Preserve curator order for ties, including a browse with no query. */
+export function effectNameRank(name: string, term: string): number {
+  const lower = name.toLowerCase()
+  return lower === term ? 0 : lower.startsWith(term) ? 1 : lower.includes(term) ? 2 : 3
+}

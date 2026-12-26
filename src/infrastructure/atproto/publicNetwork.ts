@@ -32,21 +32,46 @@ export function parseAtUri(uri: string): { did: string; collection: string; rkey
   return { did, collection, rkey }
 }
 
-const identityCache = new Map<string, { identity: Identity; until: number }>()
-const pending = new Map<string, Promise<Identity>>()
+/** A caller can restrict hosts, redirects and cancellation for the full lookup. */
+export type PublicRead = (url: string) => Promise<Response>
 
-/** Share concurrent lookups. Never memoize a failed or incomplete response. */
-export async function resolveIdentity(did: string): Promise<Identity> {
+const identityCache = new Map<string, { identity: Identity; until: number }>()
+interface IdentityLookups {
+  started: number
+  active: number
+  accepted: number
+  shared?: { order: number; promise: Promise<Identity> }
+}
+const pending = new Map<string, IdentityLookups>()
+
+function cachedIdentity(did: string) {
   const cached = identityCache.get(did)
   if (cached && cached.until > Date.now()) return cached.identity
-  const request = pending.get(did)
-  if (request) return request
+}
+
+/** Share concurrent lookups. Never memoize a failed or incomplete response. */
+export async function resolveIdentity(did: string, read?: PublicRead): Promise<Identity> {
+  const cached = cachedIdentity(did)
+  if (cached) return cached
+  // Only ordinary callers share a request. A private transport owns its cancellation.
+  const group: IdentityLookups = pending.get(did) ?? { started: 0, active: 0, accepted: 0 }
+  if (!read && group.shared && group.shared.order > group.accepted) return group.shared.promise
+  pending.set(did, group)
+  const order = ++group.started
+  group.active++
+
   const load = async (): Promise<Identity> => {
     try {
-      const res = await fetch(`${PLC_DIRECTORY}/${encodeURIComponent(did)}`)
+      const res = await (read ?? fetch)(`${PLC_DIRECTORY}/${encodeURIComponent(did)}`)
       if (res.ok) {
         const identity = parseIdentity(await res.json())
-        if (identity.pds) identityCache.set(did, { identity, until: Date.now() + 300_000 })
+        // A superseded lookup may use the newer address but must never
+        // contact the old host, even if the newer address has since failed.
+        if (order < group.accepted) return cachedIdentity(did) ?? { pds: null, handle: null }
+        if (identity.pds) {
+          group.accepted = order
+          identityCache.set(did, { identity, until: Date.now() + 300_000 })
+        }
         return identity
       }
     } catch {
@@ -54,9 +79,29 @@ export async function resolveIdentity(did: string): Promise<Identity> {
     }
     return { pds: null, handle: null }
   }
-  const promise = load().finally(() => pending.delete(did))
-  pending.set(did, promise)
+  const promise = load().finally(() => {
+    if (group.shared?.order === order) group.shared = undefined
+    if (--group.active === 0) pending.delete(did)
+  })
+  if (!read) group.shared = { order, promise }
   return promise
+}
+
+// A transport failure makes this particular endpoint suspect. A late failure
+// must never evict a newer resolution, even if it points to the same host.
+export async function readFromPds(did: string, pds: string, path: string, read: PublicRead = fetch) {
+  const entry = identityCache.get(did)
+  const invalidate = () => {
+    if (entry?.identity.pds === pds && identityCache.get(did) === entry) identityCache.delete(did)
+  }
+  try {
+    const response = await read(pds + path)
+    if (response.status >= 500) invalidate()
+    return response
+  } catch (error) {
+    if ((error as { name?: string })?.name !== 'AbortError') invalidate()
+    throw error
+  }
 }
 
 /**
@@ -116,31 +161,47 @@ export async function scanNetwork<T>(
   return { records, incomplete }
 }
 
-/**
- * An empty collection and an unavailable collection are different results.
- * Never commit a truncated page as a complete snapshot. Bound traversal even
- * if a remote endpoint sends a repeating or unending sequence of cursors.
- */
-export async function readRecordPages<T extends { uri: string; value: unknown }>(
-  pds: string, did: string, collection: string, newestFirst = false
+interface PageOptions {
+  newestFirst?: boolean
+  read?: PublicRead
+  /** Raw catalog consumers validate each value separately, preserving failures by URI. */
+  valueValidation?: 'object' | 'deferred'
+}
+
+type RecordRow = { uri: string; value: unknown }
+
+/** Authoritative snapshots commit only after every page has succeeded. */
+export async function readRecordPages<T extends RecordRow>(
+  pds: string, did: string, collection: string, options?: PageOptions
 ): Promise<T[]> {
+  const records = new Map<string, T>()
+  for await (const page of recordPages<T>(pds, did, collection, options)) {
+    for (const record of page) records.set(record.uri, record)
+  }
+  return [...records.values()]
+}
+
+/** Validate a whole page before yielding it. A bounded lookup can stop before the next cursor. */
+export async function* recordPages<T extends RecordRow>(
+  pds: string, did: string, collection: string,
+  { newestFirst, read, valueValidation = 'object' }: PageOptions = {}
+): AsyncGenerator<T[]> {
   const params = new URLSearchParams({ repo: did, collection, limit: '100' })
   if (newestFirst) params.set('reverse', 'true')
   const seen = new Set<string>()
-  const records = new Map<string, T>()
   for (;;) {
-    const response = await fetch(`${pds}/xrpc/com.atproto.repo.listRecords?${params}`)
+    const response = await readFromPds(did, pds, `/xrpc/com.atproto.repo.listRecords?${params}`, read)
     if (!response.ok) throw new Error('Could not read the records. Please retry.')
     const page = await response.json()
     if (!Array.isArray(page?.records)) throw new Error('Invalid record list.')
     for (const record of page.records) {
       if (typeof record?.uri !== 'string' || !record.uri.startsWith(`at://${did}/${collection}/`) ||
-          !record.value || typeof record.value !== 'object') {
+          (valueValidation === 'object' && (!record.value || typeof record.value !== 'object'))) {
         throw new Error('Invalid record in list.')
       }
-      records.set(record.uri, record)
     }
-    if (!page.cursor) return [...records.values()]
+    yield page.records
+    if (!page.cursor) return
     if (typeof page.cursor !== 'string' || seen.has(page.cursor) || seen.size >= 19) {
       throw new Error('Could not finish reading the collection.')
     }

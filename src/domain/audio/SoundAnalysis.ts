@@ -1,3 +1,5 @@
+import { clampPreference, LISTENING_DEFAULTS } from './ListeningSettings';
+
 /** Values are controls, not perceived loudness, instrument identification, or beats. */
 export interface SoundSignals {
     level: number;
@@ -41,13 +43,12 @@ export const SOUND_CALIBRATION = {
         level: .6, bass: .45, mids: .7, highs: .3
     },
 } as const;
-export const clamp01 = (v: number) => Math.max(0, Math.min(1, Number.isFinite(v) ? v : 0));
-export function normalizePower(power: number, sensitivity = 1): number {
+export function normalizePower(power: number, sensitivity = LISTENING_DEFAULTS.sensitivity): number {
     if (!(power > 0))
         return 0;
     // A soft amplitude knee preserves differences between loud passages instead
     // of pinning every value above referenceDb to 1. The floor only removes noise.
-    const gain = Math.max(.25, Math.min(4, sensitivity));
+    const gain = clampPreference('sensitivity', sensitivity);
     const aboveFloor = Math.max(0, power * gain * gain - 10 ** (SOUND_CALIBRATION.floorDb / 10));
     const referencePower = 10 ** (SOUND_CALIBRATION.referenceDb / 10);
     return Math.sqrt(aboveFloor / (aboveFloor + referencePower));
@@ -96,7 +97,7 @@ export class SoundAnalysis {
         });
         return this.raw;
     }
-    smooth(dt: number, valid: boolean, sensitivity = 1): SoundSignals {
+    smooth(dt: number, valid: boolean, sensitivity?: number): SoundSignals {
         for (const key of ['level', 'bass', 'mids', 'highs'] as const) {
             const power = key === 'level' ? this.raw.rms * this.raw.rms : this.raw.bandPower[key];
             const target = valid ? normalizePower(power, sensitivity) : 0;

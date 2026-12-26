@@ -22,18 +22,22 @@ function useMotionPreference(scope: ListeningScope) {
   useEffect(() => {
     const media = window.matchMedia?.('(prefers-reduced-motion: reduce)')
     const refresh = () => setDevice(deviceMotion())
-    const onStorage = (event: StorageEvent) => {
-      if (event.key === MOTION_KEY || event.key === null) refresh()
+    const onSaved = () => {
+      if (scope === 'editor') setOverride(undefined)
+      refresh()
     }
-    window.addEventListener(MOTION_CHANGED, refresh)
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === MOTION_KEY || event.key === null) onSaved()
+    }
+    window.addEventListener(MOTION_CHANGED, onSaved)
     window.addEventListener('storage', onStorage)
     media?.addEventListener?.('change', refresh)
     return () => {
-      window.removeEventListener(MOTION_CHANGED, refresh)
+      window.removeEventListener(MOTION_CHANGED, onSaved)
       window.removeEventListener('storage', onStorage)
       media?.removeEventListener?.('change', refresh)
     }
-  }, [])
+  }, [scope])
   const setReducedMotion = (value: boolean) => {
     if (scope === 'viewer') return setOverride(value)
     try {

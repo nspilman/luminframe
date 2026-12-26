@@ -20,6 +20,13 @@ const aliases = [...registeredShaders, ...versionedAliases.map(key => key + 'V2'
 const byUri = new Map(aliases.map(key => [
   `at://${LUMINFRAME_DID}/${EFFECT_COLLECTION}/${slugForEffectKey(key)}`, key,
 ]))
+const byKey = new Map([...byUri].map(([uri, key]) => [key, uri]))
+
+/** Only published legacy aliases can stand in for a record URI during replay. */
+export function officialEffectUri(key: string) {
+  return byKey.get(key)
+}
+
 export function officialRecipeKey(uri: string) {
   return byUri.get(uri)
 }

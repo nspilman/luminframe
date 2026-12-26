@@ -28,7 +28,7 @@ self.onmessage = (event: MessageEvent<{ channels: Float32Array[]; hitSensitivity
       }
       send({type:'progress',progress:end/duration,analyzedUntil:end,...chunk})
     }
-    send({ type: 'complete', ...timeline, elapsedMs: performance.now() - started, analyzedUntil: duration, detector: {...DETECTOR, hitSensitivity: transientSensitivity(event.data.hitSensitivity ?? 1), hitThresholds: transientThresholds(event.data.hitSensitivity)} })
+    send({ type: 'complete', ...timeline, elapsedMs: performance.now() - started, analyzedUntil: duration, detector: {...DETECTOR, hitSensitivity: transientSensitivity(event.data.hitSensitivity), hitThresholds: transientThresholds(event.data.hitSensitivity)} })
   } catch (error) { send({ type: 'error', message: String(error) }) }
   finally { releaseDetector() }
 }

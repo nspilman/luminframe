@@ -7,7 +7,7 @@ const config: Config = {
     '^@/(.*)$': '<rootDir>/src/$1',
   },
   transformIgnorePatterns: ['/node_modules/(?!@shaderfrog/glsl-parser/)'],
-  testPathIgnorePatterns: ['/node_modules/', '/tests/browser/'],
+  testPathIgnorePatterns: ['/node_modules/', '/tests/browser/', '/tests/mcp/', '<rootDir>/mcp/'],
   setupFilesAfterEnv: ['<rootDir>/jest.setup.ts'],
   testMatch: [
     '**/*.test.ts',

@@ -6,6 +6,12 @@ stack real-time WebGL effects on it, and publish the result to the AT Protocol
 
 ![Luminframe Screenshot](public/luminframe-ui.png)
 
+## Local MCP server
+
+[Connect Codex to Luminframe](docs/mcp.md) to search plyr.fm metadata,
+browse the featured effect library and inspect sound-responsive controls.
+The local server is read-only and requires no publishing credentials.
+
 ## Image and Music modes (local integration)
 
 Choose **Image** for photo editing or **Music** (`/music`) for sound-driven animation.

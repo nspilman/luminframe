@@ -1,3 +1,4 @@
+import { replaySources } from '@/lib/shaders/foreignEffects'
 import { withEffectVersions } from '@/lib/shaders/effectVersions'
 import { RenderLayout } from '@/domain/rendering/RenderLayout'
 import { type MutableRefObject, useLayoutEffect, useState, useCallback, useEffect, useMemo, useRef } from 'react'
@@ -7,19 +8,34 @@ import { useImageLoader } from '@/hooks/useImageLoader'
 import { useWindowSize } from '@/hooks/useWindowSize'
 import { useAsyncStatus } from '@/hooks/useAsyncStatus'
 import { EffectKey, EffectRegistry, ShaderInputVars } from '@/types/shader'
-import type { Image } from '@/domain/models/Image'
+import { Image } from '@/domain/models/Image'
+import { sessionEffectKeys } from '@/domain/composition/SerializedSession'
 import { Dimensions } from '@/domain/value-objects/Dimensions'
 import { useLayerDraft } from './useLayerDraft'
 import { EditPipeline } from '@/domain/models/EditPipeline'
-import { HydratedStep } from '@/lib/shaders/hydrateRecipe'
+import type { HydratedRecipe } from '@/lib/shaders/hydrateRecipe'
 import { StrongRef } from '@/types/atproto'
 import { pushRecent, loadRecents, saveRecents } from '@/lib/shaders/recentEffects'
 import { unavailableLabel } from '@/lib/effectLabel'
-import { sameEffectDefinition } from '@/lib/shaders/effectKeys'
+import { effectDefinitionJson, sameEffectDefinition } from '@/lib/shaders/effectKeys'
 import { addImageInputs, commitEdit, historyReferences } from '@/lib/editHistory'
 import { History, initHistory, undo, redo, canUndo, canRedo } from '@/lib/history'
 import { restoreEdit, restoredStack } from '@/lib/restoreEdit'
-import { SerializedSession, serializeSession } from '@/lib/editorSession'
+import { type EditorSessionState, SerializedSession, serializeSession } from '@/lib/editorSession'
+
+// Use the same projection for synchronous identity and asynchronous capture.
+function useEditRevision(
+  source: Image | null,
+  edit: Omit<EditorSessionState, 'source'>,
+  definitions: ReadonlyMap<EffectKey, string | null>,
+  parent?: StrongRef | null
+) {
+  return useMemo(() => {
+    if (!source && !edit.selectedShader && !edit.effects.length) return null
+    const state = JSON.stringify([source, parent, edit], (_, value) => value instanceof Image ? value.id : value)
+    return state + '\n' + sessionEffectKeys(edit).map(key => definitions.get(key)).join('\n')
+  }, [source, parent, edit, definitions])
+}
 
 /** Record intent immediately so a late read cannot commit before React renders. */
 function useEditCommand<A extends unknown[], R>(revision: MutableRefObject<number>, action: (...args: A) => R) {
@@ -29,10 +45,9 @@ function useEditCommand<A extends unknown[], R>(revision: MutableRefObject<numbe
   }, [revision, action])
 }
 
-/** The editor owns the current photo, layers and preview. Project and link
- * loaders wait for their required definitions before asking it to restore. */
+/** The editor owns the photo, layers and definitions for the entire undo history. */
 export function useShaderEditor(
-  registry: EffectRegistry,
+  currentRegistry: EffectRegistry,
   options: {
     catalog?: EffectRegistry
     active?: boolean
@@ -64,6 +79,15 @@ export function useShaderEditor(
   // history — undo works at the granularity of committed effects, not slider drags.
   const [history, setHistory] = useState<History<EditPipeline>>(() => initHistory(EditPipeline.empty()))
   const pipeline = history.present
+  // Stage the verified definitions with the incoming history. Updating the external
+  // repository earlier would briefly apply the new controls to the outgoing project.
+  const admission = useRef<{ edit: EditPipeline; definitions: EffectRegistry; remember?: () => void }>()
+  const installHistory = useCallback((next: History<EditPipeline>, definitions: EffectRegistry, remember?: () => void) => {
+    admission.current = { edit: next.present, definitions, remember }
+    setHistory(next)
+  }, [])
+  const incoming = admission.current?.edit === pipeline ? admission.current : undefined
+  const registry = incoming?.definitions ?? currentRegistry
   const { source, remixOf: remixParent } = pipeline
   const hasImage = !!source
   const {
@@ -107,11 +131,14 @@ export function useShaderEditor(
   }, [retained, varValues]))
 
   useLayoutEffect(() => {
-    if (!retainEffects) return
     const keys = new Set(retained.effects)
     if (selectedShader) keys.add(selectedShader)
-    retainEffects(keys)
-  }, [retained, selectedShader, retainEffects])
+    retainEffects?.(keys, incoming?.definitions)
+    if (incoming) {
+      admission.current = undefined
+      incoming.remember?.()
+    }
+  }, [retained, selectedShader, retainEffects, incoming])
   useLayoutEffect(() => () => retainEffects?.([]), [retainEffects])
 
   // Derive aspect ratio from image dimensions (or 1:1 if no image).
@@ -142,6 +169,19 @@ export function useShaderEditor(
   const isCurrent = useCallback((revision: number) =>
     mounted.current && revision === documentRevision.current, [])
 
+  const acceptPhoto = useCallback((image: Image, parent?: StrongRef) => {
+    setNotice('')
+    setHistory(h => {
+      const edit = h.present.withSource(image, parent)
+      return h.present.source ? commitEdit(h, edit) : initHistory(edit)
+    })
+  }, [])
+  const { run: loadPhoto, reset: cancelPhoto, error: imageError, isPending: isLoadingImage } = useAsyncStatus(loadFromFile, {
+    discard: image => image.dispose(),
+    accept: image => acceptPhoto(image),
+  })
+  const openPhoto = useEditCommand(documentRevision, loadPhoto)
+
   const rendered = useRef<EditPipeline | null>(null)
   useEffect(() => {
     rendered.current = null
@@ -149,10 +189,10 @@ export function useShaderEditor(
       clearEdit?.()
       return
     }
-    if (!active || !isInitialized || !canvasDimensions) return
+    if (isLoadingImage || !active || !isInitialized || !canvasDimensions) return
     if (renderEdit(preview, [], sourceSize)) rendered.current = preview
     else setNotice('This edit could not be rendered. Undo the last change or try another effect.')
-  }, [active, isInitialized, source, canvasDimensions, renderEdit, preview, sourceSize, clearEdit])
+  }, [active, isInitialized, isLoadingImage, source, canvasDimensions, renderEdit, preview, sourceSize, clearEdit])
 
   const requireRender = useCallback(() => {
     if (!mounted.current || rendered.current !== preview) throw Error('Wait for the current edit to render before exporting.')
@@ -271,82 +311,74 @@ export function useShaderEditor(
     }
   }, [downloadImage, selectedShader, visibleEffects, registry, recordRecent, requireRender])
 
-  const acceptPhoto = useCallback((image: Image, parent?: StrongRef, steps?: HydratedStep[]) => {
-    setNotice('')
-    if (steps) cancelEdit()
-    setHistory(h => {
-      const next = h.present.withSource(image, parent)
-      const edit = steps ? next.withEffects(steps) : next
-      return h.present.source ? commitEdit(h, edit) : initHistory(edit)
-    })
-  }, [cancelEdit])
-  const { run: loadPhoto, reset: cancelPhoto, error: imageError, isPending: isLoadingImage } = useAsyncStatus(loadFromFile, {
-    discard: image => image.dispose(),
-    accept: image => acceptPhoto(image),
-  })
-  const openPhoto = useEditCommand(documentRevision, loadPhoto)
-  const applyRemix = useCallback((image: Image, parent?: StrongRef, steps?: HydratedStep[]) => {
+  const applyRemix = useCallback((image: Image, parent?: StrongRef) => {
     cancelPhoto()
-    acceptPhoto(image, parent, steps)
+    acceptPhoto(image, parent)
   }, [cancelPhoto, acceptPhoto])
 
-  // A recipe is a normal stack even while waiting for its first photo.
+  // Gallery edits retain undo. A paired photo and recipe are one change.
   const applyRecipe = useCallback(
-    (steps: HydratedStep[]) => {
+    ({ steps, definitions }: HydratedRecipe, image?: Image, parent?: StrongRef) => {
       if (!steps.length) return
+      if (image) cancelPhoto()
       cancelEdit()
-      setHistory(h => {
-        const next = h.present.withEffects(steps)
-        return h.present.source ? commitEdit(h, next) : initHistory(next)
-      })
-      setNotice(hasImage ? '' : 'Look ready. Choose a photo to see it.')
+      const base = image ? pipeline.withSource(image, parent) : pipeline
+      const next = base.withEffects(steps)
+      installHistory(pipeline.source ? commitEdit(history, next) : initHistory(next), definitions)
+      setNotice(next.source ? '' : 'Look ready. Choose a photo to see it.')
     },
-    [hasImage, cancelEdit]
+    [history, pipeline, installHistory, cancelPhoto, cancelEdit]
   )
+
+  // The project and its synchronous revision describe the same edit. Only
+  // referenced definitions matter, including hidden layers and a live draft.
+  const edit = useMemo(() => ({
+    effects: pipeline.effects, selectedShader, draftVars: varValues, draftSound, editingIndex,
+  }), [pipeline.effects, selectedShader, varValues, draftSound, editingIndex])
+  const visualizer = useMemo(() => ({
+    effects: visibleEffects, selectedShader: null, draftVars: {},
+  }), [visibleEffects])
+  // Definitions are shared by both projections and don't change on each slider move.
+  const definitions = useMemo(() => new Map(sessionEffectKeys({ effects: pipeline.effects, selectedShader })
+    .map(key => [key, Object.hasOwn(registry, key) ? effectDefinitionJson(registry[key]) : null] as const)),
+  [pipeline.effects, selectedShader, registry])
+  const editRevision = useEditRevision(source, edit, definitions, remixParent)
+  const visualizerRevision = useEditRevision(source, visualizer, definitions)
 
   const captureComposition = useCallback(
     async (projection: 'project' | 'visualizer' = 'project') => {
       if (!source) throw new Error('Choose a photo before saving a project.')
       if (projection === 'visualizer' && publicationError) throw Error(publicationError)
-      if (projection === 'visualizer') {
-        const visible = await serializeSession({
-          source,
-          selectedShader: null,
-          draftVars: {},
-          effects: visibleEffects,
-        })
-        return withEffectVersions(visible, registry)
-      }
-      const snapshot = await serializeSession({
-        source,
-        selectedShader,
-        draftVars: selectedShader ? varValues : {},
-        draftSound,
-        editingIndex,
-        effects: pipeline.effects,
-      })
-      return withEffectVersions(remixParent ? { ...snapshot, remixOf: remixParent } : snapshot, registry)
+      const projectionEdit = projection === 'visualizer' ? visualizer : edit
+      const snapshot = await serializeSession({ source, ...projectionEdit })
+      const parent = projection === 'project' && remixParent
+      return withEffectVersions(parent ? { ...snapshot, remixOf: parent } : snapshot, registry)
     },
-    [source, selectedShader, varValues, draftSound, editingIndex, pipeline.effects, visibleEffects, remixParent, publicationError, registry]
+    [source, edit, visualizer, remixParent, publicationError, registry]
   )
 
   const restoreComposition = useCallback(
-    async (document: SerializedSession, available = registry, stillCurrent?: () => boolean) => {
+    async (document: SerializedSession, stillCurrent?: () => boolean) => {
       const revision = ++documentRevision.current
       cancelPhoto()
-      const restored = await restoreEdit(document, available, document.images?.length ? undefined : (source ?? undefined))
-      if (!isCurrent(revision) || stillCurrent?.() === false)
+      const catalog = options.catalog ?? registry
+      const borrowed = document.images?.length ? undefined : (source ?? undefined)
+      const recovery = replaySources(catalog, registry)
+      const restored = await restoreEdit(document, catalog, borrowed, recovery)
+      if (!isCurrent(revision) || stillCurrent?.() === false) {
+        restored.discard()
         throw new Error('Opening was canceled because the workspace changed. Your newer work was kept.')
+      }
       setNotice('')
       const parent = document.images.length ? document.remixOf : remixParent
       const next = restoredStack(restored).withSource(restored.source, parent)
-      setHistory(initHistory(next))
+      installHistory(initHistory(next), restored.definitions, recovery.remember)
       if (restored.selectedShader) {
         const target = restored.editingIndex == null ? undefined : next.effects[restored.editingIndex]
         openDraft(restored.selectedShader, restored.draftVars, restored.draftSound, target)
       } else cancelEdit()
     },
-    [registry, source, remixParent, cancelPhoto, openDraft, cancelEdit, isCurrent]
+    [registry, options.catalog, source, remixParent, cancelPhoto, openDraft, cancelEdit, isCurrent, installHistory]
   )
 
   return {
@@ -403,6 +435,8 @@ export function useShaderEditor(
       cancelEdit()
       setHistory(initHistory(EditPipeline.empty()))
     },
+    editRevision,
+    visualizerRevision,
     captureComposition,
     restoreComposition,
   }

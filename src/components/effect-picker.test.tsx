@@ -2,12 +2,12 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import { EffectPicker } from './effect-picker'
 import type { CustomEffectEntry } from '@/hooks/useCustomEffects'
 import { useOfficialEffects } from '@/hooks/useOfficialEffects'
-import { useFollowedCollections } from '@/hooks/useFollowedCollections'
+import { retryFollowedCollection, useFollowedCollections } from '@/hooks/useFollowedCollections'
 import { STORAGE_KEY } from '@/lib/shaders/collapsedFamilies'
 import type { ShaderEffect } from '@/types/shader'
 
 jest.mock('@/hooks/useOfficialEffects', () => ({ useOfficialEffects: jest.fn() }))
-jest.mock('@/hooks/useFollowedCollections', () => ({ useFollowedCollections: jest.fn() }))
+jest.mock('@/hooks/useFollowedCollections', () => ({ useFollowedCollections: jest.fn(), retryFollowedCollection: jest.fn() }))
 jest.mock('@/hooks/useNetworkCollections', () => ({
   useNetworkCollections: () => ({ status: 'idle', collections: [] }),
 }))
@@ -90,7 +90,7 @@ it('keeps remembered folds while searching, then returns to the same scroll posi
 
 it('finds a followed and network effect once by author, and Enter selects it', () => {
   jest.mocked(useFollowedCollections).mockReturnValue({
-    collections: [{ name: 'Winter', uri: 'collection', curatorDid: author, entries: [remote] }],
+    collections: [{ name: 'Winter', uri: 'collection', curatorDid: author, entries: [remote], unavailable: [], usingSaved: [] }],
     handles: { [author]: 'alice.example' }, followedUris: ['collection'], failed: [],
   })
   const all = { ...catalog, [remote.key]: remote.effect }
@@ -103,6 +103,26 @@ it('finds a followed and network effect once by author, and Enter selects it', (
   expect(props.onShaderSelect).not.toHaveBeenCalled()
   enter()
   expect(props.onShaderSelect).toHaveBeenCalledWith(remote.key)
+})
+
+it.each([true, false])('offers one retry and unfollow even with no usable effects (retained %s)', retained => {
+  jest.mocked(useFollowedCollections).mockReturnValue({
+    collections: [{
+      name: 'Winter', uri: 'collection', curatorDid: author, entries: retained ? [remote] : [],
+      unavailable: ['at://did:plc:other/com.luminframe.effect/snow'], usingSaved: retained ? [remote.key] : [],
+    }],
+    handles: {}, followedUris: ['collection'], failed: ['collection'],
+  })
+  const all = { ...catalog, [remote.key]: remote.effect }
+  render(<EffectPicker {...props} catalog={all} registry={all} />)
+  expect(screen.getByRole('status')).toHaveTextContent('Unavailable effects — snow')
+  if (retained) {
+    expect(screen.getByText('Frost')).toBeVisible()
+    expect(screen.getByRole('status')).toHaveTextContent('Using earlier versions of frost')
+  }
+  expect(screen.getAllByRole('button', { name: 'Unfollow' })).toHaveLength(1)
+  fireEvent.click(screen.getByRole('button', { name: 'Retry Winter' }))
+  expect(retryFollowedCollection).toHaveBeenCalledWith('collection')
 })
 
 it('prioritizes an exact name over a description and restores focus after tuning', () => {
@@ -141,6 +161,17 @@ it('returns to the chosen row when applying adds a duplicate to Recent', () => {
   rerender(<EffectPicker {...props} recentShaders={['filmGrain']} />)
   expect(screen.getAllByRole('button', { name: /^Film Grain / })).toHaveLength(2)
   expect(chosen).toHaveFocus()
+})
+
+it('keeps both explicitly featured revisions discoverable and the exact recent selection', () => {
+  const both = { gaussianBlur: effect('First Blur'), gaussianBlurV2: effect('Second Blur') }
+  showFeatured(both)
+  render(<EffectPicker {...props} catalog={both} registry={both} recentShaders={['gaussianBlur']} />)
+  expect(screen.getAllByRole('button', { name: /First Blur/ })).toHaveLength(2)
+  expect(screen.getAllByRole('button', { name: /Second Blur/ })).toHaveLength(1)
+  type('Blur')
+  expect(screen.getAllByRole('button', { name: /Blur/ }).map(b => b.getAttribute('data-effect-key')))
+    .toEqual(['gaussianBlur', 'gaussianBlurV2'])
 })
 
 it('follows the curated version across family, recents and search even with both versions loaded', () => {

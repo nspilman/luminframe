@@ -1,7 +1,7 @@
 import { act, renderHook } from '@testing-library/react'
 import { useWorkingDraft } from './useWorkingDraft'
-import { rememberUnfinished, rememberParameters } from '@/lib/draftRecovery'
-import { loadDrafts, saveDraft, type StoredDraft } from '@/lib/effectDrafts'
+import { rememberUnfinished } from '@/lib/draftRecovery'
+import { deleteDraft, loadDrafts, saveDraft, type StoredDraft } from '@/lib/effectDrafts'
 import { useRecordPublish } from './useRecordPublish'
 import type { Agent } from '@atproto/api'
 
@@ -13,13 +13,11 @@ const open = () => renderHook(() => useWorkingDraft(noop, noop))
 beforeEach(() => {
   localStorage.clear()
   rememberUnfinished(null)
-  rememberParameters(null)
   saveDraft(draft('one'))
   saveDraft(draft('two'))
 })
 afterEach(() => {
   rememberUnfinished(null)
-  rememberParameters(null)
   jest.restoreAllMocks()
 })
 test('a conflicting slug preserves both saved definitions and the unsaved working copy across navigation', () => {
@@ -75,6 +73,49 @@ test('incomplete parameter JSON belongs to its draft across navigation and is cl
   const final = open()
   expect(final.result.current.parameterJson).toBeNull()
   expect(final.result.current.current?.params[0].name).toBe('flip')
+})
+
+test.each(['changed', 'deleted'])('incomplete JSON keeps its baseline when another tab %s the draft', action => {
+  const first = open()
+  act(() => first.result.current.editParameterJson('[{"name":"flip",'))
+  first.unmount()
+  if (action === 'deleted') deleteDraft('two')
+  else saveDraft({ ...draft('two'), params: [{ name: 'invert', type: 'boolean', label: 'Invert', default: true }] })
+  const otherTab = loadDrafts()
+
+  const recovered = open()
+  expect(recovered.result.current.current?.id).toBe('two')
+  expect(recovered.result.current.parameterJson?.text).toBe('[{"name":"flip",')
+  act(() => recovered.result.current.editParameterJson('[{"name":"flip","type":"boolean","label":"Flip","default":false}]'))
+  act(() => recovered.result.current.newDraft())
+  expect(recovered.result.current.conflict).toBe(true)
+  expect(loadDrafts()).toEqual(otherTab)
+
+  act(() => recovered.result.current.saveCopy())
+  expect(loadDrafts()[0].params[0].name).toBe('flip')
+  expect(loadDrafts().slice(1)).toEqual(otherTab)
+})
+
+test('an autosave during invalid JSON advances the baseline for the same draft', () => {
+  const first = open()
+  act(() => first.result.current.editParameterJson('['))
+  act(() => first.result.current.updateDraft({ body: 'Edited here' }))
+  first.unmount()
+  const next = open()
+  expect(next.result.current.current?.body).toBe('Edited here')
+  expect(next.result.current.parameterJson?.text).toBe('[')
+  act(() => next.result.current.editParameterJson('[]'))
+  act(() => { expect(next.result.current.saveCurrent()).toBeDefined() })
+  expect(next.result.current.conflict).toBe(false)
+})
+
+test('old parameter-only recovery cannot overwrite a saved draft without a known baseline', () => {
+  sessionStorage.setItem('luminframe:unfinished-parameters', JSON.stringify({ id: 'one', text: '[' }))
+  const { result } = open()
+  expect(result.current.current?.id).toBe('one')
+  expect(result.current.parameterJson?.text).toBe('[')
+  act(() => result.current.newDraft())
+  expect(result.current.conflict).toBe(true)
 })
 
 test('a conflicting slug and an incomplete parameter list recover together', () => {

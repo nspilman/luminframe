@@ -21,7 +21,8 @@ it('refuses a different account, a different collection, a missing version and a
   const confirm = result.current
   await expect(confirm(uri.replace('owner', 'other'), 'v1')).rejects.toThrow()
   await expect(confirm(uri.replace(photo, 'com.luminframe.effect'), 'v1')).rejects.toThrow()
-  await expect(confirm(uri, '')).rejects.toThrow()
+  for (const invalid of ['', ' ', 'two words', 'a'.repeat(129)])
+    await expect(confirm(uri, invalid)).rejects.toThrow(/verify/)
   rerender(null)
   await expect(confirm(uri, 'v1')).rejects.toThrow()
   expect(remove).not.toHaveBeenCalled()

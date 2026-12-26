@@ -1,3 +1,5 @@
+import { readPickerList, writePickerList } from './pickerStorage'
+
 /**
  * Which effect-family sections the user has collapsed in the picker, remembered
  * across visits. Storing the *collapsed* ids (not the open ones) means the
@@ -13,20 +15,9 @@ export function toggleCollapsed(collapsed: string[], id: string): string[] {
 }
 
 export function loadCollapsed(): string[] {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY)
-    if (!raw) return []
-    const parsed = JSON.parse(raw)
-    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : []
-  } catch {
-    return []
-  }
+  return readPickerList(STORAGE_KEY)
 }
 
 export function saveCollapsed(collapsed: string[]): void {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(collapsed))
-  } catch {
-    // Storage may be unavailable; a remembered layout is a convenience, not load-bearing.
-  }
+  writePickerList(STORAGE_KEY, collapsed)
 }

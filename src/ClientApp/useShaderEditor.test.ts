@@ -44,14 +44,14 @@ describe('reconcileShaderParams', () => {
   })
 })
 
-import { act, renderHook } from '@testing-library/react'
+import { act, renderHook, waitFor } from '@testing-library/react'
 import { useShaderEditor } from './useShaderEditor'
 import { EffectRegistry } from '@/types/shader'
 jest.mock('@/hooks/useRenderingEngine', () => ({ useRenderingEngine: () => ({ isInitialized: false }) }))
 jest.mock('@/hooks/useImageLoader', () => ({ useImageLoader: () => ({ loadFromFile: mockLoad }) }))
 const mockLoad = jest.fn()
 const registry = {
-  wave: { defaultValues: { strength: 0.3 }, inputs: {}, name: 'Wave' },
+  wave: { defaultValues: { strength: 0.3 }, inputs: {}, name: 'Wave', getBody: () => 'void main() {}' },
 } as unknown as EffectRegistry
 const low = { feature: 'bass' as const, depth: 0.2, enabled: true }
 const high = { feature: 'highs' as const, depth: 0.1, enabled: true }
@@ -122,6 +122,7 @@ test('a slow composition open cannot overwrite a newer parameter edit', async ()
     opening = result.current.restoreComposition({ effects: [], selectedShader: null } as any)
   })
   const rejected = expect(opening).rejects.toThrow('workspace changed')
+  await waitFor(() => expect(decode).toHaveBeenCalled())
   act(() => result.current.updateVarValue('strength', 0.9))
   await act(async () => {
     finish({
@@ -273,12 +274,12 @@ test('a look chosen before the photo uses the same stack and acquires its source
   const parent = { uri: 'at://did:plc:test/com.luminframe.image/one', cid: 'a' }
   const { result } = renderHook(() => useShaderEditor(registry))
   const look = [{ type: 'wave', params: { strength: 0.7 } }]
-  act(() => result.current.applyRecipe(look))
+  act(() => result.current.applyRecipe({ steps: look, definitions: registry }))
   expect(result.current.appliedEffects).toEqual(look)
   act(() => result.current.applyRemix(photo, parent))
   expect(result.current.visibleEffects).toEqual(look)
   expect(result.current.canUndo).toBe(false)
-  act(() => result.current.applyRecipe([{ type: 'wave', params: { strength: 0.1 } }]))
+  act(() => result.current.applyRecipe({ steps: [{ type: 'wave', params: { strength: 0.1 } }], definitions: registry }))
   expect(result.current.remixParent).toEqual(parent)
   act(() => result.current.handleUndo())
   expect(result.current.visibleEffects).toEqual(look)

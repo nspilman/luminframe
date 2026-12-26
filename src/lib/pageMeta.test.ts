@@ -165,3 +165,19 @@ it('names account effects and historic versions without exposing revision keys o
   expect(imagePageMeta({ effects: ['at://did:plc:other/com.luminframe.effect/saturation'] }, '').description)
     .not.toContain('Saturation')
 })
+
+it('shortens title and preview by whole characters while keeping the full image description', () => {
+  const title = 'x'.repeat(68) + '👩🏽‍🎨'
+  const description = 'y'.repeat(198) + 'e\u0301'
+  const alt = description + 'zz'
+  const meta = imagePageMeta({ title: title + 'zz', alt }, '')
+  expect(meta.title).toBe(title + '… — Luminframe')
+  expect(meta.description).toBe(description + '…')
+  expect(meta.imageAlt).toBe(alt)
+  expect(imagePageMeta({ title: title + 'z' }, '').title).toBe(title + 'z — Luminframe')
+})
+
+it('drops spaces immediately before a share card ellipsis', () => {
+  const prefix = '🌙'.repeat(68)
+  expect(imagePageMeta({ title: prefix + ' abc' }, '').title).toBe(prefix + '… — Luminframe')
+})

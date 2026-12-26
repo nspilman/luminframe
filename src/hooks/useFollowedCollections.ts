@@ -5,9 +5,8 @@ import {
   resolveCollectionEffects,
 } from '@/infrastructure/atproto/effectRecords'
 import { resolveIdentity } from '@/infrastructure/atproto/publicNetwork'
-import { buildCustomEffectEntries, CustomEffectEntry } from './useCustomEffects'
 import { handlesFor } from './useNetworkEffects'
-import { rekeyOfficialEntries } from './useOfficialEffects'
+import { compileCollection, type CustomEffectEntry } from '@/lib/shaders/effectEntries'
 
 /**
  * Collections the user follows — other curators' lenses, merged into the
@@ -18,9 +17,7 @@ import { rekeyOfficialEntries } from './useOfficialEffects'
  * A module-level store (like useOfficialEffects) because both the registry
  * and the picker need the same resolved set, fetched once per page load.
  *
- * Entries pass through rekeyOfficialEntries, so a collection that lists a
- * luminframe.com builtin re-keys to the short key and merges with the
- * library's copy instead of duplicating it under an at:// key.
+ * Featured and followed collections share recovery and recipe alias rules.
  *
  * ponytail: the followed list lives in localStorage — per-browser, gone with
  * the profile. The atmosphere-native home is a record in the user's own repo
@@ -39,11 +36,14 @@ export interface FollowedCollection {
   curatorHandle?: string
   /** Resolved, compile-gated, re-keyed — registry-ready. */
   entries: CustomEffectEntry[]
+  unavailable: readonly string[]
+  usingSaved: readonly string[]
 }
 
 export interface FollowedCollectionsState {
   /** URIs the user follows, whether or not their fetch has landed yet. */
   followedUris: readonly string[]
+  /** Collections ready to retry, including those with only some usable members. */
   failed: readonly string[]
   /** The fetched collections, in follow order. A collection that won't resolve is absent. */
   collections: FollowedCollection[]
@@ -85,9 +85,10 @@ function getState(): FollowedCollectionsState {
   return state
 }
 
-async function loadCollection(fetched: FetchedCollection): Promise<FollowedCollection> {
+async function loadCollection(fetched: FetchedCollection, previous?: FollowedCollection): Promise<FollowedCollection> {
   const records = await resolveCollectionEffects(fetched.def)
-  const entries = rekeyOfficialEntries(buildCustomEffectEntries(records).entries)
+  const fallback = new Map(previous?.entries.map(entry => [entry.key, entry]))
+  const { entries, unavailable, usingSaved } = compileCollection(fetched.def.effectUris, records, fallback)
   const curatorHandle = (await resolveIdentity(fetched.curatorDid)).handle ?? undefined
   return {
     uri: fetched.uri,
@@ -95,18 +96,30 @@ async function loadCollection(fetched: FetchedCollection): Promise<FollowedColle
     ...(fetched.def.description ? { description: fetched.def.description } : {}),
     curatorDid: fetched.curatorDid,
     ...(curatorHandle ? { curatorHandle } : {}),
-    entries,
+    entries, unavailable, usingSaved,
   }
 }
 
 function ensureFetched(uri: string): void {
   if (fetchStartedFor.has(uri)) return
+  const previous = getState().collections.find(c => c.uri === uri)
   const request = Symbol()
   fetchStartedFor.set(uri, request)
   fetchCollectionByUri(uri)
     .then(async (fetched) => {
-      if (!fetched) throw new Error('Collection missing.')
-      const collection = await loadCollection(fetched)
+      if (fetchStartedFor.get(uri) !== request) return
+      if (!fetched) {
+        // Explicit deletion retires the collection. A network error below
+        // still leaves the last usable members available during recovery.
+        const current = getState()
+        setState({
+          ...current,
+          collections: current.collections.filter(c => c.uri !== uri),
+          failed: [...current.failed, uri],
+        })
+        return
+      }
+      const collection = await loadCollection(fetched, previous)
       const handles = await handlesFor(collection.entries)
       // Read the current state *after* awaits. Concurrent follows must merge
       // and unfollowing while a request is in flight must stay effective.
@@ -115,7 +128,7 @@ function ensureFetched(uri: string): void {
       setState({
         ...current,
         collections: [...current.collections.filter((c) => c.uri !== uri), collection],
-        failed: current.failed.filter((item) => item !== uri),
+        failed: collection.unavailable.length || collection.usingSaved.length ? [...current.failed, uri] : current.failed,
         handles: { ...current.handles, ...handles },
       })
     })

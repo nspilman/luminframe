@@ -2,7 +2,7 @@ import { useLocation } from 'react-router-dom'
 import { fetchImageByUri } from '@/infrastructure/atproto/luminframeFeed'
 import { RECIPE_PARAM, REMIX_PARAM } from '@/lib/galleryRoute'
 import { urlToFile } from '@/lib/urlToFile'
-import { readRecipe, type HydratedStep } from '@/lib/shaders/hydrateRecipe'
+import { readRecipe, type HydratedRecipe } from '@/lib/shaders/hydrateRecipe'
 import { registryWithForeign, resolveForeignEffects } from '@/lib/shaders/foreignEffects'
 import type { EffectRegistry } from '@/types/shader'
 import type { StrongRef } from '@/types/atproto'
@@ -14,8 +14,8 @@ type GalleryEditor = {
   currentRevision(): number
   setNotice(message: string): void
   selectedShader: string | null
-  applyRemix(image: Image, parent?: StrongRef, steps?: HydratedStep[]): void
-  applyRecipe(steps: HydratedStep[]): void
+  applyRemix(image: Image, parent?: StrongRef): void
+  applyRecipe(look: HydratedRecipe, image?: Image, parent?: StrongRef): void
 }
 
 type GalleryResult =
@@ -74,8 +74,8 @@ export function useGalleryLinks(
           }
         }
       }
-      if (image) editor.applyRemix(image, parent, look?.steps)
-      else if (look) editor.applyRecipe(look.steps)
+      if (look) editor.applyRecipe(look, image, parent)
+      else if (image) editor.applyRemix(image, parent)
     },
     {
       enabled: active && (!recipe || ready),

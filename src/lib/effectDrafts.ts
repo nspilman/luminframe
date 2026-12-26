@@ -80,8 +80,20 @@ export function remixSlug(name: string, taken: readonly string[]): string {
 export const STORAGE_KEY = 'luminframe.effectDrafts'
 const VERSION = 1
 
-/** Fired on every save/delete — the one signal registry hooks listen for. */
-export const DRAFTS_CHANGED_EVENT = 'luminframe.effectDrafts.changed'
+const DRAFTS_CHANGED_EVENT = 'luminframe.effectDrafts.changed'
+
+/** Local writes fire our event. Other tabs signal through storage, including clear(). */
+export function subscribeDrafts(refresh: () => void) {
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === STORAGE_KEY || event.key === null) refresh()
+  }
+  window.addEventListener(DRAFTS_CHANGED_EVENT, refresh)
+  window.addEventListener('storage', onStorage)
+  return () => {
+    window.removeEventListener(DRAFTS_CHANGED_EVENT, refresh)
+    window.removeEventListener('storage', onStorage)
+  }
+}
 
 /** A missing store can be initialized. An unreadable or newer one must survive unchanged. */
 function readDrafts(): StoredDraft[] | null {

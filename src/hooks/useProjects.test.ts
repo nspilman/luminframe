@@ -1,6 +1,8 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom'
-import { initialSoundSelection } from '@/application/ports/SoundSessionPort'
+import { initialSoundSelection, initialSoundSnapshot } from '@/application/ports/SoundSessionPort'
+import { BrowserSoundSession } from '@/infrastructure/audio/BrowserSoundSession'
+import { useSoundMode } from './useSoundMode'
 import { type Composition, ProjectConflict } from '@/domain/composition/Composition'
 import * as store from '@/infrastructure/composition/CompositionStore'
 import { useProjects } from './useProjects'
@@ -18,10 +20,6 @@ jest.mock('@/infrastructure/composition/CompositionStore', () => ({
   loadComposition: jest.fn(),
   discardRecovery: jest.fn(),
 }))
-jest.mock('@/lib/shaders/foreignEffects', () => ({
-  resolveForeignEffects: jest.fn(),
-  registryWithForeign: (registry: unknown) => registry,
-}))
 
 const returnKey = 'luminframe:return-project'
 const snapshot: Composition['editor'] = {
@@ -34,11 +32,7 @@ const snapshot: Composition['editor'] = {
 }
 const editor = {
   source: { id: 'asset' },
-  selectedShader: null,
-  editingIndex: null,
-  varValues: {},
-  remixParent: null,
-  appliedEffects: [],
+  editRevision: 'asset', visualizerRevision: 'asset',
   captureComposition: jest.fn(async () => snapshot),
   restoreComposition: jest.fn(),
   resetWorkspace: jest.fn(),
@@ -48,7 +42,7 @@ const start = { title: 'A', volume: 0.1, music: true, ready: true }
 function setup(ready = true) {
   return renderHook(({ title, volume, music, ready }) => {
     const audio = { snapshot: { ...initialSoundSelection(), title, volume }, restoreSelection }
-    return useProjects(editor, { audio }, {}, ready, music)
+    return useProjects(editor, { audio }, ready, music)
   }, { wrapper: MemoryRouter, initialProps: { ...start, ready } })
 }
 
@@ -79,6 +73,37 @@ test('workspace and personal playback settings stay out of the authored revision
   expect(editor.captureComposition).toHaveBeenLastCalledWith('visualizer')
   rerender({ ...start, title: 'B' })
   expect(result.current.dirty).toBe(true)
+})
+
+test('resuming a project keeps its credits and revision until another song is chosen', async () => {
+  const live = initialSoundSnapshot()
+  jest.spyOn(BrowserSoundSession.prototype, 'snapshot').mockImplementation(() => ({ ...live }))
+  jest.spyOn(BrowserSoundSession.prototype, 'playTrack').mockImplementation(async id => {
+    live.trackUrl = 'https://plyr.fm/track/' + id
+    live.title = id === '42' ? 'Untitled' : 'New song'
+    live.artist = id === '42' ? 'Unknown artist' : 'New artist'
+    live.playing = true
+    live.status = 'playing'
+  })
+  const { result } = renderHook(() => {
+    const audio = useSoundMode(true)
+    const project = useProjects(editor, { audio }, true, true)
+    return { audio, project }
+  }, { wrapper: MemoryRouter })
+  const saved = { trackId: '42', title: 'Original', artist: 'Original artist', sensitivity: 1, hitSensitivity: 1 }
+  act(() => result.current.audio.restoreSelection(saved))
+  await act(async () => { await result.current.project.save() })
+  const { revision } = result.current.project
+  await act(async () => { await result.current.audio.session.resume() })
+  expect(result.current.audio.snapshot.playing).toBe(true)
+  expect(result.current.project.revision).toBe(revision)
+  expect(result.current.project.dirty).toBe(false)
+  expect((await result.current.project.captureVisualizer()).music).toMatchObject(saved)
+  await act(async () => { await result.current.audio.session.playTrack('43') })
+  expect(result.current.project.dirty).toBe(true)
+  expect((await result.current.project.capture()).music).toMatchObject({
+    trackId: '43', title: 'New song', artist: 'New artist',
+  })
 })
 
 test('rename keeps identity, while a named copy uses the new name and a separate ID', async () => {
@@ -112,7 +137,7 @@ test('song edits during image decoding cancel the whole open, while a fresh retr
   const { result, rerender } = renderHook((title) => {
     const live = useShaderEditor({})
     const audio = { snapshot: { ...initialSoundSelection(), title }, restoreSelection }
-    const work = useProjects(live, { audio }, {}, true, true)
+    const work = useProjects(live, { audio }, true, true)
     return { live, work }
   }, { initialProps: 'Initial', wrapper: MemoryRouter })
   const opening = result.current.work.open(saved)
@@ -175,6 +200,53 @@ function deferred<T>() {
   const promise = new Promise<T>((done) => { resolve = done })
   return { promise, resolve }
 }
+
+test('a pending replacement protects the old save and blocks exports until the selected photo is ready', async () => {
+  const { result, rerender } = renderHook(({ source, loading }) => {
+    const live = { ...editor, source: { id: source }, editRevision: source, isLoadingImage: loading }
+    const audio = { snapshot: initialSoundSelection(), restoreSelection }
+    return useProjects(live, { audio }, true, false)
+  }, { wrapper: MemoryRouter, initialProps: { source: 'asset', loading: false } })
+  await act(async () => { await result.current.save() })
+  rerender({ source: 'asset', loading: true })
+  expect(result.current.dirty).toBe(true)
+  expect(result.current.message).toBe('')
+  expect(window.dispatchEvent(new Event('beforeunload', { cancelable: true }))).toBe(false)
+  await act(async () => {
+    await result.current.run(async () => { await result.current.save() })
+    await expect(result.current.capture()).rejects.toThrow(/photo/)
+    await expect(result.current.captureVisualizer()).rejects.toThrow(/photo/)
+  })
+  expect(result.current.error).toMatch(/photo/)
+  expect(store.saveComposition).toHaveBeenCalledTimes(1)
+  expect(editor.captureComposition).toHaveBeenCalledTimes(1)
+  rerender({ source: 'asset', loading: false })
+  expect(result.current.dirty).toBe(false)
+  rerender({ source: 'replacement', loading: false })
+  expect(result.current.dirty).toBe(true)
+  jest.mocked(window.confirm).mockReturnValue(false)
+  await act(async () => { expect(await result.current.save()).toBe(false) })
+  expect(window.confirm).toHaveBeenCalledWith(expect.stringMatching(/Replace the photo/))
+  expect(store.saveComposition).toHaveBeenCalledTimes(1)
+})
+
+test('a photo pick during capture prevents stale writes and exports before decoding finishes', async () => {
+  let command = 0
+  const live = { ...editor, currentRevision: () => command }
+  const audio = { snapshot: initialSoundSelection(), restoreSelection }
+  const { result } = renderHook(() => useProjects(live, { audio }, true, true), { wrapper: MemoryRouter })
+  const capture = deferred<Composition['editor']>()
+  editor.captureComposition.mockReturnValueOnce(capture.promise).mockReturnValueOnce(capture.promise)
+  const saving = result.current.save()
+  const exporting = result.current.capture()
+  command++
+  await act(async () => {
+    capture.resolve(snapshot)
+    expect(await saving).toBe(false)
+    await expect(exporting).rejects.toThrow(/changed/)
+  })
+  expect(store.saveComposition).not.toHaveBeenCalled()
+})
 
 test('a song change before snapshot completion stops a stale save before writing', async () => {
   const { result, rerender } = setup()
@@ -343,9 +415,9 @@ test('a photo selection made during sign-in recovery wins even before its pixels
   const read = deferred<Composition>()
   jest.mocked(store.loadComposition).mockReturnValueOnce(read.promise)
   let command = 0
-  const live = { ...editor, source: null, currentRevision: () => command }
+  const live = { ...editor, source: null, editRevision: null, currentRevision: () => command }
   const audio = { snapshot: initialSoundSelection(), restoreSelection }
-  const { result } = renderHook(() => useProjects(live, { audio }, {}, true, false), { wrapper: MemoryRouter })
+  const { result } = renderHook(() => useProjects(live, { audio }, true, false), { wrapper: MemoryRouter })
   await waitFor(() => expect(store.loadComposition).toHaveBeenCalled())
   command++
   await act(async () => { read.resolve(backup) })
@@ -364,7 +436,7 @@ test('a slow recovery cannot navigate away from the screen chosen in the meantim
   jest.mocked(store.loadComposition).mockReturnValueOnce(read.promise)
   const audio = { snapshot: initialSoundSelection(), restoreSelection }
   const { result } = renderHook(() => ({
-    work: useProjects({ ...editor, source: null }, { audio }, {}, true, false),
+    work: useProjects({ ...editor, source: null, editRevision: null }, { audio }, true, false),
     location: useLocation(),
     navigate: useNavigate(),
   }), { wrapper: MemoryRouter })
@@ -398,9 +470,9 @@ test('returning to a project updated elsewhere offers a copy even if the backup 
 
 test.each(['song', 'look'])('an unsaved %s before the first photo cannot be silently lost', async kind => {
   const saved = await setup().result.current.capture()
-  const prePhoto = { ...editor, source: null, selectedShader: kind === 'look' ? 'wave' : null }
+  const prePhoto = { ...editor, source: null, editRevision: kind === 'look' ? 'wave' : null }
   const audio = { snapshot: { ...initialSoundSelection(), trackUrl: kind === 'song' ? 'https://plyr.fm/track/42' : '' }, restoreSelection }
-  const { result } = renderHook(() => useProjects(prePhoto, { audio }, {}, true, true), { wrapper: MemoryRouter })
+  const { result } = renderHook(() => useProjects(prePhoto, { audio }, true, true), { wrapper: MemoryRouter })
   jest.mocked(window.confirm).mockReturnValue(false)
   expect(result.current.dirty).toBe(true)
   await act(async () => {
@@ -434,7 +506,7 @@ test.each(['navigate', 'pick photo'])('a late sign-in backup yields to a new act
   const live = { ...editor, currentRevision: () => command }
   const audio = { snapshot: initialSoundSelection(), restoreSelection }
   const { result } = renderHook(() => ({
-    work: useProjects(live, { audio }, {}, true, false),
+    work: useProjects(live, { audio }, true, false),
     navigate: useNavigate(),
   }), { wrapper: MemoryRouter })
   const checkpoint = result.current.work.checkpoint()
@@ -452,8 +524,24 @@ test.each(['navigate', 'pick photo'])('a late sign-in backup yields to a new act
 test('sign-in waits for the selected photo before preparing a backup', async () => {
   const live = { ...editor, isLoadingImage: true }
   const audio = { snapshot: initialSoundSelection(), restoreSelection }
-  const { result } = renderHook(() => useProjects(live, { audio }, {}, true, false), { wrapper: MemoryRouter })
+  const { result } = renderHook(() => useProjects(live, { audio }, true, false), { wrapper: MemoryRouter })
   await act(async () => { expect(await result.current.checkpoint()).toBe(false) })
   expect(result.current.error).toMatch(/finish loading/)
   expect(store.saveComposition).not.toHaveBeenCalled()
+})
+
+test('an image sign-in returns to the same publication checkpoint exactly once', async () => {
+  const previous = setup()
+  const checkpointShares = jest.fn()
+  await act(async () => { await previous.result.current.checkpoint('image', checkpointShares) })
+  const backup = jest.mocked(store.saveComposition).mock.calls[0][0]
+  expect(checkpointShares).toHaveBeenCalledWith(backup.id)
+  previous.unmount()
+  jest.mocked(store.loadComposition).mockResolvedValueOnce(backup)
+  const { result } = setup()
+  await waitFor(() => expect(result.current.returnAction).toBe('image'))
+  expect(result.current.restoredFrom).toBe(backup.id)
+  act(() => result.current.finishReturn())
+  expect(result.current.restoredFrom).toBeUndefined()
+  expect(result.current.returnAction).toBeUndefined()
 })

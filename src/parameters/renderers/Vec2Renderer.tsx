@@ -1,5 +1,6 @@
 import { ParameterRenderer } from '../types';
 import { ShaderInputDefinition } from '@/types/shader';
+import { vectorControl } from '@/lib/shaders/controlPresentation';
 import { ParameterSlider } from './ParameterSlider';
 
 /**
@@ -16,6 +17,7 @@ export class Vec2Renderer implements ParameterRenderer<[number, number]> {
     onChange: (value: [number, number]) => void
   ) {
     if (param.type !== 'vec2') return null;
+    const { labels, min, max, step } = vectorControl(param);
     const [x, y] = value;
     return (
       <fieldset className="min-w-0 space-y-3">
@@ -24,10 +26,10 @@ export class Vec2Renderer implements ParameterRenderer<[number, number]> {
           <ParameterSlider
             key={i}
             label={param.label}
-            axis={param.labels?.[i] || (i === 0 ? 'X' : 'Y')}
-            min={param.min?.[i] ?? 0}
-            max={param.max?.[i] ?? 100}
-            step={param.step?.[i] ?? 1}
+            axis={labels[i]}
+            min={min[i]}
+            max={max[i]}
+            step={step[i]}
             value={value[i]}
             onChange={next => onChange(i === 0 ? [next, y] : [x, next])}
           />

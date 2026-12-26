@@ -20,7 +20,7 @@ interface CanvasWorkspaceProps {
   isLoadingImage: boolean
   /** The most recent image-load failure, as a sentence — null when none. */
   loadError?: string | null
-  resumePublish?: boolean
+  resumePublish?: string
   onResumed?: () => void
   isSignedIn: boolean
   publish: Publisher
@@ -66,6 +66,7 @@ export const CanvasWorkspace = forwardRef<HTMLCanvasElement, CanvasWorkspaceProp
     const [publishOpen, setPublishOpen] = useState(false)
     useEffect(() => {
       if (active && resumePublish && hasImage) {
+        publish.resumeShares?.(resumePublish)
         setPublishOpen(true)
         onResumed?.()
       }
@@ -111,7 +112,7 @@ export const CanvasWorkspace = forwardRef<HTMLCanvasElement, CanvasWorkspaceProp
           return
         }
       }
-      // Clear any prior result so the dialog opens on the fresh form.
+      // Unconfirmed saves and failed shares survive closing the dialog.
       publish.reset()
       setPublishOpen(true)
     }
@@ -229,7 +230,7 @@ export const CanvasWorkspace = forwardRef<HTMLCanvasElement, CanvasWorkspaceProp
             </Button>
             <Button
               onClick={handleDownloadClick}
-              disabled={downloading}
+              disabled={downloading || isLoadingImage}
               aria-label={mode === 'music' ? 'Download image without music' : 'Download'}
               title={mode === 'music' ? 'Export without sound modulation' : 'Download'}
               className="bg-violet-600 hover:bg-violet-500 text-white"
@@ -237,7 +238,7 @@ export const CanvasWorkspace = forwardRef<HTMLCanvasElement, CanvasWorkspaceProp
               {downloading ? <Spinner size="sm" /> : <Download />}
               {downloading ? 'Rendering…' : 'Download'}
             </Button>
-            <Button onClick={openPublish} variant="secondary" aria-label="Publish image">
+            <Button disabled={isLoadingImage} onClick={openPublish} variant="secondary" aria-label="Publish image">
               <Send />
               <span className="lf-publish-long">Publish image</span>
               <span className="lf-publish-short">Publish</span>
@@ -268,6 +269,8 @@ export const CanvasWorkspace = forwardRef<HTMLCanvasElement, CanvasWorkspaceProp
             error={publish.error}
             onPublish={publish.publish}
             onRetryFailed={publish.retryFailed}
+            retryInput={publish.retryInput}
+            onRestart={publish.restart}
           />
         )}
         <LoadingOverlay show={isLoadingImage} label="Loading image…" />

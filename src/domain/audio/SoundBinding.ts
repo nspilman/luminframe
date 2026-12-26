@@ -1,4 +1,5 @@
 import { SoundGesture, gestureEnvelope } from './SoundGesture';
+import { MAX_PARAMS_JSON_LENGTH, PARAM_NAME_PATTERN } from '@/effects-contract/constants';
 import { hitEnvelope } from './HitTimeline';
 import { SoundSignals } from './SoundAnalysis';
 import { readGesture } from './SoundGesture';
@@ -26,7 +27,8 @@ export function readSoundBinding(value: unknown): SoundBinding | undefined {
   const binding = value as SoundBinding
   if (!['level', 'bass', 'mids', 'highs', 'accents', 'hits'].includes(binding.feature) ||
       typeof binding.enabled !== 'boolean' || !Number.isFinite(binding.depth) || binding.depth < -1 || binding.depth > 1 ||
-      (binding.target !== undefined && (typeof binding.target !== 'string' || !/^[A-Za-z_]\w{0,63}$/.test(binding.target))) ||
+      (binding.target !== undefined && (typeof binding.target !== 'string' ||
+        binding.target.length > MAX_PARAMS_JSON_LENGTH || !PARAM_NAME_PATTERN.test(binding.target))) ||
       (binding.peak !== undefined && !Number.isFinite(binding.peak)) ||
       (binding.decay !== undefined && (!Number.isFinite(binding.decay) || binding.decay < .05 || binding.decay > 1)) ||
       (binding.gesture !== undefined && !readGesture(binding.gesture))) return undefined

@@ -712,6 +712,19 @@ fails on missing effects, and never autoplays. The proposed composition lexicon
 references a versioned JSON blob to keep floats and embedded assets outside the
 AT record data model. See docs/compositions.md for public integration boundaries.
 
+The editor supplies one revision for its layers, draft, photos, attribution
+and the executable definitions those layers and draft use. Projects add
+the name and authored music settings. Save checks and sharing use that same
+revision. A page retry also requires the original record reservation.
+
+Opening a project replaces the history. Applying a gallery recipe adds an
+undo step. Both install the definitions that validated the incoming layers
+alongside the history, so discovery can refresh while a photo loads.
+The viewer, page retries and Grain retries share one
+[record version check](src/infrastructure/atproto/recordVersion.ts).
+An inconclusive read leaves delivery pending. A changed or deleted parent
+stops the dependent write.
+
 
 ### 39. Many Connections, One Writer Per Parameter
 
@@ -732,3 +745,40 @@ Alexander-inspired review: each connection is a small, complete relationship wit
 its own source, destination, and movement. Grouping them inside the effect keeps
 the whole understandable. One writer per parameter avoids hidden mixing rules.
 New mappings at an upper bound start downward so their initial excursion is useful.
+
+### 40. Shared catalogs for the editor and assistant
+
+A track lookup needs neither playback nor an audio device. An effect's control
+names and bounds should agree in every client. The application defines
+[TrackCatalogPort](src/application/ports/TrackCatalogPort.ts) and
+[EffectCatalogPort](src/application/ports/EffectCatalogPort.ts). The browser
+and assistant share the plyr.fm metadata reader, the account collection reader,
+the effect contract and the control presentation rules.
+
+[The MCP entry point](mcp/index.ts) wires those readers to a local stdio
+transport. [Tool handlers](mcp/server.ts) own wire schemas, deadlines and
+cancellation. SDK imports stay outside the editor and application layers.
+The process receives no publishing adapter or player. Only the browser playback
+path resolves a media origin. Metadata and server responses remain distinct
+from creator permission to broadcast.
+
+The featured collection determines discovery order. The editor and assistant
+resolve each member independently so a damaged record has a visible, local
+failure. Exact effect inspection reads the publisher's URI directly and checks
+the requested CID. Legacy recipe aliases have no role in that lookup.
+The catalog and player share track identity checks, and the editor and MCP
+share the conversion from stored angle values to display units.
+
+[Editor effect entries](src/lib/shaders/effectEntries.ts) apply one validation
+and compilation pipeline to featured, followed and replayed records. Each
+collection lists a URI once and preserves explicit categories per revision.
+Replay shares concurrent lookups by exact URI and can retry a failed record
+without changing the collection.
+
+The composition keeps its credits when playback resumes. A new song selection
+can replace them. Sound connections use the effect contract's parameter names,
+and a save must preserve every connection. The editor and MCP consult the same
+control conditions before offering a parameter as a sound target.
+
+[The client check](tests/mcp/client.test.ts) exercises the actual transport
+with fixture responses. See [MCP setup](docs/mcp.md) for a live verification.

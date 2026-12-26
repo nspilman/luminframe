@@ -61,7 +61,7 @@ import {
 import { Card, CardContent } from './ui/card'
 import { motionOf, EffectMotion } from '@/lib/shaders/animation'
 import { effectFamilies, familyOf, isEffectCategory } from '@/lib/shaders/catalog'
-import { textMatchesQuery } from '@/lib/shaders/effectSearch'
+import { effectNameRank, textMatchesQuery } from '@/lib/shaders/effectSearch'
 import { loadCollapsed, saveCollapsed, toggleCollapsed } from '@/lib/shaders/collapsedFamilies'
 import { Image } from '@/domain/models/Image'
 import { useEffectThumbnails } from '@/hooks/useEffectThumbnails'
@@ -278,7 +278,7 @@ function CollectionsSectionNote({
   const discovered = browse.collections.filter((c) => !followedUris.has(c.uri))
   return (
     <div className="space-y-1">
-      {followed.failed.map((uri) => (
+      {followed.failed.filter(uri => !followed.collections.some(c => c.uri === uri)).map((uri) => (
         <p key={uri} className="break-all text-xs text-zinc-300">
           Couldn’t load {uri}.{' '}
           <button type="button" className="text-violet-300 underline" onClick={() => retryFollowedCollection(uri)}>Retry</button>{' '}
@@ -286,14 +286,24 @@ function CollectionsSectionNote({
         </p>
       ))}
       {followed.collections.map((c) => (
-        <CollectionRow
-          key={c.uri}
-          name={c.name}
-          curatorHandle={c.curatorHandle}
-          count={c.entries.length}
-          action="Unfollow"
-          onAction={() => unfollowCollection(c.uri)}
-        />
+        <div key={c.uri}>
+          <CollectionRow
+            name={c.name}
+            curatorHandle={c.curatorHandle}
+            count={c.entries.length}
+            action="Unfollow"
+            onAction={() => unfollowCollection(c.uri)}
+          />
+          {(c.unavailable.length > 0 || c.usingSaved.length > 0) && (
+            <p role="status" className="break-words px-1 py-1 text-xs text-amber-300">
+              {c.unavailable.length > 0 && <>Unavailable effects — {c.unavailable.map(uri => unavailableLabel(uri)).join(', ')}. </>}
+              {c.usingSaved.length > 0 && <>Using earlier versions of {c.usingSaved.map(uri => unavailableLabel(uri)).join(', ')}. </>}
+              {followed.failed.includes(c.uri)
+                ? <button type="button" className="underline" aria-label={`Retry ${c.name}`} onClick={() => retryFollowedCollection(c.uri)}>Retry</button>
+                : 'Retrying…'}
+            </p>
+          )}
+        </div>
       ))}
       {browse.status === 'idle' && (
         <button
@@ -399,11 +409,12 @@ export function EffectPicker({
   // browsing, shortcuts and search, so an unavailable effect is never a target.
   const { rows, groups } = useMemo(() => {
     const yours = new Set(personal.map(entry => entry.key))
-    const defaults = new Map(featured.map(e => [originalKey(e.key), e.key]))
+    const defaults = new Set(featured.map(e => e.key))
+    const replacement = new Map(featured.map(e => [originalKey(e.key), e.key]))
     const archived = new Set(archive.map(entry => entry.key))
     const network = networkEffects.entries.filter(entry => {
       const key = officialRecipeKey(entry.key) ?? entry.key
-      return !yours.has(entry.key) && !archived.has(key) && !defaults.has(originalKey(key))
+      return !yours.has(entry.key) && !archived.has(key) && !replacement.has(originalKey(key))
     })
     const entries = [...followed.collections.flatMap(c => c.entries), ...network, ...personal, ...featured]
     // The registry selected the definition. Take the blurb from that exact
@@ -425,10 +436,10 @@ export function EffectPicker({
     }
     // Only the curator chooses defaults. Old keys still resolve in projects
     // and explicit follows, but a recent shortcut leads to today's version.
-    add('recent', 'Recent', recent.map(key => defaults.get(originalKey(key)) ?? key)
+    add('recent', 'Recent', recent.map(key => defaults.has(key) ? key : replacement.get(originalKey(key)) ?? key)
       .filter(key => customByKey.has(key)))
     add('yours', 'Yours', personal.filter(entry => !entry.previewFamily && !defaults.has(entry.key)).map(entry => entry.key))
-    const keys = [...defaults.values()]
+    const keys = [...defaults]
     add('featured', 'Featured', keys.filter(key => !familyOf(key, categories)))
     for (const family of effectFamilies) {
       const preview = personal.filter(entry => entry.previewFamily === family.id)
@@ -462,10 +473,7 @@ export function EffectPicker({
         }
       }
     }
-    const rank = (key: EffectKey) => {
-      const name = rows.get(key)!.name.toLowerCase()
-      return name === term ? 0 : name.startsWith(term) ? 1 : name.includes(term) ? 2 : 3
-    }
+    const rank = (key: EffectKey) => effectNameRank(rows.get(key)!.name, term)
     const effects = [...matches].sort((a, b) => rank(a) - rank(b))
     if (family) {
       const count = family.effects.length

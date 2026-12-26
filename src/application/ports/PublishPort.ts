@@ -42,6 +42,9 @@ export interface PublishImageInput {
   remixOf?: StrongRef
 }
 
+/** A prerequisite was removed or replaced. Retrying would change what the user approved. */
+export class PublicationChanged extends Error {}
+
 export interface PublishResult {
   videoSaved?: boolean
   /** AT URI of the created record. */

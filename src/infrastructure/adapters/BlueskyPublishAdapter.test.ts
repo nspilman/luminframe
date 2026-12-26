@@ -1,4 +1,4 @@
-import type { Agent } from '@atproto/api'
+import { publicationAgent, publicationInput } from './publicationFixture'
 import { readRecordByUri } from '@/infrastructure/atproto/repoRecords'
 import { BlueskyPublishAdapter } from './BlueskyPublishAdapter'
 
@@ -15,16 +15,10 @@ jest.mock('@atproto/api', () => ({
 }))
 
 test('a lost post can be confirmed on retry even when the mentioned handle changes hands', async () => {
-  const input = {
-    delivery: { id: 'same-key', createdAt: '2026-01-01T00:00:00Z' },
-    bytes: new Uint8Array([1]), mimeType: 'image/jpeg', alt: 'A photo', caption: '@artist.test',
-    aspectRatio: { width: 32, height: 32 },
-  }
-  const uploadBlob = jest.fn().mockResolvedValue({ data: { blob: 'image' } })
-  const createRecord = jest.fn().mockRejectedValueOnce(Error('offline')).mockRejectedValueOnce({ status: 400 })
-  const adapter = new BlueskyPublishAdapter({
-    assertDid: 'did:plc:test', uploadBlob, com: { atproto: { repo: { createRecord } } },
-  } as unknown as Agent)
+  const input = publicationInput({ caption: '@artist.test' })
+  const { connect, uploadBlob, createRecord } = publicationAgent()
+  const adapter = new BlueskyPublishAdapter(connect())
+  createRecord.mockRejectedValueOnce(Error('offline')).mockRejectedValueOnce({ status: 400 })
   mockResolve.mockResolvedValueOnce('did:plc:original').mockResolvedValueOnce('did:plc:other')
   jest.mocked(readRecordByUri).mockRejectedValueOnce(Error('offline'))
   await expect(adapter.publishImage(input)).rejects.toThrow('offline')
@@ -37,16 +31,9 @@ test('a lost post can be confirmed on retry even when the mentioned handle chang
 })
 
 test('leaving while a mention resolves prevents the post from starting', async () => {
-  const input = {
-    delivery: { id: 'post', createdAt: '2026-01-01T00:00:00Z' },
-    bytes: new Uint8Array([1]), mimeType: 'image/jpeg', alt: 'A photo', caption: '@artist.test',
-    aspectRatio: { width: 32, height: 32 },
-  }
-  const uploadBlob = jest.fn().mockResolvedValue({ data: { blob: 'image' } })
-  const createRecord = jest.fn()
-  const adapter = new BlueskyPublishAdapter({
-    assertDid: 'did:plc:test', uploadBlob, com: { atproto: { repo: { createRecord } } },
-  } as unknown as Agent)
+  const input = publicationInput({ caption: '@artist.test' })
+  const { connect, uploadBlob, createRecord } = publicationAgent()
+  const adapter = new BlueskyPublishAdapter(connect())
   let active = true
   mockResolve.mockReset().mockImplementationOnce(() => {
     active = false

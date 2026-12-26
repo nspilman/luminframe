@@ -20,6 +20,10 @@ beforeAll(() => {
   Object.defineProperty(global, 'TextEncoder', { configurable: true, value: TextEncoder })
 })
 
+beforeEach(() => {
+  jest.mocked(readRecordByUri).mockReset().mockImplementation(async uri => ({ uri, cid: 'v', value: {} }))
+})
+
 afterEach(() => {
   localStorage.clear()
   jest.restoreAllMocks()
@@ -39,7 +43,7 @@ test('sharing uses the source and visible preview, retries only the failed page 
       useMusicPublish(
         { agent, did } as AtprotoSession,
         {
-          revision,
+          revision, visualizerRevision: revision,
           captureVisualizer: async () => ({
             name: revision,
             editor: {
@@ -59,6 +63,7 @@ test('sharing uses the source and visible preview, retries only the failed page 
     await expect(result.current.publish()).rejects.toThrow(/Retry/)
   })
   expect(result.current.retry).toBe(true)
+  jest.mocked(readRecordByUri).mockImplementationOnce(async uri => ({ uri, cid: 'a', value: {} }))
   await act(async () => {
     await result.current.publish()
   })
@@ -84,7 +89,7 @@ test('sharing uses the source and visible preview, retries only the failed page 
 function fixture(options: { photo?: string; revision?: string; name?: string; trackId?: string } = {}) {
   const id = options.revision ?? 'first'
   return {
-    revision: id,
+    revision: id, visualizerRevision: id,
     captureVisualizer: async () => ({
       name: options.name ?? 'Private title',
       editor: {
@@ -109,6 +114,7 @@ test('remount with different project and asset IDs resumes the original page wit
   const raw = localStorage.getItem(journal)!
   expect(raw).not.toMatch(/data:image|AAAA|Private title|did:plc:test|Song|Artist/)
   expect(Object.keys(JSON.parse(raw)[0]).sort()).toEqual(['createdAt', 'digest', 'rkey', 'visualizerCid'])
+  jest.mocked(readRecordByUri).mockImplementationOnce(async uri => ({ uri, cid: 'previous', value: {} }))
   const reopened = renderHook(() => useMusicPublish(session, fixture({ revision: 'new-id' })))
   await act(async () => { await reopened.result.current.publish() })
   expect(visualizer).toHaveBeenCalledTimes(1)
@@ -246,7 +252,7 @@ test('an interrupted unversioned write keeps its exact palette and address after
   jest.spyOn(LuminframePagePublishAdapter.prototype, 'publishPage').mockResolvedValue({ uri: 'at://page', cid: 'ok' })
   const session = { agent, did } as AtprotoSession
   const mount = (versioned: boolean) => renderHook(() => useMusicPublish(session, {
-    revision: 'A',
+    revision: 'A', visualizerRevision: 'A',
     captureVisualizer: async () => {
       const snapshot = await fixture().captureVisualizer()
       snapshot.editor.effects = [{ type: 'wave', params: {} }]
@@ -319,4 +325,84 @@ test('leaving while the public photo uploads pauses the visualizer record and pa
   })
   expect(createRecord).not.toHaveBeenCalled()
   expect(result.current.url).toBeUndefined()
+})
+
+test.each(['removed', 'replaced'])('a %s visualizer stops its page retry until explicit publication', async state => {
+  const visualizer = jest.spyOn(LuminframeVisualizerPublishAdapter.prototype, 'publishMusic')
+    .mockResolvedValue({ uri: 'at://visualizer', cid: 'v' })
+  const page = jest.spyOn(LuminframePagePublishAdapter.prototype, 'publishPage')
+    .mockRejectedValueOnce(Error('offline')).mockResolvedValue({ uri: 'at://page', cid: 'ok' })
+  const { result } = renderHook(() => useMusicPublish({ agent, did } as AtprotoSession, fixture()))
+  await act(async () => { await expect(result.current.publish()).rejects.toThrow(/Retry/) })
+  jest.mocked(readRecordByUri).mockImplementationOnce(async uri =>
+    state === 'removed' ? null : { uri, cid: 'new-version', value: {} })
+  await act(async () => { await expect(result.current.publish()).rejects.toThrow(/removed or changed/) })
+  expect(readRecordByUri).toHaveBeenCalledWith(page.mock.calls[0][0].visualizer.uri)
+  expect(result.current.url).toBeUndefined()
+  expect(result.current.retry).toBe(false)
+  expect(page).toHaveBeenCalledTimes(1)
+  expect(visualizer).toHaveBeenCalledTimes(1)
+  expect(localStorage.getItem(journal)).toBeNull()
+  await act(async () => { await result.current.publish() })
+  expect(visualizer.mock.calls[1][1].rkey).not.toBe(visualizer.mock.calls[0][1].rkey)
+  expect(result.current.url).toContain('/page?')
+})
+
+test('Retry page cannot create a visualizer even if the captured payload no longer matches the receipt', async () => {
+  const visualizer = jest.spyOn(LuminframeVisualizerPublishAdapter.prototype, 'publishMusic')
+    .mockResolvedValue({ uri: 'at://visualizer', cid: 'v' })
+  const page = jest.spyOn(LuminframePagePublishAdapter.prototype, 'publishPage')
+    .mockRejectedValueOnce(Error('offline')).mockResolvedValue({ uri: 'at://page', cid: 'ok' })
+  const { result, rerender } = renderHook((photo: string) =>
+    useMusicPublish({ agent, did } as AtprotoSession, fixture({ photo })),
+    { initialProps: 'data:image/png;base64,AAAA' })
+  await act(async () => { await expect(result.current.publish()).rejects.toThrow(/Retry/) })
+  rerender('data:image/png;base64,BBBB')
+  expect(result.current.retry).toBe(true)
+  await act(async () => { await expect(result.current.publish()).rejects.toThrow(/changed/) })
+  expect(result.current.retry).toBe(false)
+  expect(visualizer).toHaveBeenCalledTimes(1)
+  expect(page).toHaveBeenCalledTimes(1)
+  expect(localStorage.getItem(journal)).not.toBeNull()
+})
+
+test('a failed verification keeps the reservation and never writes a page while uncertain', async () => {
+  const visualizer = jest.spyOn(LuminframeVisualizerPublishAdapter.prototype, 'publishMusic')
+    .mockResolvedValue({ uri: 'at://visualizer', cid: 'v' })
+  const page = jest.spyOn(LuminframePagePublishAdapter.prototype, 'publishPage')
+    .mockRejectedValueOnce(Error('offline')).mockResolvedValue({ uri: 'at://page', cid: 'ok' })
+  const { result } = renderHook(() => useMusicPublish({ agent, did } as AtprotoSession, fixture()))
+  await act(async () => { await expect(result.current.publish()).rejects.toThrow(/Retry/) })
+  const pending = localStorage.getItem(journal)
+  jest.mocked(readRecordByUri).mockRejectedValueOnce(Error('offline'))
+    .mockImplementationOnce(async uri => ({ uri, value: {} }))
+  for (let i = 0; i < 2; i++) {
+    await act(async () => { await expect(result.current.publish()).rejects.toThrow(/verify/) })
+    expect(result.current.retry).toBe(true)
+    expect(result.current.url).toBeUndefined()
+    expect(localStorage.getItem(journal)).toBe(pending)
+    expect(page).toHaveBeenCalledTimes(1)
+  }
+  await act(async () => { await result.current.publish() })
+  expect(visualizer).toHaveBeenCalledTimes(1)
+  expect(page.mock.calls[1]).toEqual(page.mock.calls[0])
+  expect(result.current.url).toContain('/page?')
+})
+
+test('leaving while checking the reserved version prevents the subsequent page write', async () => {
+  jest.spyOn(LuminframeVisualizerPublishAdapter.prototype, 'publishMusic')
+    .mockResolvedValue({ uri: 'at://visualizer', cid: 'v' })
+  const page = jest.spyOn(LuminframePagePublishAdapter.prototype, 'publishPage').mockRejectedValue(Error('offline'))
+  const { result, unmount } = renderHook(() => useMusicPublish({ agent, did } as AtprotoSession, fixture()))
+  await act(async () => { await expect(result.current.publish()).rejects.toThrow(/Retry/) })
+  let finish!: () => void
+  jest.mocked(readRecordByUri).mockImplementationOnce(uri => new Promise(resolve => {
+    finish = () => resolve({ uri, cid: 'v', value: {} })
+  }))
+  const retry = result.current.publish()
+  await waitFor(() => expect(finish).toBeDefined())
+  unmount()
+  finish()
+  await expect(retry).rejects.toThrow(/changed/)
+  expect(page).toHaveBeenCalledTimes(1)
 })

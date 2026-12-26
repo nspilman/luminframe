@@ -34,6 +34,15 @@ test('rejects unsupported versions, remote image fetches and invalid music setti
  expect(()=>readComposition({...c,music:{...c.music,trackId:'../private'}})).toThrow()
 })
 
+test('a document must supply valid listening settings even when a device control would clamp them', () => {
+  const c = document()
+  for (const invalid of [{ volume: -1 }, { sensitivity: .24 }, { hitSensitivity: 4.01 }, { hitSensitivity: undefined }]) {
+    expect(() => readComposition({ ...c, music: { ...c.music, ...invalid } })).toThrow(/supported/)
+  }
+  const music = { ...c.music, volume: 0, sensitivity: .25, hitSensitivity: 4 }
+  expect(readComposition({ ...c, music }).music).toEqual(music)
+})
+
 test('malformed typed parameters and gestures fail instead of silently losing authored behavior',()=>{
  const c=document()
  expect(()=>readComposition({...c,editor:{...c.editor,draft:{amount:{t:'num',v:NaN}}}})).toThrow()

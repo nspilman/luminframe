@@ -1,6 +1,8 @@
 import { createOnce } from '@/infrastructure/atproto/createOnce'
+import { readRecordVersion } from '@/infrastructure/atproto/recordVersion'
 import { Agent } from '@atproto/api'
 import {
+  PublicationChanged,
   PublishPort,
   PublishImageInput,
   PublishResult,
@@ -12,6 +14,12 @@ import {
   deriveGalleryTitle,
 } from './grainRecords'
 import { appendAttribution } from './blueskyAttribution'
+
+interface GrainProgress {
+  owner: string
+  photo?: PublishResult
+  gallery?: PublishResult
+}
 
 /**
  * Publishes an image to Grain (grain.social) on behalf of the signed-in user.
@@ -41,15 +49,37 @@ import { appendAttribution } from './blueskyAttribution'
  * the one length-bounded field, so the remaining validation is the PDS's own.
  */
 export class GrainPublishAdapter implements PublishPort {
-  // A receipt belongs to the exact captured input, never to a subsequent photo.
-  private readonly receipts = new WeakMap<PublishImageInput, { photo?: PublishResult; gallery?: PublishResult }>()
+  // Receipts live as long as the captured input, including across reauthentication.
+  private static readonly receipts = new WeakMap<PublishImageInput, GrainProgress>()
+
+  static progress(input: PublishImageInput) {
+    return this.receipts.get(input)
+  }
+
+  static restore(input: PublishImageInput, owner: string, progress: GrainProgress) {
+    const { id } = input.delivery
+    if (progress.owner !== owner ||
+        (progress.photo && progress.photo.uri !== `at://${owner}/social.grain.photo/${id}`) ||
+        (progress.gallery && (!progress.photo || progress.gallery.uri !== `at://${owner}/social.grain.gallery/${id}`)))
+      throw new PublicationChanged()
+    this.receipts.set(input, progress)
+  }
 
   constructor(private readonly agent: Agent) {}
 
   async publishImage(input: PublishImageInput, beforeWrite?: () => void): Promise<PublishResult> {
     const { createdAt, id } = input.delivery
-    const receipts = this.receipts.get(input) ?? {}
-    this.receipts.set(input, receipts)
+    const owner = this.agent.assertDid
+    const receipts = GrainPublishAdapter.receipts.get(input) ?? { owner }
+    if (receipts.owner !== owner) throw new PublicationChanged()
+    GrainPublishAdapter.receipts.set(input, receipts)
+
+    // Only earlier writes need a fresh check. Never recreate a deleted parent
+    // or attach a gallery item to a different version on retry.
+    if (receipts.photo && !(await readRecordVersion(receipts.photo, 'social.grain.photo')))
+      throw new PublicationChanged()
+    if (receipts.gallery && !(await readRecordVersion(receipts.gallery, 'social.grain.gallery')))
+      throw new PublicationChanged()
 
     if (!receipts.photo) {
       beforeWrite?.()

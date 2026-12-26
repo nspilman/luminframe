@@ -8,7 +8,7 @@ import { Switch } from './ui/switch'
 import { Spinner } from './ui/spinner'
 import { ModalPortal } from './ui/modal-portal'
 import { publishTextError } from '@/lib/photoPublication'
-import { PublishPhase, PublishOutcome, PublishTarget, ShareTarget } from '@/hooks/usePublish'
+import { PublishInput, PublishPhase, PublishOutcome, PublishTarget, ShareTarget } from '@/hooks/usePublish'
 
 interface PublishDialogProps {
   session?: import('@/hooks/useAtprotoSession').AtprotoSession
@@ -20,7 +20,9 @@ interface PublishDialogProps {
   outcomes: PublishOutcome[]
   error: string | null
   onRetryFailed?: () => void
-  onPublish: (input: { alt: string; caption: string; shareTo: ShareTarget[] }) => void
+  onRestart?: () => void
+  retryInput?: PublishInput
+  onPublish: (input: PublishInput) => void
 }
 
 /** The opt-in cross-post destinations, in display order. */
@@ -63,6 +65,7 @@ const STATUS_STYLE: Record<PublishOutcome['status'], { icon: JSX.Element; text: 
   active: { icon: <Spinner size="sm" className="text-violet-300" />, text: 'text-zinc-200' },
   ok: { icon: <Check className="h-4 w-4 text-emerald-400" />, text: 'text-zinc-300' },
   failed: { icon: <AlertCircle className="h-4 w-4 text-red-400" />, text: 'text-red-400' },
+  changed: { icon: <AlertCircle className="h-4 w-4" />, text: 'text-amber-300' },
 }
 
 function OutcomeRow({ outcome }: { outcome: PublishOutcome }) {
@@ -72,7 +75,9 @@ function OutcomeRow({ outcome }: { outcome: PublishOutcome }) {
     <div className="flex items-center justify-between gap-3 text-sm">
       <span className={`flex items-center gap-2 ${style.text}`}>
         {style.icon}
-        {copy[outcome.status]}
+        {outcome.status === 'changed'
+          ? 'Grain sharing stopped. The original photo or gallery was changed or removed.'
+          : copy[outcome.status]}
       </span>
       {outcome.status === 'ok' && outcome.url && (
         <a
@@ -113,12 +118,14 @@ function PublishForm({
   error,
   onPublish,
   onRetryFailed,
+  onRestart,
+  retryInput,
 }: PublishDialogProps) {
-  const [alt, setAlt] = useState('')
-  const [caption, setCaption] = useState('')
+  const [alt, setAlt] = useState(retryInput?.alt ?? '')
+  const [caption, setCaption] = useState(retryInput?.caption ?? '')
   const [shares, setShares] = useState<Record<ShareTarget, boolean>>({
-    bluesky: false,
-    grain: false,
+    bluesky: retryInput?.shareTo.includes('bluesky') ?? false,
+    grain: retryInput?.shareTo.includes('grain') ?? false,
   })
 
   const publishing = phase === 'publishing'
@@ -183,7 +190,7 @@ function PublishForm({
           {error && !textError && <p role="alert" className="my-2 text-sm text-red-400">{error}</p>}
           {!isSignedIn ? (
             <div className="space-y-4">
-              <p className="text-sm text-zinc-400">Sign in to publish your image publicly.</p>
+              <p className="text-sm text-zinc-400">{succeeded ? 'Sign in with the original account to finish sharing.' : 'Sign in to publish your image publicly.'}</p>
               <Button variant="secondary" className="w-full" onClick={onClose}>
                 Close
               </Button>
@@ -202,6 +209,12 @@ function PublishForm({
               )}
               {succeeded && onRetryFailed && outcomes.some(o => o.status === 'failed') && (
                 <Button className="w-full" onClick={onRetryFailed}>Retry failed shares</Button>
+              )}
+              {succeeded && onRestart && !onRetryFailed && session?.did && (
+                <Button className="w-full" onClick={() => session.signIn(session.did!)}>Sign in again</Button>
+              )}
+              {succeeded && onRestart && (
+                <Button variant="secondary" className="w-full" onClick={onRestart}>Start a new publication</Button>
               )}
               <Button className="w-full" variant="secondary" onClick={onClose} disabled={publishing}>
                 {succeeded ? 'Done' : 'Working…'}

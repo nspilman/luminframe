@@ -1,5 +1,8 @@
+import { LISTENING_DEFAULTS } from '@/domain/audio/ListeningSettings'
 import { readComposition, COMPOSITION_TYPE } from '@/domain/composition/Composition'
 import { fetchRecordByUri } from './repoRecords'
+import { LUMINFRAME_VISUALIZER_COLLECTION } from '@/infrastructure/adapters/luminframeVisualizerRecords'
+import { readRecordVersion } from './recordVersion'
 import { getBlobUrl, parseAtUri, resolveIdentity } from './luminframeFeed'
 import { SAMPLE_IMAGE_URL } from '@/lib/sampleImage'
 import { urlToFile } from '@/lib/urlToFile'
@@ -11,13 +14,8 @@ export async function readVisualizer(uri: string | null) {
   const page = (await fetchRecordByUri(uri))?.value as
     | { name?: string; visualizer?: { uri?: string; cid?: string } }
     | undefined
-  const ref = page?.visualizer
-  const parsed = typeof ref?.uri === 'string' ? parseAtUri(ref.uri) : null
-  if (!ref?.uri || !parsed || parsed.collection !== 'com.luminframe.visualizer')
-    throw Error('The page could not be opened.')
-  const record = await fetchRecordByUri(ref.uri)
-  if (!record || (ref.cid && ref.cid !== record.cid))
-    throw Error('This version of the visualizer is unavailable.')
+  const record = await readRecordVersion(page?.visualizer, LUMINFRAME_VISUALIZER_COLLECTION)
+  if (!record) throw Error('This version of the visualizer is unavailable.')
   const value = record.value as Record<string, unknown>
   const settings = JSON.parse(String(value.settings ?? '{}'))
   const palette = JSON.parse(String(value.palette))
@@ -30,9 +28,9 @@ export async function readVisualizer(uri: string | null) {
     updatedAt: new Date(0).toISOString(),
     editor: palette,
     music: {
-      volume: settings.volume ?? 0.65,
-      sensitivity: settings.sensitivity ?? 1,
-      hitSensitivity: settings.hitSensitivity ?? 1,
+      volume: settings.volume ?? LISTENING_DEFAULTS.volume,
+      sensitivity: settings.sensitivity ?? LISTENING_DEFAULTS.sensitivity,
+      hitSensitivity: settings.hitSensitivity ?? LISTENING_DEFAULTS.hitSensitivity,
       reducedMotion: settings.reducedMotion === true,
       trackId: value.trackId,
       title: value.title,
@@ -42,9 +40,9 @@ export async function readVisualizer(uri: string | null) {
   let url = SAMPLE_IMAGE_URL
   if (value.source) {
     const cid = (value.source as { ref?: { $link?: string } }).ref?.$link
-    const { pds } = await resolveIdentity(parsed.did)
+    const { pds } = await resolveIdentity(record.did)
     if (!pds || typeof cid !== 'string') throw Error('The published source photo is unavailable.')
-    url = getBlobUrl(pds, parsed.did, cid)
+    url = getBlobUrl(pds, record.did, cid)
   }
   const file = await urlToFile(url, 'visualizer')
   if (!file) throw Error('Could not load the photo. Try again.')
