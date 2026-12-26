@@ -133,6 +133,7 @@ export async function serializeSession(state: EditorSessionState): Promise<Seria
     [...imageMap.values()].map(async (img) => ({
       id: img.id,
       url: await toDataUrl(img.data.url),
+      ...(img.data.credit && { credit: img.data.credit }),
     }))
   )
 
@@ -165,7 +166,7 @@ export async function deserializeSession(
   const imagesById = new Map<string, Image>()
   await Promise.all(
     s.images.map(async (si) => {
-      imagesById.set(si.id, await Image.fromUrl(si.url))
+      imagesById.set(si.id, await Image.fromUrl(si.url, si.credit))
     })
   )
 

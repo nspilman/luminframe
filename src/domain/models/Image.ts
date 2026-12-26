@@ -1,3 +1,4 @@
+import type { ImageCredit } from './ImageCredit'
 import { Dimensions } from '../value-objects/Dimensions';
 
 /**
@@ -6,6 +7,7 @@ import { Dimensions } from '../value-objects/Dimensions';
 export interface ImageData {
   readonly url: string;
   readonly blob?: Blob;
+  readonly credit?: ImageCredit;
 }
 
 /**
@@ -50,8 +52,8 @@ export class Image {
     }
   }
 
-  static fromUrl(url: string): Promise<Image> {
-    return Image.load({ url });
+  static fromUrl(url: string, credit?: ImageCredit): Promise<Image> {
+    return Image.load({ url, credit });
   }
 
   private static async load(data: ImageData): Promise<Image> {

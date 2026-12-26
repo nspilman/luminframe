@@ -1,9 +1,11 @@
 import { type ListeningPreferences, validPreference } from '../audio/ListeningSettings'
+import { validImageCredit } from '../models/ImageCredit'
 import { isTrackId } from '../audio/TrackId'
 import { isValidSoundRouting } from '@/domain/audio/SoundBinding'
 import { sessionEffectKeys, type SerializedSession } from './SerializedSession'
 
 export const COMPOSITION_TYPE = 'com.luminframe.composition'
+export const MAX_COMPOSITION_EFFECTS = 100
 export const MAX_COMPOSITION_BYTES = 32 * 1024 * 1024
 
 export class ProjectConflict extends Error {
@@ -70,7 +72,7 @@ export function readComposition(value: unknown): Composition {
     !Array.isArray(e.images) ||
     e.images.length > 100 ||
     !Array.isArray(e.effects) ||
-    e.effects.length > 100 ||
+    e.effects.length > MAX_COMPOSITION_EFFECTS ||
     !e.draft ||
     typeof e.draft !== 'object' ||
     (musicOnly && (e.images.length !== 0 || e.sourceId !== '')) ||
@@ -102,6 +104,7 @@ export function readComposition(value: unknown): Composition {
       typeof image.id !== 'string' ||
       !image.id.trim() ||
       ids.has(image.id) ||
+      (image.credit !== undefined && !validImageCredit(image.credit)) ||
       typeof image.url !== 'string' ||
       !/^data:image\/(png|jpeg|webp|gif|avif);base64,/.test(image.url)
     )
