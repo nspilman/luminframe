@@ -244,6 +244,12 @@ export function parseEffectRecord(value: unknown): ParseResult {
     }
   }
 
+  const opacityPercent = value.opacityPercent
+  if (opacityPercent !== undefined && (!Number.isInteger(opacityPercent) ||
+      typeof opacityPercent !== 'number' || opacityPercent < 0 || opacityPercent > 100)) {
+    errors.push('opacityPercent must be a whole number from 0 to 100')
+  }
+
   const animatedBy = value.animatedBy
   if (animatedBy !== undefined) {
     const gate = params.find((p) => p.name === animatedBy)
@@ -263,6 +269,7 @@ export function parseEffectRecord(value: unknown): ParseResult {
       env: env as number,
       params,
       body: body as string,
+      ...(typeof opacityPercent === 'number' ? { opacityPercent } : {}),
       ...(typeof animatedBy === 'string' ? { animatedBy } : {}),
     },
   }
@@ -296,6 +303,7 @@ export function buildEffectRecord(def: EffectDefinition, createdAt: string): Eff
     env: def.env,
     params: JSON.stringify(def.params),
     body: def.body,
+    ...(def.opacityPercent !== undefined ? { opacityPercent: def.opacityPercent } : {}),
     ...(def.animatedBy ? { animatedBy: def.animatedBy } : {}),
     createdAt,
   }

@@ -1,5 +1,6 @@
 import { EFFECT_COLLECTION, LUMINFRAME_DID } from '../../effects-contract/constants'
-import { registeredShaders } from '../../types/shader'
+import { registeredShaders, type ShaderType } from '../../types/shader'
+import { originalKey, versionedAliases } from './revisionKeys'
 
 /**
  * The record key an official effect lives under: its camelCase registry key
@@ -15,9 +16,15 @@ export function slugForEffectKey(key: string): string {
 
 // Match the full URI so a namesake in another collection or repository
 // never inherits the official control semantics.
-const byUri = new Map(registeredShaders.map(key => [
+const aliases = [...registeredShaders, ...versionedAliases.map(key => key + 'V2')]
+const byUri = new Map(aliases.map(key => [
   `at://${LUMINFRAME_DID}/${EFFECT_COLLECTION}/${slugForEffectKey(key)}`, key,
 ]))
-export function officialType(uri: string) {
+export function officialRecipeKey(uri: string) {
   return byUri.get(uri)
+}
+
+export function officialType(uri: string): ShaderType | undefined {
+  const key = officialRecipeKey(uri)
+  return key ? originalKey(key) as ShaderType : undefined
 }

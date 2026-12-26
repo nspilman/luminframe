@@ -1,5 +1,5 @@
 import { registeredShaders, ShaderType } from '@/types/shader'
-import { effectFamilies, effectBlurbs, categoryOf, familiesOf, familyOf, isEffectCategory } from './catalog'
+import { effectFamilies, categoryOf, familiesOf, familyOf, isEffectCategory } from './catalog'
 
 // The catalog is the navigation's contract: if these break, an effect has
 // fallen out of the picker or gained a phantom entry. They're the safety net
@@ -17,11 +17,6 @@ describe('effect catalog', () => {
     const registered = new Set<string>(registeredShaders)
     const strays = familyEffects.filter((type) => !registered.has(type))
     expect(strays).toEqual([])
-  })
-
-  it('gives every registered shader a blurb', () => {
-    const missing = registeredShaders.filter((type) => !effectBlurbs[type]?.trim())
-    expect(missing).toEqual([])
   })
 
   it('resolves a family for every registered shader', () => {

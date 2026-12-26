@@ -6,31 +6,32 @@ import { buildCustomEffectEntries } from '@/hooks/useCustomEffects'
 import { readRecipe } from './hydrateRecipe'
 import { familyOf } from './catalog'
 import { effectDefinitionJson } from './effectKeys'
-import { revisedEntries } from './revisions'
-import { reviewed, pickerKey, originalKey } from './revisionKeys'
+import { revisionSources, reviewed } from '../../../scripts/revisionSources'
+import { originalKey, versionedAliases } from './revisionKeys'
 import { slugForEffectKey } from './toEffectDefinition'
 import { serializeRecipe } from './serializeRecipe'
 import { stillEffect } from './testEffects'
-import type { RawEffectRecord } from '@/infrastructure/atproto/effectRecords'
 
 jest.mock('./compileCheck', () => ({ checkEffectCompiles: () => ({ status: 'unavailable' }) }))
-declare const __EFFECT_REVISIONS__: RawEffectRecord[]
-const revisions = Object.fromEntries(revisedEntries().map(entry => [entry.key, entry.effect]))
+const records = revisionSources('2026-12-25T00:00:00.000Z').map(({ target, value }) => ({
+  uri: `at://${LUMINFRAME_DID}/com.luminframe.effect/${target}`, value,
+}))
+const revisions = Object.fromEntries(rekeyOfficialEntries(buildCustomEffectEntries(records).entries)
+  .map(entry => [entry.key, entry.effect]))
 
 it('retains both recipe identities and preserves the compatibility contract for every revised effect', () => {
-  expect(Object.keys(revisions)).toHaveLength(Object.keys(reviewed).length)
+  expect(Object.keys(revisions)).toEqual(versionedAliases.map(key => key + 'V2'))
   for (const [base, cid] of Object.entries(reviewed)) {
     const key = base + 'V2'
     const uri = `at://${LUMINFRAME_DID}/com.luminframe.effect/${slugForEffectKey(base)}`
-    const record = __EFFECT_REVISIONS__.find(r => r.uri === key)!
+    const record = records.find(r => r.uri === uri + '-v2')!
     const [raw] = buildCustomEffectEntries([{ ...record, uri, cid }]).entries
     const [old] = rekeyOfficialEntries([raw])
     const registry = { ...revisions, [base]: old.effect }
     expect(effectDefinitionJson(old.effect)).toBe(effectDefinitionJson(raw.effect))
-    expect(pickerKey(base, registry)).toEqual(key)
+    expect(registry[key].officialKey).toBe(base)
     expect(originalKey(key)).toEqual(base)
     expect(familyOf(key)).toEqual(familyOf(base))
-    expect(rekeyOfficialEntries([{ ...raw, cid: 'future' }])[0].effect.preferredKey).toBeUndefined()
     const other = { ...raw, key: uri.replace(LUMINFRAME_DID, 'did:plc:other') }
     expect(rekeyOfficialEntries([other])[0]).toBe(other)
     const labels = [...controlInputs(registry[key]).values()].map(c => c.label)

@@ -2,6 +2,7 @@
   "slug": "vignette-v2",
   "name": "Vignette",
   "description": "Darken toward the edges",
+  "opacityPercent": 50,
   "params": [
     {
       "type": "range",

@@ -91,6 +91,7 @@ export interface EffectDefinition {
   params: EffectParamDef[]
   body: string
   /** Name of the range param that gates motion (0 ⇒ still); see the env contract. */
+  opacityPercent?: number
   animatedBy?: string
 }
 
@@ -102,6 +103,7 @@ export interface EffectRecordWire {
   /** JSON-encoded EffectParamDef[] — see module comment. */
   params: string
   body: string
+  opacityPercent?: number
   animatedBy?: string
   createdAt: string
 }

@@ -1,4 +1,3 @@
-import { revisionSources } from './scripts/revisionSources'
 import { defineConfig, loadEnv, Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import glsl from 'vite-plugin-glsl';
@@ -57,7 +56,7 @@ export default defineConfig(({ mode, command }) => {
   return {
     // plyr allows localhost but not 127.0.0.1; OAuth requires the latter.
     // Only development uses this fixed upstream. Production talks to plyr directly.
-    define: { __EFFECT_REVISIONS__: JSON.stringify(revisionSources()), __PLYR_API_BASE__: JSON.stringify(command === 'serve' ? '/api/plyr' : 'https://api.plyr.fm') },
+    define: { __PLYR_API_BASE__: JSON.stringify(command === 'serve' ? '/api/plyr' : 'https://api.plyr.fm') },
     server: { proxy: { '/api/plyr': { target: 'https://api.plyr.fm', changeOrigin: true, rewrite: (url: string) => url.replace(/^\/api\/plyr/, '') } } },
     plugins: [react(), glsl(), clientMetadataPlugin(env.VITE_PUBLIC_URL)],
     resolve: {

@@ -468,16 +468,9 @@ produced this document is the pattern at scale: read widely, verify each claim, 
 
 ### 24. The Recipes — Adding to the Library
 
-*Adding an effect:*
-1. Create `src/lib/shaders/effects/<name>.ts` using the builder (§8).
-2. Register it in `shaderLibrary` ([src/lib/shaders/index.ts](src/lib/shaders/index.ts)).
-3. Add its key to `registeredShaders` ([src/types/shader.ts](src/types/shader.ts)).
-4. Place it in a family and give it a blurb in
-   [catalog.ts](src/lib/shaders/catalog.ts). **The keystone test enforces this step** —
-   an effect not placed in exactly one family fails `catalog.test.ts`.
-5. Add a fallback glyph in `shaderIcons`
-   ([effect-picker.tsx](src/components/effect-picker.tsx)); the live per-effect
-   thumbnail replaces it once rendered.
+**Adding an effect**
+
+Publish a `com.luminframe.effect` record and add its URI to the account's featured collection. See [publishing and featuring effects](README.md#publishing-and-featuring-effects). Existing short keys preserve recipe compatibility. New effects use full AT-URIs.
 
 *Adding a parameter type:*
 1. Add a member to the `ShaderInputDefinition` union

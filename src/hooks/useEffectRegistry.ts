@@ -1,4 +1,3 @@
-import { revisedEntries } from '@/lib/shaders/revisions'
 import { useEffect, useMemo, useSyncExternalStore } from 'react'
 import { ApplicationContext } from '@/application/ApplicationContext'
 import { EffectRegistry } from '@/types/shader'
@@ -61,7 +60,11 @@ export function useEffectRegistry(did: string | null): EffectRegistryState {
   const { entries: local, ready: localReady } = useLocalEffects()
   const drafts = useDraftEffects()
 
-  const custom = useMemo(() => [...local, ...drafts, ...published], [local, drafts, published])
+  // Development files still resolve in saved local projects. Only show
+  // them alongside an author's drafts when explicitly previewing sources.
+  const showLocal = new URLSearchParams(window.location.search).get('localEffects') === '1'
+  const custom = useMemo(() => showLocal ? [...local, ...drafts, ...published] : [...drafts, ...published],
+    [showLocal, local, drafts, published])
   const foreign = useForeignEffects()
   const network = useNetworkEffects()
   const official = useOfficialEffects()
@@ -81,9 +84,9 @@ export function useEffectRegistry(did: string | null): EffectRegistryState {
   const catalog = useMemo(
     () =>
       Object.fromEntries(
-        [...official.entries, ...followedEntries, ...foreign, ...network.entries, ...custom, ...revisedEntries()].map((e) => [e.key, e.effect])
+        [...official.archive, ...official.entries, ...followedEntries, ...foreign, ...network.entries, ...local, ...drafts, ...published].map((e) => [e.key, e.effect])
       ),
-    [custom, foreign, network.entries, official.entries, followedEntries]
+    [local, drafts, published, foreign, network.entries, official.archive, official.entries, followedEntries]
   )
 
   const context = ApplicationContext.getInstance()

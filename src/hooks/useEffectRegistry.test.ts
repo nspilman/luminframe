@@ -2,12 +2,13 @@ import { act, renderHook } from '@testing-library/react'
 import { ApplicationContext } from '@/application/ApplicationContext'
 import { animatedEffect, stillEffect } from '@/lib/shaders/testEffects'
 import { useEffectRegistry } from './useEffectRegistry'
+import { useLocalEffects } from './useLocalEffects'
 import { useDraftEffects } from './useDraftEffects'
 import type { CustomEffectEntry } from './useCustomEffects'
 
 jest.mock('@/lib/shaders/compileCheck', () => ({ checkEffectCompiles: () => ({ status: 'unavailable' }) }))
-jest.mock('./useLocalEffects', () => ({ useLocalEffects: () => ({ entries: [], ready: true }) }))
-jest.mock('./useOfficialEffects', () => ({ useOfficialEffects: () => ({ status: 'loaded', entries: [] }) }))
+jest.mock('./useLocalEffects', () => ({ useLocalEffects: jest.fn(() => ({ entries: [], ready: true })) }))
+jest.mock('./useOfficialEffects', () => ({ useOfficialEffects: () => ({ status: 'loaded', entries: [], archive: [] }) }))
 jest.mock('./useDraftEffects', () => ({ useDraftEffects: jest.fn() }))
 
 it('lets an edited shader and its previous layer coexist until release', () => {
@@ -25,4 +26,22 @@ it('lets an edited shader and its previous layer coexist until release', () => {
   expect(result.current.registry[latest.key]).toBe(animatedEffect)
   act(() => context.retainEffects([]))
   expect(result.current.registry[old.key]).toBeUndefined()
+})
+
+it('keeps authoring files out of default searches while resolving local project keys', () => {
+  const local = { key: 'local://one', effect: stillEffect } as CustomEffectEntry
+  jest.mocked(useLocalEffects).mockReturnValue({ entries: [local], ready: true })
+  jest.mocked(useDraftEffects).mockReturnValue([])
+  const { result, rerender } = renderHook(() => useEffectRegistry(null))
+  expect(result.current.custom).toEqual([])
+  expect(result.current.registry[local.key]).toBe(stillEffect)
+  const before = window.location.href
+  try {
+    window.history.replaceState(null, '', '?localEffects=1')
+    rerender()
+    expect(result.current.custom).toEqual([local])
+  } finally {
+    window.history.replaceState(null, '', before)
+    jest.mocked(useLocalEffects).mockReturnValue({ entries: [], ready: true })
+  }
 })

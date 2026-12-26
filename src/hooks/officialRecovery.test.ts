@@ -26,6 +26,7 @@ it('keeps the last good library through network failure and incomplete validatio
     .mockResolvedValueOnce(collection([cached.uri]))
     .mockResolvedValueOnce(response({ records: [{ ...cached, value: {} }] }))
     .mockResolvedValueOnce(collection([]))
+    .mockResolvedValueOnce(response({ records: [cached] }))
   global.fetch = fetch
   const { result } = renderHook(() => useOfficialEffects())
   await act(async () => {})
@@ -41,5 +42,5 @@ it('keeps the last good library through network failure and incomplete validatio
   await act(async () => refreshOfficialEffects())
   await waitFor(() => expect(result.current.status).toBe('loaded'))
   expect(result.current.entries).toEqual([])
-  expect(localStorage.getItem(OFFICIAL_SNAPSHOT_KEY)).toBe(JSON.stringify({ records: [] }))
+  expect(localStorage.getItem(OFFICIAL_SNAPSHOT_KEY)).toBe(JSON.stringify({ records: [], archive: [cached] }))
 })

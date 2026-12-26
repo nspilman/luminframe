@@ -1,3 +1,4 @@
+import { officialRecipeKey } from '@/lib/shaders/toEffectDefinition'
 import { COLLECTION_NSID, CollectionDef, EFFECT_COLLECTION, FEATURED_COLLECTION_URI, LUMINFRAME_DID, parseCollectionRecord } from '@/effects-contract'
 import { fetchCollectionRecords, readRecordByUri, RawRecord } from './repoRecords'
 import { scanNetwork, mapWithConcurrency, parseAtUri } from './publicNetwork'
@@ -40,8 +41,16 @@ export async function fetchCollectionByUri(uri: string): Promise<FetchedCollecti
  * distinct author). Missing entries must not silently shrink the library.
  */
 export async function resolveCollectionEffects(def: CollectionDef): Promise<RawEffectRecord[]> {
+  return selectRecords(def, await loadAuthors(def))
+}
+
+async function loadAuthors(def: CollectionDef, includeOwner = false) {
   const dids = [...new Set(def.effectUris.map((uri) => parseAtUri(uri)?.did).filter((d): d is string => !!d))]
-  const records = await mapWithConcurrency(dids, 8, fetchRepoEffectRecords)
+  if (includeOwner && !dids.includes(LUMINFRAME_DID)) dids.push(LUMINFRAME_DID)
+  return mapWithConcurrency(dids, 8, fetchRepoEffectRecords)
+}
+
+function selectRecords(def: CollectionDef, records: RawEffectRecord[]) {
   const byUri = new Map(records.map((r) => [r.uri, r]))
   return def.effectUris.map((uri) => {
     const record = byUri.get(uri)
@@ -50,15 +59,21 @@ export async function resolveCollectionEffects(def: CollectionDef): Promise<RawE
   })
 }
 
-/**
- * The default library: what the featured collection points at. No collection
- * record yet falls back to the repo dump —
- * luminframe.com's own effects — so the library survives the cutover in
- * either order.
- */
-export async function fetchFeaturedEffectRecords(): Promise<RawEffectRecord[]> {
+export interface OfficialLibrary {
+  records: RawEffectRecord[]
+  archive: RawEffectRecord[]
+}
+
+/** Only featured records are offered for new layers. Keep the other released
+ * short keys from the same repo read for existing projects and recipes. */
+export async function fetchOfficialLibrary(): Promise<OfficialLibrary> {
   const collection = await fetchCollectionByUri(FEATURED_COLLECTION_URI)
-  return collection ? resolveCollectionEffects(collection.def) : fetchRepoEffectRecords(LUMINFRAME_DID)
+  if (!collection) return { records: await fetchRepoEffectRecords(LUMINFRAME_DID), archive: [] }
+  const all = await loadAuthors(collection.def, true)
+  const records = selectRecords(collection.def, all)
+  const featured = new Set(collection.def.effectUris)
+  const archive = all.filter(r => !featured.has(r.uri) && officialRecipeKey(r.uri))
+  return { records, archive }
 }
 
 /**

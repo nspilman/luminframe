@@ -41,9 +41,9 @@ depend on the same rule. They are also a guide to where a change belongs.
 
 The editor, music connections and layer summaries share the names in `controlPresentation`. A range can display degrees while recipes and audio peaks retain their original units. The host owns `opacity` (Overall Strength). Authors can check for conflicting names in the creator or the publishing script. Existing records with ambiguous labels get distinct names at display time.
 
-The featured collection controls the picker. When the curator's record matches a reviewed CID in `revisionKeys`, new layers use a separate key such as `gaussianBlurV2`. The original key continues to resolve its original record, including the settings and sound targets on old layers. Search, recents, thumbnails and the gallery use this same family identity. A failed shader compilation leaves the original available.
+The featured collection in the `luminframe.com` repository controls picker membership. The editor resolves its records once per author and keeps unlisted official short keys for existing recipes. Recents follow the current featured version. Explicit follows and old projects keep their exact keys. A new effect uses its full AT-URI unless a historical recipe alias exists. Other authors retain their own URIs even with a matching slug.
 
-The Vite and Jest configurations read the same allowlisted revision sources from `effects/`. Revised definitions ship with this client so they can replay even after the featured list changes. Keep released keys, sources and defaults stable. Create a new version for future changes to rendering or parameters. The versioned slugs in `effect.json` also keep the CLI from overwriting the original public records. Older clients need an update to read recipes that use the new keys.
+Production ships no effect definitions. The `effects/` directory supplies development previews, tests and publishing inputs. Each effect can specify an initial `opacityPercent` from 0 to 100. Omission means full strength. Keep released records stable and publish changes at new slugs. See the [migration sequence](../README.md#moving-the-14-previously-bundled-revisions).
 
 Run `tests/browser/effect-controls.html` through Vite to check the WebGL output and motion gates.
 

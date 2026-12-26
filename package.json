@@ -11,6 +11,8 @@
     "test:watch": "jest --watch",
     "test:coverage": "jest --coverage",
     "publish:effect": "tsx scripts/publish-effect.ts",
+    "effects:migrate": "node --import tsx scripts/migrate-effects.ts",
+    "effects:feature": "node --import tsx scripts/publish-collection.ts",
     "publish:lexicons": "node scripts/publish-lexicon.mjs",
     "test:browser": "npm run build && playwright test"
   },

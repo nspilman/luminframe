@@ -1,23 +1,8 @@
 import { originalKey } from './revisionKeys'
 import { ShaderType } from '@/types/shader'
 
-/**
- * The curated taxonomy of effects — what family each belongs to and a one-line
- * plain-speech blurb for each. This is the single source of truth the UI reads
- * to group and describe effects, and the repository reads instead of inferring
- * categories from string heuristics.
- *
- * It's stated, not guessed: an effect's family and the words that describe it
- * are editorial decisions about how the library should *read* to a person, which
- * no amount of inspecting the shader source can recover. Grouping by what an
- * effect *does* to an image lets the eye learn the territory once and navigate
- * by family thereafter, instead of re-scanning sixteen strangers every visit.
- *
- * The keystone test (catalog.test.ts) pins the invariant that every registered
- * shader belongs to exactly one family — so an effect can never be added to the
- * library and silently fall out of the navigation.
- */
-
+// Navigation metadata for existing recipe keys. The account controls
+// membership, names, descriptions and ordering within each family.
 export type EffectCategory =
   | 'tone'
   | 'color'
@@ -34,15 +19,11 @@ export interface EffectFamily {
   id: EffectCategory
   /** The section heading the user reads. */
   label: string
-  /** Effects in this family, in the order they should appear. */
+  /** Recipe aliases that share this family. */
   effects: ShaderType[]
 }
 
-/**
- * Families in display order, each effect in display order within it. The order
- * here *is* the order of the picker — curated, not alphabetical, so kindred
- * effects sit together and the strongest/most-reached-for lead each family.
- */
+/** Display groups for known recipe identities. */
 export const effectFamilies: EffectFamily[] = [
   {
     // The everyday hand tools lead: exposure first, because brightening a
@@ -114,55 +95,6 @@ export const effectFamilies: EffectFamily[] = [
   },
 ]
 
-/**
- * One-line "what it does / when to reach for it" per effect, in the user's
- * words. Kept short enough to sit under a thumbnail without crowding it.
- */
-export const effectBlurbs: Record<ShaderType, string> = {
-  exposure: 'Set the exposure and contrast',
-  blackAndWhite: 'Drain to grayscale',
-  luminanceQuantize: 'Flatten to tone bands',
-  lightThresholdSwap: 'Split light from dark',
-  temperature: 'Warm or cool the light',
-  colorTint: 'Wash in one hue',
-  hueRotate: 'Spin every hue around the wheel',
-  hueSwap: "Borrow another image's hues",
-  colorQuantize: 'Reduce to a few colors',
-  vibrance: 'Boost the muted colors',
-  sepia: 'Age to warm brown tones',
-  duotone: 'Map tones to two colors',
-  splitTone: 'Warm the lights, cool the darks',
-  bloom: 'Bloom the highlights into glow',
-  lightLeak: 'Leak warm light across it',
-  godRays: 'Cast light rays from a point',
-  chromaticAberration: 'Fringe color toward the edges',
-  lensDistortion: 'Bend through a curved lens',
-  swirl: 'Twist around the center',
-  tiltShift: 'Keep a sharp band, blur the rest',
-  halftone: 'Break into printer dots',
-  dither: 'Dither to two tones',
-  crt: 'Old CRT scanlines and curve',
-  crossHatch: 'Sketch with pencil hatching',
-  liquify: 'Melt with flowing noise',
-  crystallize: 'Shatter into glass cells',
-  displacement: 'Warp through a second image',
-  echo: 'Trail and tunnel over time',
-  gaussianBlur: 'Soften with blur',
-  dream: 'Blur and brighten to a glow',
-  vignette: 'Darken toward the edges',
-  wave: 'Ripple the pixels',
-  kaleidoscope: 'Mirror into petals',
-  pixelate: 'Coarsen into blocks',
-  rgbSplit: 'Offset the color channels',
-  neonGlow: 'Light up the bright areas',
-  glitch: 'Tear with digital noise',
-  outline: 'Trace the edges',
-  textOverlay: 'Lay typed words on the picture',
-  filmGrain: 'Add analog film grain',
-  sharpen: 'Bring out fine detail',
-  blend: 'Mix in a second image',
-}
-
 const categoryByType: Record<ShaderType, EffectCategory> = Object.fromEntries(
   effectFamilies.flatMap((family) => family.effects.map((type) => [type, family.id]))
 ) as Record<ShaderType, EffectCategory>
@@ -205,9 +137,4 @@ export function familiesOf(effectKeys: readonly string[]): Set<EffectCategory> {
     if (family) families.add(family)
   }
   return families
-}
-
-/** The plain-speech blurb for an effect. */
-export function blurbOf(type: ShaderType): string {
-  return effectBlurbs[type]
 }

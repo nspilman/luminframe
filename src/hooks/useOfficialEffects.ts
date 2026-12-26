@@ -1,8 +1,6 @@
-import { reviewed } from '@/lib/shaders/revisionKeys'
-import { revisedEntries } from '@/lib/shaders/revisions'
 import { useEffect, useMemo, useSyncExternalStore } from 'react'
-import { fetchFeaturedEffectRecords, RawEffectRecord } from '@/infrastructure/atproto/effectRecords'
-import { officialType } from '@/lib/shaders/toEffectDefinition'
+import { fetchOfficialLibrary, type OfficialLibrary } from '@/infrastructure/atproto/effectRecords'
+import { officialRecipeKey } from '@/lib/shaders/toEffectDefinition'
 import { buildCustomEffectEntries, CustomEffectEntry } from './useCustomEffects'
 
 /**
@@ -37,6 +35,7 @@ export interface OfficialEffectsState {
   status: 'idle' | 'snapshot' | 'loaded' | 'failed'
   refreshFailed?: boolean
   entries: CustomEffectEntry[]
+  archive: CustomEffectEntry[]
 }
 
 /**
@@ -47,28 +46,36 @@ export interface OfficialEffectsState {
  */
 export function rekeyOfficialEntries(entries: CustomEffectEntry[]): CustomEffectEntry[] {
   return entries.map((entry) => {
-    const short = officialType(entry.key)
+    const short = officialRecipeKey(entry.key)
     if (!short) return entry
-    const preferredKey = Object.hasOwn(reviewed, short) && reviewed[short as keyof typeof reviewed] === entry.cid
-      ? short + 'V2' : undefined
-    return { ...entry, key: short, effect: { ...entry.effect, officialKey: short, preferredKey } }
+    return { ...entry, key: short }
   })
 }
 
-function readSnapshot(): RawEffectRecord[] | null {
+function compileLibrary(library: OfficialLibrary) {
+  const { entries } = buildCustomEffectEntries(library.records)
+  const { entries: archive } = buildCustomEffectEntries(library.archive)
+  return { entries: rekeyOfficialEntries(entries), archive: rekeyOfficialEntries(archive) }
+}
+
+function readSnapshot(): (Pick<OfficialLibrary, 'records'> & Partial<Pick<OfficialLibrary, 'archive'>>) | null {
   try {
     const raw = localStorage.getItem(OFFICIAL_SNAPSHOT_KEY)
     if (!raw) return null
-    const parsed = JSON.parse(raw) as { records?: RawEffectRecord[] }
-    return Array.isArray(parsed.records) ? parsed.records : null
+    const parsed = JSON.parse(raw)
+    // Pre-migration snapshots contained only the old versions. Wait for
+    // the account before deciding whether versioned projects can open.
+    const valid = (records: unknown) => Array.isArray(records) && records.every(r => typeof r?.uri === 'string')
+    if (!valid(parsed.records) || (parsed.archive !== undefined && !valid(parsed.archive))) return null
+    return parsed
   } catch {
     return null
   }
 }
 
-function writeSnapshot(records: RawEffectRecord[]): void {
+function writeSnapshot(library: OfficialLibrary): void {
   try {
-    localStorage.setItem(OFFICIAL_SNAPSHOT_KEY, JSON.stringify({ records }))
+    localStorage.setItem(OFFICIAL_SNAPSHOT_KEY, JSON.stringify(library))
   } catch {
     // A full or unavailable localStorage costs the next visit a fetch, nothing more.
   }
@@ -85,44 +92,40 @@ function setState(next: OfficialEffectsState): void {
 
 function getState(): OfficialEffectsState {
   if (state === null) {
-    state = { status: 'idle', entries: [] }
+    state = { status: 'idle', entries: [], archive: [] }
     const snapshot = readSnapshot()
-    if (snapshot && snapshot.every((r) => typeof r?.uri === 'string')) {
-      const { entries } = buildCustomEffectEntries(snapshot)
-      if (entries.length || !snapshot.length) state = { status: 'snapshot', entries: rekeyOfficialEntries(entries) }
+    if (snapshot) {
+      const compiled = compileLibrary({ ...snapshot, archive: snapshot.archive ?? [] })
+      if (compiled.entries.length || !snapshot.records.length) {
+        state = { status: snapshot.archive ? 'snapshot' : 'idle', ...compiled }
+      }
     }
   }
   return state
 }
 
+function failedRefresh(fallback: OfficialEffectsState) {
+  fetchStarted = false
+  const cached = getState()
+  setState(cached.status === 'snapshot' || (cached.status === 'idle' && cached.entries.length > 0)
+    ? { ...cached, status: 'snapshot', refreshFailed: true }
+    : fallback)
+}
+
 export function refreshOfficialEffects(): void {
   if (fetchStarted) return
   fetchStarted = true
-  fetchFeaturedEffectRecords()
-    .then((records) => {
-      const { entries } = buildCustomEffectEntries(records)
-      if (entries.length !== records.length) {
-        // A first visit can still use valid definitions. Never replace a
-        // complete snapshot with a partially compiled set.
-        const cached = getState()
-        setState(cached.status === 'snapshot'
-          ? { ...cached, refreshFailed: true }
-          : { status: 'failed', entries: rekeyOfficialEntries(entries) })
-        fetchStarted = false
+  fetchOfficialLibrary()
+    .then(library => {
+      const compiled = compileLibrary(library)
+      if (compiled.entries.length !== library.records.length || compiled.archive.length !== library.archive.length) {
+        failedRefresh({ status: 'failed', ...compiled })
         return
       }
-      writeSnapshot(records)
-      setState({ status: 'loaded', entries: rekeyOfficialEntries(entries) })
+      writeSnapshot(library)
+      setState({ status: 'loaded', ...compiled })
     })
-    .catch(() => {
-      // Offline or canon unreachable: the snapshot (already showing) is the
-      // working library. 'failed' is only the no-snapshot first visit.
-      fetchStarted = false
-      const current = getState()
-      setState(current.status === 'snapshot'
-        ? { ...current, refreshFailed: true }
-        : { ...current, status: 'failed' })
-    })
+    .catch(() => failedRefresh({ ...getState(), status: 'failed' }))
 }
 
 function subscribe(listener: () => void): () => void {
@@ -142,9 +145,9 @@ export function useOfficialEffects(): OfficialEffectsState {
 
 /** Display names by effect key — the gallery's projection of the library. */
 export function useOfficialEffectNames(): Record<string, string> {
-  const { entries } = useOfficialEffects()
+  const { entries, archive } = useOfficialEffects()
   return useMemo(
-    () => Object.fromEntries([...entries, ...revisedEntries()].map((e) => [e.key, e.effect.name])),
-    [entries]
+    () => Object.fromEntries([...archive, ...entries].map((e) => [e.key, e.effect.name])),
+    [archive, entries]
   )
 }

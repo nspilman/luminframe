@@ -48,6 +48,7 @@ export const localEffectRecords: RawEffectRecord[] = Object.entries(metas).map((
         env: minimalEnvFor((meta.params ?? []) as EffectDefinition['params']),
         params: meta.params ?? [],
         body,
+        opacityPercent: meta.opacityPercent,
         animatedBy: meta.animatedBy,
       } as EffectDefinition,
       new Date().toISOString()

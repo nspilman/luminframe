@@ -65,7 +65,7 @@ This branch is a local integration, not a deployment to luminframe.com.
 
 ## Features
 
-- ✨ **16 real-time shader effects** — organized into families (Tone, Color, Soften,
+- ✨ **Account-curated shader effects** — organized into families (Tone, Color, Soften,
   Distort, Stylize, Composite) with live per-effect thumbnails of your own image.
 - 🎚️ **Stackable, reorderable edits** — apply effects into a pipeline; undo/redo,
   reorder, and hold-to-compare against the original.
@@ -133,24 +133,32 @@ src/
 │   └── atproto/         #   OAuth client + scopes
 ├── parameters/          # Parameter-control registry + renderers
 ├── lib/                 # Pure helpers
-│   └── shaders/         #   effect library (16 effects) + curated catalog
+│   └── shaders/         #   effect hydration and recipe compatibility
 ├── hooks/               # useRenderingEngine, useImageLoader, usePublish, …
 ├── ClientApp/           # App shell: ClientApp, useShaderEditor, EditorSidebar
 └── components/          # Presentational components + RenderCanvas
 ```
 
-## Adding a New Shader Effect
+## Publishing and featuring effects
 
-1. Create `src/lib/shaders/effects/<name>.ts` using the builder.
-2. Register it in `src/lib/shaders/index.ts`.
-3. Add its key to `registeredShaders` in `src/types/shader.ts`.
-4. Place it in a family and give it a blurb in `src/lib/shaders/catalog.ts`.
-   **A keystone test enforces this** — an effect missing from the catalog fails CI.
-5. Add a fallback glyph in `src/components/effect-picker.tsx`.
+The editor reads the featured collection from `@luminframe.com` on startup. It caches the last working library for offline use. Loading other authors and browsing their collections remain optional.
 
-The parameter controls are generated automatically from the effect's declaration.
-See [ARCHITECTURE.md §24](./ARCHITECTURE.md) for this and the other recipes (adding a
-parameter type, adding a publish target).
+1. Publish a new effect in Shader Editor while signed in as the intended author, or run `npm run publish:effect -- effects/<directory>`. Choose a fresh slug for a changed shader so old recipes stay reproducible.
+2. For effects owned by `@luminframe.com`, run `npm run effects:feature -- <slug>` as the curator. This appends only the specified records. The collection may also reference another author's URI while preserving their authorship.
+3. Reload the editor. Previously unknown keys appear in Featured and search without a new build. Known keys retain their family and icon.
+
+During development, append `?localEffects=1` to the editor URL to preview files from `effects/` under Yours. Saved local keys still resolve in development with this option off. Production excludes the authoring files.
+
+CLI writes use `ATP_IDENTIFIER` and `ATP_APP_PASSWORD` from the shell environment. Keep credentials out of source files, commands and the browser build.
+
+### Moving the 14 previously bundled revisions
+
+1. Run `npm run effects:migrate` for a public, read-only check. It verifies ownership, original CIDs, featured membership and any existing revision definitions.
+2. Run `npm run effects:migrate -- --stage` to create missing versioned records under the official DID. This leaves the current picker and all original records intact.
+3. Deploy the account-backed client before switching the list. Confirm the staged keys resolve for saved projects. While staged, new layers follow the original featured list.
+4. Run `npm run effects:migrate -- --activate` to change the 14 references in place. The update preserves order, descriptions and other authors. Refresh older tabs. Run the read-only check again and expect zero pending changes.
+
+Each write checks the repository revision. If the account changes during a run, check the new state before retrying. Keep both generations published for replay.
 
 ## Testing
 
