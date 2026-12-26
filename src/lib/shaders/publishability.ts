@@ -1,6 +1,6 @@
 import { controlInputs } from './controlPresentation'
 import { Image } from '@/domain/models/Image'
-import { ShaderEffect, ShaderInputVars } from '@/types/shader'
+import type { EffectRegistry, ShaderEffect, ShaderInputVars } from '@/types/shader'
 
 /**
  * What a published recipe can and cannot carry — the two honesty checks
@@ -43,4 +43,18 @@ export function missingImageSlots(effect: ShaderEffect, params: ShaderInputVars)
         input.type === 'image' && name !== 'imageTexture' && !(params[name] instanceof Image)
     )
     .map(([, input]) => input.label)
+}
+
+/** Describe the inputs a remixer must supply. Use the serialized recipe on
+ * publish, and the surviving layers on import so numbering matches the editor. */
+export function recipeImageNeeds(
+  steps: readonly { type: string; params?: ShaderInputVars }[],
+  registry: EffectRegistry
+): string[] {
+  return steps.flatMap(({ type, params }, index) => {
+    const effect = registry[type]
+    if (!effect) return []
+    const labels = missingImageSlots(effect, params ?? {})
+    return labels.length ? [`Layer ${index + 1} · ${effect.name} (${labels.join(', ')})`] : []
+  })
 }

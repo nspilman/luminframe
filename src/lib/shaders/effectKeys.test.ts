@@ -11,6 +11,7 @@ describe('sameEffectDefinition', () => {
   it('distinguishes shader, animation gate, inputs and defaults', () => {
     expect(sameEffectDefinition(stillEffect, animatedEffect)).toBe(false)
     expect(sameEffectDefinition(stillEffect, { ...stillEffect, animatedBy: 'speed' })).toBe(false)
+    expect(sameEffectDefinition(animatedEffect, { ...animatedEffect, loopRate: 'cyclesPerMinute' })).toBe(false)
     expect(sameEffectDefinition(stillEffect, { ...stillEffect, inputs: {} })).toBe(false)
     expect(sameEffectDefinition(stillEffect, { ...stillEffect, defaultValues: { radius: 9 } })).toBe(false)
   })

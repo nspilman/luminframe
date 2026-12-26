@@ -228,3 +228,33 @@ it('browses a local preview in its planned category without duplicating it under
   enter()
   expect(props.onShaderSelect).toHaveBeenCalledWith(preview.key)
 })
+
+it('shows only the selected definition’s description when the same URI arrives twice', () => {
+  const other = { ...remote, effect: effect('Older Frost'), description: 'Obsolete' }
+  const all = { [remote.key]: remote.effect }
+  jest.mocked(useOfficialEffects).mockReturnValue({
+    status: 'loaded', entries: [{ ...remote, description: 'Crystalline' }], archive: [], names: {},
+  })
+  render(<EffectPicker {...props} catalog={all} registry={all} customEffects={[other]}
+    networkEffects={{ ...props.networkEffects, status: 'loaded', entries: [other] }} />)
+  expect(screen.getAllByText('Frost')).toHaveLength(1)
+  type('obsolete')
+  expect(screen.getByRole('status')).toHaveTextContent('No matching effects')
+  type('crystalline')
+  enter()
+  expect(props.onShaderSelect).toHaveBeenCalledWith(remote.key)
+})
+
+it('identifies missing effects and keeps working effects searchable during recovery', () => {
+  const uri = 'at://did:plc:5mo4amsmatgfmzpeqqsuetot/com.luminframe.effect/slow-zoom'
+  jest.mocked(useOfficialEffects).mockReturnValue({
+    status: 'failed', refreshFailed: true, entries: [remote], archive: [], names: {}, unavailable: [uri],
+  })
+  const all = { [remote.key]: remote.effect }
+  render(<EffectPicker {...props} catalog={all} registry={all} officialStatus="failed" />)
+  expect(screen.getByRole('alert')).toHaveTextContent('Slow Zoom')
+  expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled()
+  type('Frost')
+  enter()
+  expect(props.onShaderSelect).toHaveBeenCalledWith(remote.key)
+})

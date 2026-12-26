@@ -19,6 +19,8 @@ export interface CollectionDef {
   /** Ordered effect AT-URIs — the curator's order, preserved by clients. */
   effectUris: string[]
   categories?: CollectionCategory[]
+  /** Completed installations, independent of current membership. */
+  installedPacks?: string[]
 }
 
 export interface CollectionRecordWire {
@@ -27,6 +29,7 @@ export interface CollectionRecordWire {
   description?: string
   effects: string[]
   categories?: CollectionCategory[]
+  installedPacks?: string[]
   createdAt: string
 }
 
@@ -77,6 +80,15 @@ export function parseCollectionRecord(value: unknown): ParsedCollection {
     errors.push('Each category must name a listed effect once and specify a family')
   }
 
+  const installedPacks = record.installedPacks
+  if (installedPacks !== undefined && (
+    !Array.isArray(installedPacks) || installedPacks.length > 100 ||
+    installedPacks.some(id => typeof id !== 'string' || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(id)) ||
+    new Set(installedPacks).size !== installedPacks.length
+  )) {
+    errors.push('Expected up to 100 unique pack IDs of 1–64 lowercase letters, numbers or hyphens')
+  }
+
   if (errors.length > 0) return { ok: false, errors }
   return {
     ok: true,
@@ -85,6 +97,7 @@ export function parseCollectionRecord(value: unknown): ParsedCollection {
       ...(typeof description === 'string' ? { description } : {}),
       effectUris: effects as string[],
       ...(Array.isArray(categories) && categories.length ? { categories } : {}),
+      ...(Array.isArray(installedPacks) && installedPacks.length ? { installedPacks } : {}),
     },
   }
 }
@@ -96,6 +109,7 @@ export function buildCollectionRecord(def: CollectionDef, createdAt: string): Co
     ...(def.description ? { description: def.description } : {}),
     effects: def.effectUris,
     ...(def.categories?.length ? { categories: def.categories } : {}),
+    ...(def.installedPacks?.length ? { installedPacks: def.installedPacks } : {}),
     createdAt,
   }
 }

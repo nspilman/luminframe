@@ -33,6 +33,12 @@
             "items": { "type": "ref", "ref": "#category" },
             "description": "Optional family assignments keyed by effect URI. Each listed effect may appear once."
           },
+          "installedPacks": {
+            "type": "array",
+            "maxLength": 100,
+            "items": { "type": "string", "maxLength": 64 },
+            "description": "Unique versioned pack IDs installed once by the curator. Removing or rearranging effects leaves this history intact."
+          },
           "createdAt": {
             "type": "string",
             "format": "datetime",

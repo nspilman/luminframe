@@ -12,7 +12,7 @@ import { PublishPhase, PublishOutcome, PublishTarget, ShareTarget } from '@/hook
 
 interface PublishDialogProps {
   session?: import('@/hooks/useAtprotoSession').AtprotoSession
-  imageSlots?: boolean
+  imageNeeds?: readonly string[]
   open: boolean
   onClose: () => void
   isSignedIn: boolean
@@ -105,7 +105,7 @@ export function PublishDialog(props: PublishDialogProps) {
 function PublishForm({
   open,
   session,
-  imageSlots,
+  imageNeeds,
   onClose,
   isSignedIn,
   phase,
@@ -167,9 +167,10 @@ function PublishForm({
             </button>
           </div>
 
-          {imageSlots && (
+          {!!imageNeeds?.length && (
             <p className="text-xs text-amber-300">
-              The picture includes the blend, but remixers need their own secondary photos.
+              The recipe omits extra photos. Anyone reusing this look
+              will need their own images for {imageNeeds.join(', ')}.
             </p>
           )}
           {isSignedIn ? (

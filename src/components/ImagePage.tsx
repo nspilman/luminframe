@@ -1,3 +1,4 @@
+import { useOfficialEffects } from '@/hooks/useOfficialEffects'
 import { useState } from 'react'
 import { useLocation, Navigate, Link } from 'react-router-dom'
 import { ArrowLeft, AlertCircle } from 'lucide-react'
@@ -37,6 +38,7 @@ export function ImagePage({ editorMode, viewerDid, onDeleteImage }: ImagePagePro
   // Share metadata: the record's own image and title once it resolves; a neutral
   // fallback while loading or if it's gone. (Non-JS crawlers get the same from the
   // edge function, which resolves the record server-side.)
+  const { names } = useOfficialEffects()
   const canonicalUrl = window.location.origin + pathname
   useDocumentMeta(
     image
@@ -49,6 +51,7 @@ export function ImagePage({ editorMode, viewerDid, onDeleteImage }: ImagePagePro
             videoUrl: image.videoUrl,
             width: image.aspectRatio.width,
             height: image.aspectRatio.height,
+            effectNames: names,
             effects: image.effects,
           },
           canonicalUrl

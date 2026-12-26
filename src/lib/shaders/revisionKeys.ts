@@ -1,4 +1,4 @@
-import type { ShaderType } from '../../types/shader'
+import type { ShaderType } from '../../types/shader.ts'
 
 // These short aliases already occur in published recipes. Future effects
 // use their full AT-URI and need no client-side registration.

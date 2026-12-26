@@ -29,7 +29,7 @@ interface CanvasWorkspaceProps {
   onImageDrop: (file: File) => void
   onCanvasResize?: (dimensions: Dimensions, layout?: RenderLayout) => void
   session?: import('@/hooks/useAtprotoSession').AtprotoSession
-  imageSlots?: boolean
+  imageNeeds?: readonly string[]
 }
 
 /**
@@ -41,7 +41,7 @@ export const CanvasWorkspace = forwardRef<HTMLCanvasElement, CanvasWorkspaceProp
     {
       active = true,
       session,
-      imageSlots,
+      imageNeeds,
       dimensions,
       mode = 'image',
       expanded = false,
@@ -259,7 +259,7 @@ export const CanvasWorkspace = forwardRef<HTMLCanvasElement, CanvasWorkspaceProp
           <PublishDialog
             key={sourceUrl}
             session={session}
-            imageSlots={imageSlots}
+            imageNeeds={imageNeeds}
             open={active}
             onClose={() => setPublishOpen(false)}
             isSignedIn={isSignedIn}

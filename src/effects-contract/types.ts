@@ -18,6 +18,8 @@ export interface RangeParamDef {
   min: number
   max: number
   step: number
+  /** Optional period hint on the animatedBy control for looping exports. */
+  loopRate?: 'cyclesPerMinute'
 }
 
 export interface ColorParamDef {

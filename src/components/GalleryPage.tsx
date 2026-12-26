@@ -155,6 +155,7 @@ export function GalleryPage({ editorMode, did, onDeleteImage }: GalleryPageProps
   // rather than the gallery's. Closed, the gallery speaks for itself. (Non-JS
   // crawlers get the same from the edge function, which resolves ?image=
   // server-side.)
+  const { names, categories } = useOfficialEffects()
   const pageUrl = window.location.origin + window.location.pathname + window.location.search
   useDocumentMeta(
     openImage
@@ -167,6 +168,7 @@ export function GalleryPage({ editorMode, did, onDeleteImage }: GalleryPageProps
             videoUrl: openImage.videoUrl,
             width: openImage.aspectRatio.width,
             height: openImage.aspectRatio.height,
+            effectNames: names,
             effects: openImage.effects,
           },
           pageUrl
@@ -177,7 +179,6 @@ export function GalleryPage({ editorMode, did, onDeleteImage }: GalleryPageProps
   // Discover by look. The active family is read from the URL (validated, so a junk
   // ?family= just means unfiltered); the rail offers only families present in this
   // feed; the grid narrows to images wearing the active look.
-  const { categories } = useOfficialEffects()
   const familyParam = searchParams.get(FAMILY_PARAM)
   const activeFamily = familyParam && isEffectCategory(familyParam) ? familyParam : null
 

@@ -110,6 +110,22 @@ describe('live sound rendering', () => {
   });
   afterEach(() => jest.restoreAllMocks());
 
+  it('lets live sound reveal a bypassed animation while still exporting its resting photo', async () => {
+    const adapter = new ThreeJSRenderingAdapter(document.createElement('canvas'))
+    const moving = { ...effect, getBody: () => 'void main(){gl_FragColor=vec4(time);}' }
+    adapter.renderChain(source(), [{ effect: moving, params: { opacity: 0 }, sound: { ...binding, depth: .5 } }], [4, 2])
+    expect(adapter.isAnimated()).toBe(false)
+    expect(window.requestAnimationFrame).not.toHaveBeenCalled()
+    adapter.setSoundInput({ sample: () => ({ level: 1, bass: 0, mids: 0, highs: 0, accents: 0 }), active: () => true, reducedMotion: () => false })
+    expect(window.requestAnimationFrame).toHaveBeenCalled()
+    scheduled!(16)
+    const opacity = () => (adapter as any).mesh.material.uniforms.opacity.value
+    expect(opacity()).toBeCloseTo(.5)
+    await adapter.exportAtSourceSize(async () => expect(opacity()).toBe(0))
+    expect(opacity()).toBeCloseTo(.5)
+    adapter.dispose()
+  })
+
   it('reuses GPU materials across audio frames and never mutates authored strength', () => {
     const adapter = new ThreeJSRenderingAdapter(document.createElement('canvas'));
     const params = { opacity: 0.8 };
@@ -179,6 +195,31 @@ describe('live sound rendering', () => {
     expect(keep).toHaveBeenCalledTimes(1);
     expect(remove).toHaveBeenCalledTimes(1);
   });
+
+  it('reads only requested frames, restarts feedback for fallback, and stops on a changed edit', async () => {
+    const adapter = new ThreeJSRenderingAdapter(document.createElement('canvas'))
+    const feedback = { ...effect, getBody: () => 'void main(){gl_FragColor=texture2D(prevFrame,vUv);}' }
+    const image = source()
+    adapter.renderChain(image, [{ effect: feedback, params: { opacity: 1 } }], [4, 2])
+    const getImageData = jest.fn(() => ({}))
+    jest.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+      getImageData, clearRect: jest.fn(), drawImage: jest.fn(),
+    } as unknown as CanvasRenderingContext2D)
+    const opts = { frameCount: 150, fps: 15, maxSize: 480 }
+    await expect(adapter.captureAnimationFrames(opts, async frames => {
+      expect(getImageData).not.toHaveBeenCalled()
+      frames[Symbol.iterator]().next()
+      const firstFeedback = (adapter as any).feedbackTexture
+      const retry = frames[Symbol.iterator]()
+      retry.next()
+      expect((adapter as any).feedbackTexture).not.toBe(firstFeedback)
+      adapter.renderChain(image, [], [4, 2])
+      retry.next()
+    })).rejects.toThrow(/edit changed/)
+    expect(getImageData).toHaveBeenCalledTimes(2)
+    await adapter.exportAtSourceSize(async () => expect((adapter as any).captureTime).toBeNull())
+    adapter.dispose()
+  })
 
   it('isolates exported feedback history and restores the live texture', async () => {
     const adapter = new ThreeJSRenderingAdapter(document.createElement('canvas'));

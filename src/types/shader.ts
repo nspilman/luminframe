@@ -94,6 +94,8 @@ export interface ShaderEffect {
    * `time` in the body ⇒ the effect animates.
    */
   animatedBy?: string;
+  /** Export timing hint for the animation gate. Does not change shader pixels. */
+  loopRate?: 'cyclesPerMinute';
 }
 
 export const registeredShaders = [

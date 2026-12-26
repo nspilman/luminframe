@@ -1,3 +1,4 @@
+import { ExportCanvasUseCase } from '../../src/application/usecases/ExportCanvasUseCase'
 import { Image as SourceImage } from '../../src/domain/models/Image'
 import { buildCustomEffectEntries } from '../../src/hooks/useCustomEffects'
 import type { ThreeJSRenderingAdapter } from '../../src/infrastructure/adapters/ThreeJSRenderingAdapter'
@@ -28,8 +29,11 @@ export async function checkEssentials(
   }
   const source = await SourceImage.fromUrl(canvas.toDataURL())
   const capture = async (frameCount = 1) => {
-    const frames = await renderer.captureAnimationFrames({ frameCount, fps: 1, maxSize: 96 })
-    return frames[frameCount - 1].data
+    return renderer.captureAnimationFrames({ frameCount, fps: 1, maxSize: 96 }, async frames => {
+      let last: ImageData | undefined
+      for (const frame of frames) last = frame
+      return last!.data
+    })
   }
   renderer.renderChain(source, [], [96, 96])
   const original = await capture()
@@ -77,6 +81,43 @@ export async function checkEssentials(
   const keyed = await render('chroma-key')
   check(keyed[0] === original[0] && keyed.slice(48 * 4, 48 * 4 + 3).every(n => Math.abs(n - 128) <= 1),
     'Chroma Key replaces only the selected color with the second image')
+  check(same(await render('slow-zoom', { opacity: 0 }, 2)) && !renderer.isAnimated(), 'Zero strength removes motion')
+  await render('slow-zoom')
+  check(renderer.loopSeconds() === 10, 'Slow Zoom declares the default ten-second cycle')
+  await renderer.captureAnimationFrames({ frameCount: 151, fps: 15, maxSize: 96 }, async frames => {
+    let i = 0
+    for (const frame of frames) {
+      if (i === 75) check(!same(frame.data), 'Default zoom reaches its midpoint')
+      if (i === 150) check(same(frame.data), 'Default zoom returns to its start at the export boundary')
+      i++
+    }
+    check(i === 151 && same(frames[Symbol.iterator]().next().value.data), 'A fallback encoder starts from frame zero')
+  })
+  const exporter = new ExportCanvasUseCase(renderer, {
+    download() { throw Error('Unexpected download') },
+    async canvasToImage() { throw Error('Unexpected photo conversion') },
+  })
+  const clip = await exporter.encodeAnimatedEdit()
+  if (!clip) throw Error('Missing Slow Zoom clip')
+  const url = URL.createObjectURL(new Blob([clip.bytes], { type: clip.mimeType }))
+  try {
+    if (clip.extension === 'mp4') {
+      const video = document.createElement('video')
+      await new Promise<void>((resolve, reject) => {
+        video.onloadedmetadata = () => resolve()
+        video.onerror = () => reject(Error('Invalid exported clip'))
+        video.src = url
+      })
+      check(Math.abs(video.duration - 10) < 0.01, 'Exported MP4 contains the full ten-second loop')
+    } else {
+      const image = new Image()
+      image.src = url
+      await image.decode()
+      check(image.naturalWidth === 96, 'Exported GIF decodes at the expected size')
+    }
+  } finally {
+    URL.revokeObjectURL(url)
+  }
   check(same(await render('slow-zoom', { speed: 0 }, 2)) && !renderer.isAnimated(), 'Zero speed leaves Slow Zoom still')
   check(same(await render('slow-zoom', { speed: 30 }, 3)), 'Slow Zoom loops without a jump')
 }

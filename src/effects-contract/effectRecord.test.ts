@@ -155,6 +155,15 @@ describe('parseEffectRecord', () => {
     )
   })
 
+  it('preserves a declared cycle rate only on its motion gate', () => {
+    const speed = { ...validDef.params[0], loopRate: 'cyclesPerMinute' }
+    const params = JSON.stringify([speed])
+    const result = parseEffectRecord(wire({ animatedBy: speed.name, params }))
+    expect(result).toMatchObject({ ok: true, def: { params: [speed] } })
+    expect(errorsOf({ params })).toContain('loopRate must be on the animatedBy range param')
+    expect(errorsOf({ params: JSON.stringify([{ ...speed, loopRate: 0 }]) }).join()).toContain('loopRate')
+  })
+
   it('animatedBy naming an undeclared param → animatedBy error', () => {
     expect(errorsOf({ animatedBy: 'ghost' })).toContain('animatedBy: must name a declared range param')
   })

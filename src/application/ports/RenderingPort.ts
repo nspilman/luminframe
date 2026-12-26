@@ -29,6 +29,12 @@ export interface SoundRenderInput {
   reducedMotion: () => boolean;
 }
 
+/** A fresh iteration replays the same render from time zero, including feedback. */
+export interface AnimationFrames extends Iterable<ImageData> {
+  readonly width: number;
+  readonly height: number;
+}
+
 export interface RenderingPort {
   /** Changes only when the source, layers or surface are replaced. */
   readonly editRevision?: number;
@@ -81,18 +87,18 @@ export interface RenderingPort {
    * so it redraws continuously and a single-frame export would freeze the motion.
    */
   isAnimated(): boolean;
+  /** Preferred clip length for a periodic edit. Unspecified for free-running motion. */
+  loopSeconds?(): number | undefined;
 
   /**
    * Render a run of frames of the current animated edit at evenly stepped times,
    * each sized to fit `maxSize` on its longest side (aspect preserved). The frames
-   * are captured in sequence so feedback effects accumulate correctly. Returns raw
-   * RGBA frames for an encoder to turn into an animation.
+   * are read lazily inside the capture scope so encoders can provide backpressure.
    */
-  captureAnimationFrames(opts: {
-    frameCount: number;
-    fps: number;
-    maxSize: number;
-  }): Promise<ImageData[]>;
+  captureAnimationFrames<T>(
+    opts: { frameCount: number; fps: number; maxSize: number },
+    consume: (frames: AnimationFrames) => Promise<T>
+  ): Promise<T>;
 
   /**
    * Get the current canvas element for external operations

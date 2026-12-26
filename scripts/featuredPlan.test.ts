@@ -75,3 +75,30 @@ it('rejects conflicting, missing or oversized expansion plans before staging', (
   const full = { ...featured.value, effects: Array.from({ length: 100 }, (_, i) => prefix + i) }
   expect(() => featuredPlan({ ...featured, value: full }, originals, now, 'essentials')).toThrow(/100/)
 })
+
+it('distinguishes staged effects from later removals, even after a lost activation response', () => {
+  const initial = { ...featured, value: { ...featured.value, installedPacks: ['earlier-v1'] } }
+  const first = featuredPlan(initial, originals, now, 'essentials')
+  const added = first.creates.map(({ rkey, value }) => ({ uri: prefix + rkey, value }))
+  const records = [...originals, ...added]
+  const activation = featuredPlan(initial, records, now, 'essentials')
+  expect(activation.creates).toEqual([])
+  expect(activation.additions).toHaveLength(17)
+  expect(activation.update.value.installedPacks).toEqual(['earlier-v1', 'essentials-v1'])
+
+  const value = activation.update.value
+  const removed = prefix + 'saturation'
+  const curated = {
+    ...value,
+    effects: value.effects.filter(uri => uri !== removed).reverse(),
+    categories: [{ effect: prefix + 'levels', family: 'color' }],
+  }
+  const retry = featuredPlan({ ...featured, value: curated }, records, now, 'essentials')
+  expect(retry).toMatchObject({ creates: [], additions: [], updateNeeded: false })
+  expect(retry.update.value).toEqual(curated)
+
+  const empty = { ...value, effects: [], categories: [] }
+  const deleted = featuredPlan({ ...featured, value: empty }, [], now, 'essentials')
+  expect(deleted).toMatchObject({ creates: [], additions: [], updateNeeded: false })
+  expect(deleted.update.value).toEqual(empty)
+})

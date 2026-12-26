@@ -12,6 +12,7 @@
  * Routes and metadata stay independent of React and the browser so the
  * same modules can run in Vite and the Deno edge runtime.
  */
+import { effectLabel } from './effectLabel.ts'
 import { pageFromPath, parseImagePath, tabFromPath } from './galleryRoute.ts'
 
 export const SITE = {
@@ -64,6 +65,7 @@ export interface ImageMetaInput {
   height?: number
   /** The effect keys applied, in order — the record's `effects`. */
   effects?: readonly string[]
+  effectNames?: Readonly<Record<string, string>>
 }
 
 /** The AT-Protocol collection an image record lives in. */
@@ -88,28 +90,9 @@ export function imageTargetFromUrl(
   return parts && parts[2] === IMAGE_COLLECTION ? { did: parts[1], rkey: parts[3] } : null
 }
 
-/**
- * Effect keys as display names: `filmGrain` → `Film Grain`. Custom effects are
- * at:// URIs, which carry no name a string transform could recover — naming
- * them would mean fetching each author's record, so they're left out of the
- * card rather than shown raw.
- */
-function effectNames(keys: readonly string[] = []): string[] {
-  return keys
-    .filter((key) => !key.includes('://'))
-    .map((key) =>
-      key
-        .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
-        .replace(/[-_]+/g, ' ')
-        .replace(/\b\w/g, (c) => c.toUpperCase())
-        .trim()
-    )
-    .filter(Boolean)
-}
-
 /** "Made with Halftone, Film Grain, and 2 more." — empty when nothing is nameable. */
-function madeWith(keys: readonly string[] | undefined): string {
-  const names = effectNames(keys)
+function madeWith({ effects = [], effectNames }: ImageMetaInput): string {
+  const names = effects.map(key => effectLabel(key, effectNames)).filter(Boolean)
   if (names.length === 0) return ''
   const shown = names.slice(0, 3)
   const rest = names.length - shown.length
@@ -140,7 +123,7 @@ export function imagePageMeta(image: ImageMetaInput, url: string): PageMeta {
     : `${SITE.name} image${by}`
 
   const alt = image.alt?.trim()
-  const made = madeWith(image.effects)
+  const made = madeWith(image)
   const description = clamp(
     alt
       ? made

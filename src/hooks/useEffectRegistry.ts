@@ -80,13 +80,8 @@ export function useEffectRegistry(did: string | null): EffectRegistryState {
   const official = useOfficialEffects()
   const followed = useFollowedCollections()
 
-  // Network effects join the registry — applying one has to resolve its key like
-  // any other — but not `custom`, which stays the user's own. Official (canon)
-  // comes first so every later source wins over it, then followed collections
-  // (other curators' lenses), then foreign/network, then `custom` last so your
-  // version of a key beats every copy that came in from the network. Official
-  // entries carry short keys — the recipe wire format — so canon is the
-  // library, not a layer over one.
+  // Discovery fills gaps. A second copy of a featured record must never
+  // replace the revision selected by the curator's library refresh.
   const followedEntries = useMemo(
     () => followed.collections.flatMap((c) => c.entries),
     [followed.collections]
@@ -94,7 +89,10 @@ export function useEffectRegistry(did: string | null): EffectRegistryState {
   const catalog = useMemo(
     () =>
       Object.fromEntries(
-        [...official.archive, ...official.entries, ...followedEntries, ...foreign, ...network.entries, ...local, ...drafts, ...published].map((e) => [e.key, e.effect])
+        [
+          ...foreign, ...network.entries, ...followedEntries, ...local, ...drafts, ...published,
+          ...official.archive, ...official.entries,
+        ].map((e) => [e.key, e.effect])
       ),
     [local, drafts, published, foreign, network.entries, official.archive, official.entries, followedEntries]
   )

@@ -49,5 +49,6 @@ export function hydrateEffectDefinition(def: EffectDefinition): ShaderEffect {
     ...(def.animatedBy ? { animatedBy: def.animatedBy } : {}),
   })
   if (def.opacityPercent !== undefined) effect.defaultValues.opacity = def.opacityPercent / 100
-  return effect
+  const gate = def.params.find(param => param.name === def.animatedBy)
+  return gate?.type === 'range' && gate.loopRate ? { ...effect, loopRate: gate.loopRate } : effect
 }

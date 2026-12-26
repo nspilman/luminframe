@@ -3,8 +3,8 @@ import { ImageExportPort } from '@/application/ports/ImageExportPort';
 import { ImageFormat } from '@/domain/value-objects/ImageFormat';
 import type { AnimationEncoding } from '@/lib/encodeAnimation';
 
-/** Animation capture settings — ~2.4s at 15fps, capped so the clip stays a sane size. */
-const ANIM = { fps: 15, frameCount: 36, maxSize: 480 } as const;
+/** Free-running motion gets 2.4s. Longer loops use at most 15 seconds worth of frames. */
+const ANIM = { fps: 15, seconds: 2.4, maxFrames: 225, maxSize: 480 } as const;
 
 /**
  * Use case for exporting the current edit to a downloadable file.
@@ -58,9 +58,24 @@ export class ExportCanvasUseCase {
    */
   async encodeAnimatedEdit(): Promise<AnimationEncoding | null> {
     if (!this.renderingPort.isAnimated()) return null;
-    const frames = await this.renderingPort.captureAnimationFrames(ANIM);
-    if (frames.length !== ANIM.frameCount) throw Error('Animation capture was incomplete.');
-    const { encodeAnimation } = await import('@/lib/encodeAnimation');
-    return encodeAnimation(frames, ANIM.fps);
+    const seconds = this.renderingPort.loopSeconds?.() ?? ANIM.seconds;
+    const frameCount = Math.min(ANIM.maxFrames, Math.round(seconds * ANIM.fps));
+    const fps = frameCount / seconds;
+    return this.renderingPort.captureAnimationFrames({ frameCount, fps, maxSize: ANIM.maxSize }, async frames => {
+      const { encodeAnimation } = await import('@/lib/encodeAnimation');
+      let count = 0;
+      const result = await encodeAnimation({
+        width: frames.width, height: frames.height,
+        *[Symbol.iterator]() {
+          count = 0;
+          for (const frame of frames) {
+            count++;
+            yield frame;
+          }
+        },
+      }, fps);
+      if (count !== frameCount) throw Error('Animation capture was incomplete.');
+      return result;
+    });
   }
 }

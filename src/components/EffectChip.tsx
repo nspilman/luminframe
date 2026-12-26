@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom'
 import { familyOf, effectFamilies } from '@/lib/shaders/catalog'
 import { galleryPathForFamily } from '@/lib/galleryRoute'
-import { effectLabel } from '@/lib/luminframeImagePresentation'
+import { unavailableLabel } from '@/lib/effectLabel'
 import { useOfficialEffects } from '@/hooks/useOfficialEffects'
 
 /**
@@ -17,7 +17,7 @@ export function EffectChip({ effectKey, className = '' }: { effectKey: string; c
   const { names, categories } = useOfficialEffects()
   const family = familyOf(effectKey, categories)
   const base = `rounded-full bg-violet-500/15 font-medium text-violet-300 ${className}`
-  const label = effectLabel(effectKey, names)
+  const label = unavailableLabel(effectKey, names)
 
   if (!family) return <span className={base}>{label}</span>
 

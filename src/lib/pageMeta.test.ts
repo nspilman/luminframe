@@ -156,3 +156,12 @@ it('keeps route and edge metadata aligned for trailing slashes and malformed lin
   expect(staticPageMeta('/music/', 'https://luminframe.com/music/').title).toMatch(/^Music/)
   expect(staticPageMeta('/page/', 'https://luminframe.com/page/').title).toMatch(/^Visualizer/)
 })
+
+it('names account effects and historic versions without exposing revision keys or raw URIs', () => {
+  const repo = 'at://did:plc:5mo4amsmatgfmzpeqqsuetot/com.luminframe.effect/'
+  const effects = [repo + 'saturation', 'gaussianBlurV2', repo + 'color-tint-v2']
+  expect(imagePageMeta({ effects }, '').description).toBe('A Luminframe edit. Made with Saturation, Gaussian Blur, Color Tint.')
+  expect(imagePageMeta({ effects, effectNames: { [effects[0]]: 'Chroma' } }, '').description).toContain('Chroma, Gaussian Blur')
+  expect(imagePageMeta({ effects: ['at://did:plc:other/com.luminframe.effect/saturation'] }, '').description)
+    .not.toContain('Saturation')
+})

@@ -5,6 +5,7 @@ import { familyOf } from '../src/lib/shaders/catalog'
 import { essentialSources, revisionSources } from './revisionSources'
 
 const prefix = `at://${LUMINFRAME_DID}/${EFFECT_COLLECTION}/`
+const essentialsId = 'essentials-v1'
 
 /** Create new keys without replacing any published definition. The collection
  * switch is a separate operation so the reader can ship in between. */
@@ -18,12 +19,17 @@ export function featuredPlan(featured: RawRecord, records: RawRecord[], now: str
   const creates = []
   const replacements: string[] = []
   const additions: string[] = []
-  const { categories: previous = [] } = parsed.def
+  // A staged record and a deliberately unlisted one look identical. Activation
+  // records the installation in the same write as the initial membership.
+  const { categories: previous = [], installedPacks = [] } = parsed.def
+  const installed = pack === 'essentials' && installedPacks.includes(essentialsId)
+  const installing = pack === 'essentials' && !installed
   const assigned = new Map(previous.map(c => [c.effect, c.family]))
   const sources = pack === 'essentials' ? essentialSources(now) : revisionSources(now)
   for (const item of sources) {
     const { target, value } = item
     const destination = prefix + target
+    if (installed && !effects.includes(destination)) continue
     const existing = byUri.get(destination)
     if (existing) {
       const live = parseEffectRecord(existing.value)
@@ -52,14 +58,17 @@ export function featuredPlan(featured: RawRecord, records: RawRecord[], now: str
     }
   }
   effects.unshift(...additions)
-  const categories = effects.flatMap(effect => {
+  const categories = installed ? previous : effects.flatMap(effect => {
     const family = assigned.get(effect) ?? familyOf(effect)
     return family ? [{ effect, family }] : []
   })
-  const updateNeeded = additions.length > 0 || replacements.length > 0 || categories.length !== previous.length
+  const updateNeeded = installing || replacements.length > 0 || categories.length !== previous.length
   const update = {
     $type: 'com.atproto.repo.applyWrites#update', collection: COLLECTION_NSID, rkey: 'featured',
-    value: { ...featured.value as object, effects, categories },
+    value: {
+      ...featured.value as object, effects, categories,
+      ...(installing ? { installedPacks: [...installedPacks, essentialsId] } : {}),
+    },
   }
   const checked = parseCollectionRecord(update.value)
   if (!checked.ok) throw Error(checked.errors.join(', '))

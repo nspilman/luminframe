@@ -75,7 +75,12 @@ function parseParam(value: unknown, index: number, errors: string[]): EffectPara
         errors.push(...violations.map((m) => `${subject}: ${m}`))
         return null
       }
-      return { type: 'range', ...base, default: def, min, max, step }
+      if (value.loopRate !== undefined && value.loopRate !== 'cyclesPerMinute') {
+        errors.push(`${subject}: loopRate must be cyclesPerMinute`)
+        return null
+      }
+      return { type: 'range', ...base, default: def, min, max, step,
+        ...(value.loopRate ? { loopRate: value.loopRate } : {}) }
     }
     case 'color':
       if (!isColorTriple(value.default)) {
@@ -251,6 +256,9 @@ export function parseEffectRecord(value: unknown): ParseResult {
   }
 
   const animatedBy = value.animatedBy
+  if (params.some(p => p.type === 'range' && p.loopRate && p.name !== animatedBy)) {
+    errors.push('loopRate must be on the animatedBy range param')
+  }
   if (animatedBy !== undefined) {
     const gate = params.find((p) => p.name === animatedBy)
     if (!gate || gate.type !== 'range') {

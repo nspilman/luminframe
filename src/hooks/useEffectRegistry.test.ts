@@ -2,13 +2,16 @@ import { act, renderHook } from '@testing-library/react'
 import { ApplicationContext } from '@/application/ApplicationContext'
 import { animatedEffect, stillEffect } from '@/lib/shaders/testEffects'
 import { useEffectRegistry } from './useEffectRegistry'
+import { useOfficialEffects } from './useOfficialEffects'
+import { useNetworkEffects } from './useNetworkEffects'
 import { useLocalEffects } from './useLocalEffects'
 import { useDraftEffects } from './useDraftEffects'
 import type { CustomEffectEntry } from './useCustomEffects'
 
 jest.mock('@/lib/shaders/compileCheck', () => ({ checkEffectCompiles: () => ({ status: 'unavailable' }) }))
 jest.mock('./useLocalEffects', () => ({ useLocalEffects: jest.fn(() => ({ entries: [], ready: true })) }))
-jest.mock('./useOfficialEffects', () => ({ useOfficialEffects: () => ({ status: 'loaded', entries: [], archive: [] }) }))
+jest.mock('./useOfficialEffects', () => ({ useOfficialEffects: jest.fn(() => ({ status: 'loaded', entries: [], archive: [] })) }))
+jest.mock('./useNetworkEffects', () => ({ useNetworkEffects: jest.fn(() => ({ entries: [] })) }))
 jest.mock('./useDraftEffects', () => ({ useDraftEffects: jest.fn() }))
 
 it('lets an edited shader and its previous layer coexist until release', () => {
@@ -51,4 +54,24 @@ it('keeps authoring files out of default searches while resolving local project 
     window.history.replaceState(null, '', before)
     jest.mocked(useLocalEffects).mockReturnValue({ entries: [], ready: true })
   }
+})
+
+it('keeps the curated revision when discovery resolves the same URI later', () => {
+  const key = 'at://did:plc:author/com.luminframe.effect/frost'
+  const current = { key, cid: 'current', effect: stillEffect } as CustomEffectEntry
+  const other = { key: key + '-other', effect: animatedEffect } as CustomEffectEntry
+  const library = { status: 'loaded' as const, entries: [current], archive: [], names: {} }
+  const network = { status: 'loaded' as const, entries: [{ ...current, cid: 'older', effect: animatedEffect }, other],
+    incomplete: false, handles: {}, load: jest.fn() }
+  jest.mocked(useOfficialEffects).mockReturnValue(library)
+  jest.mocked(useDraftEffects).mockReturnValue([])
+  const { result, rerender } = renderHook(() => useEffectRegistry(null))
+  expect(result.current.catalog[key]).toBe(stillEffect)
+  jest.mocked(useNetworkEffects).mockReturnValue(network)
+  rerender()
+  expect(result.current.registry[key]).toBe(stillEffect)
+  expect(result.current.catalog[other.key]).toBe(animatedEffect)
+  jest.mocked(useOfficialEffects).mockReturnValue({ ...library, entries: [] })
+  rerender()
+  expect(result.current.catalog[key]).toBe(animatedEffect)
 })

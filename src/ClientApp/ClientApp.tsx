@@ -10,6 +10,7 @@ import { usePublish } from '@/hooks/usePublish'
 import { useGalleryLinks } from '@/hooks/useGalleryLinks'
 import { LUMINFRAME_COLLECTION } from '@/infrastructure/atproto/luminframeFeed'
 import { useLuminframeDelete } from '@/hooks/useLuminframeDelete'
+import { recipeImageNeeds } from '@/lib/shaders/publishability'
 import { serializeRecipe } from '@/lib/shaders/serializeRecipe'
 import { useEffectRegistry } from '@/hooks/useEffectRegistry'
 import { pageFromPath, type EditorPath } from '@/lib/galleryRoute'
@@ -262,13 +263,7 @@ export function ClientApp(): JSX.Element {
               session={{ ...headerSession, signIn: (handle) => signIn(handle, 'image') }}
               resumePublish={work.returnAction === 'image' && session.status === 'signed-in'}
               onResumed={() => work.setReturnAction(undefined)}
-              imageSlots={visibleEffects.some(
-                (step) =>
-                  !step.hidden &&
-                  Object.entries(registry[step.type]?.inputs ?? {}).some(
-                    ([key, v]) => key !== 'imageTexture' && v.type === 'image'
-                  )
-              )}
+              imageNeeds={recipeImageNeeds(publishEdit.recipe, registry)}
               ref={canvasRef}
               dimensions={aspectRatioArray}
               expanded={onMusic}

@@ -50,3 +50,12 @@ it('preserves a category across reordering and rejects a duplicate or unlisted a
   expect(parseCollectionRecord({ ...record, categories: [category, category] }).ok).toBe(false)
   expect(parseCollectionRecord({ ...record, categories: [null] }).ok).toBe(false)
 })
+
+it('keeps installation history even after the curator empties the list', () => {
+  const def = { name: 'Featured', effectUris: [], installedPacks: ['essentials-v1'] }
+  const record = buildCollectionRecord(def, validWire().createdAt)
+  expect(parseCollectionRecord(record)).toEqual({ ok: true, def })
+  for (const installedPacks of ['essentials-v1', [''], ['a', 'a'], [null], ['a'.repeat(65)]]) {
+    expect(parseCollectionRecord({ ...record, installedPacks }).ok).toBe(false)
+  }
+})

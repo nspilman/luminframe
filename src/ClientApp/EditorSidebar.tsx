@@ -30,6 +30,7 @@ import { AppliedEffect } from '@/domain/models/EditPipeline'
 import { CustomEffectEntry } from '@/hooks/useCustomEffects'
 import { NetworkEffectsState } from '@/hooks/useNetworkEffects'
 import { creatorRemixEffectPath } from '@/lib/galleryRoute'
+import { unavailableLabel } from '@/lib/effectLabel'
 import { missingImageSlots } from '@/lib/shaders/publishability'
 import { Image } from '@/domain/models/Image'
 
@@ -181,7 +182,7 @@ export function EditorSidebar({
     />
   )
 
-  const nameOf = (key: EffectKey) => registry[key]?.name ?? key
+  const nameOf = (key: EffectKey) => registry[key]?.name ?? unavailableLabel(key)
 
   const appliedList = appliedEffects.length > 0 && (
     <div className="space-y-1">

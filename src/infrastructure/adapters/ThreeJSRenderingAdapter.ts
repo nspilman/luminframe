@@ -2,13 +2,13 @@ import { resolveSoundBinding } from '@/domain/audio/resolveSoundBinding';
 import { soundDebug } from '@/infrastructure/diagnostics/SoundDebug';
 import { effectiveParameter, soundResponse, soundRoutes } from '@/domain/audio/SoundBinding';
 import * as THREE from 'three';
-import { RenderingPort, RenderPass, SoundRenderInput } from '@/application/ports/RenderingPort';
+import { AnimationFrames, RenderingPort, RenderPass, SoundRenderInput } from '@/application/ports/RenderingPort';
 import { Image } from '@/domain/models/Image';
 import { Dimensions } from '@/domain/value-objects/Dimensions';
 import { ImageFormat } from '@/domain/value-objects/ImageFormat';
 import { ShaderEffect } from '@/types/shader';
 import { ShaderInputVars } from '@/types/shader';
-import { chainIsAnimated } from '@/lib/shaders/animation';
+import { chainIsAnimated, chainLoopSeconds } from '@/lib/shaders/animation';
 import { Color } from '@/domain/value-objects/Color';
 import { TextureAdapter } from './TextureAdapter';
 import { renderTextCanvas } from '@/lib/text/textTexture';
@@ -586,6 +586,10 @@ export class ThreeJSRenderingAdapter implements RenderingPort {
     return !!this.lastChainParams && chainIsAnimated(this.lastChainParams.passes);
   }
 
+  loopSeconds(): number | undefined {
+    return chainLoopSeconds(this.lastChainParams?.passes ?? []);
+  }
+
   /**
    * Start or stop the animation loop to match the current chain. The loop is
    * needed when an effect advances with `time` OR feeds back on the previous
@@ -827,40 +831,47 @@ export class ThreeJSRenderingAdapter implements RenderingPort {
    * (trails, tunnels) accumulate from a clean start rather than inheriting the live
    * view's state. Sized to the source aspect, capped on the longest side.
    */
-  async captureAnimationFrames(opts: {
-    frameCount: number;
-    fps: number;
-    maxSize: number;
-  }): Promise<ImageData[]> {
-    if (!this.renderer || !this.lastChainParams) return [];
-
+  async captureAnimationFrames<T>(
+    opts: { frameCount: number; fps: number; maxSize: number },
+    consume: (frames: AnimationFrames) => Promise<T>
+  ): Promise<T> {
+    const renderer = this.renderer;
+    const revision = this.revision;
+    if (!renderer || !this.lastChainParams) throw Error('There is no edit to capture.');
     const dims = this.lastChainParams.source.getDimensions();
     const { width, height } = scaleToLongestSide(dims.width, dims.height, opts.maxSize);
-
     const reader = document.createElement('canvas');
     reader.width = width;
     reader.height = height;
-    const ctx = reader.getContext('2d');
-    if (!ctx) return [];
+    const ctx = reader.getContext('2d', { willReadFrequently: true });
+    if (!ctx) throw Error('Animation capture was incomplete.');
 
-    const frames: ImageData[] = [];
-    await this.withRenderSize(width, height, () => {
-      // Start feedback effects from a clean (black) previous frame, so the capture
-      // doesn't inherit the live view's accumulated trails.
-      this.resetFeedback();
+    return this.withRenderSize(width, height, async () => {
+      let active = true;
+      const read = (i: number) => {
+        if (!active || this.revision !== revision || this.renderer !== renderer)
+          throw Error('The edit changed during export.');
+        if (renderer.getContext().isContextLost?.()) throw Error('The rendering context was lost.');
+        // A GIF fallback restarts with the same feedback state as the MP4 attempt.
+        if (i === 0) this.resetFeedback();
+        this.captureTime = i / opts.fps;
+        this.drawChain();
+        ctx.clearRect(0, 0, width, height);
+        ctx.drawImage(renderer.domElement, 0, 0, width, height);
+        return ctx.getImageData(0, 0, width, height);
+      };
       try {
-        for (let i = 0; i < opts.frameCount; i++) {
-          this.captureTime = i / opts.fps;
-          this.drawChain();
-          ctx.drawImage(this.renderer!.domElement, 0, 0, width, height);
-          frames.push(ctx.getImageData(0, 0, width, height));
-        }
+        return await consume({
+          width, height,
+          *[Symbol.iterator]() {
+            for (let i = 0; i < opts.frameCount; i++) yield read(i);
+          },
+        });
       } finally {
-        // Unpin before withRenderSize redraws the restored display frame.
+        active = false;
         this.captureTime = null;
       }
     });
-    return frames;
   }
 
   /** Drop the feedback texture so the next draw starts from a clean (black) frame. */

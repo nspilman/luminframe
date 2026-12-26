@@ -1,3 +1,4 @@
+import type { AnimationFrames } from '@/application/ports/RenderingPort'
 import { Muxer, ArrayBufferTarget } from 'mp4-muxer'
 
 /**
@@ -50,12 +51,11 @@ async function firstSupportedCodec(base: VideoEncoderConfig): Promise<string | n
  * assemble the container. Throws where WebCodecs is unavailable or no H.264
  * config is supported, so callers can fall back to another format.
  */
-export async function encodeMp4(frames: ImageData[], fps: number): Promise<Uint8Array> {
-  if (frames.length === 0) throw new Error('encodeMp4: no frames to encode')
+export async function encodeMp4(frames: AnimationFrames, fps: number): Promise<Uint8Array> {
   if (!isMp4EncodingSupported()) throw new Error('encodeMp4: WebCodecs VideoEncoder unavailable')
 
-  const width = evenDimension(frames[0].width)
-  const height = evenDimension(frames[0].height)
+  const width = evenDimension(frames.width)
+  const height = evenDimension(frames.height)
   const bitrate = bitrateFor(width, height)
 
   const codec = await firstSupportedCodec({ codec: '', width, height, framerate: fps, bitrate })
@@ -75,28 +75,34 @@ export async function encodeMp4(frames: ImageData[], fps: number): Promise<Uint8
       encoderError = e
     },
   })
-  encoder.configure({ codec, width, height, framerate: fps, bitrate })
-
-  const frameDurationUs = Math.round(1_000_000 / fps)
-  frames.forEach((frame, i) => {
-    const videoFrame = new VideoFrame(frame.data, {
-      format: 'RGBA',
-      codedWidth: frame.width,
-      codedHeight: frame.height,
-      // Crop odd captures to the even encode size (≤1px, invisible).
-      visibleRect: { x: 0, y: 0, width, height },
-      timestamp: i * frameDurationUs,
-      duration: frameDurationUs,
-    })
-    // Periodic keyframes keep the clip seekable and every player happy.
-    encoder.encode(videoFrame, { keyFrame: i % fps === 0 })
-    videoFrame.close()
-  })
-
-  await encoder.flush()
-  encoder.close()
-  if (encoderError) throw encoderError
-
-  muxer.finalize()
-  return new Uint8Array(muxer.target.buffer)
+  try {
+    encoder.configure({ codec, width, height, framerate: fps, bitrate })
+    const frameDurationUs = 1_000_000 / fps
+    const keyFrameInterval = Math.max(1, Math.round(fps))
+    let i = 0
+    for (const frame of frames) {
+      const videoFrame = new VideoFrame(frame.data, {
+        format: 'RGBA',
+        codedWidth: frame.width,
+        codedHeight: frame.height,
+        visibleRect: { x: 0, y: 0, width, height },
+        timestamp: Math.round(i * frameDurationUs),
+        duration: Math.round((i + 1) * frameDurationUs) - Math.round(i * frameDurationUs),
+      })
+      try {
+        encoder.encode(videoFrame, { keyFrame: i % keyFrameInterval === 0 })
+      } finally {
+        videoFrame.close()
+      }
+      // Drain queued frames before reading another batch from the GPU.
+      if (++i % 6 === 0) await encoder.flush()
+      if (encoderError) throw encoderError
+    }
+    await encoder.flush()
+    if (encoderError) throw encoderError
+    muxer.finalize()
+    return new Uint8Array(muxer.target.buffer)
+  } finally {
+    if (encoder.state !== 'closed') encoder.close()
+  }
 }

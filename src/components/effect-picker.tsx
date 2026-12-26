@@ -1,6 +1,7 @@
 'use client'
 
 import { refreshOfficialEffects, useOfficialEffects } from '@/hooks/useOfficialEffects'
+import { unavailableLabel } from '@/lib/effectLabel'
 import { originalKey } from '@/lib/shaders/revisionKeys'
 import { officialRecipeKey } from '@/lib/shaders/toEffectDefinition'
 import { LUMINFRAME_DID } from '@/effects-contract'
@@ -376,7 +377,13 @@ export function EffectPicker({
   stack,
   source,
 }: EffectPickerProps) {
-  const { refreshFailed, entries: featured, archive, categories } = useOfficialEffects()
+  const { refreshFailed, entries: featured, archive, categories, names,
+    unavailable = [], usingSaved = [], archiveUnavailable } = useOfficialEffects()
+  const recovery = [
+    unavailable.length && 'Unavailable effects — ' + unavailable.map(uri => unavailableLabel(uri, names)).join(', '),
+    usingSaved.length && 'Using saved versions of ' + usingSaved.map(uri => unavailableLabel(uri, names)).join(', '),
+    archiveUnavailable && 'Couldn’t refresh earlier versions',
+  ].filter(Boolean).join('. ')
   // An updated definition cannot replace a layer or its undo state. Keep
   // the existing version for rendering and hide incompatible new selections.
   const available = useMemo(() => Object.fromEntries(
@@ -399,7 +406,10 @@ export function EffectPicker({
       return !yours.has(entry.key) && !archived.has(key) && !defaults.has(originalKey(key))
     })
     const entries = [...followed.collections.flatMap(c => c.entries), ...network, ...personal, ...featured]
-    const customByKey = new Map(entries.map(entry => [entry.key, entry]))
+    // The registry selected the definition. Take the blurb from that exact
+    // entry too, regardless of which collections also list the key.
+    const customByKey = new Map(entries.filter(entry => entry.effect === available[entry.key])
+      .map(entry => [entry.key, entry]))
     const handles = { ...networkEffects.handles, ...followed.handles, [LUMINFRAME_DID]: 'luminframe.com' }
     const rows = new Map<EffectKey, EffectRow>()
     for (const key of Object.keys(available)) {
@@ -417,7 +427,7 @@ export function EffectPicker({
     // and explicit follows, but a recent shortcut leads to today's version.
     add('recent', 'Recent', recent.map(key => defaults.get(originalKey(key)) ?? key)
       .filter(key => customByKey.has(key)))
-    add('yours', 'Yours', personal.filter(entry => !entry.previewFamily).map(entry => entry.key))
+    add('yours', 'Yours', personal.filter(entry => !entry.previewFamily && !defaults.has(entry.key)).map(entry => entry.key))
     const keys = [...defaults.values()]
     add('featured', 'Featured', keys.filter(key => !familyOf(key, categories)))
     for (const family of effectFamilies) {
@@ -595,8 +605,8 @@ export function EffectPicker({
             <p className="text-xs text-amber-300">This edit keeps an older effect version. Start a new project to use the update.</p>
           )}
           {(officialStatus === 'failed' || refreshFailed) && (
-            <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-2 text-xs text-amber-300">
-              {refreshFailed ? 'Using the saved library. Couldn’t refresh effects.' : 'Couldn’t load the full effect library.'}{' '}
+            <p className="max-h-28 overflow-auto break-words rounded-lg border border-amber-500/30 bg-amber-500/10 p-2 text-xs text-amber-300" role="alert">
+              {recovery ? recovery + '.' : refreshFailed ? 'Using the saved library. Couldn’t refresh effects.' : 'Couldn’t load the full effect library.'}{' '}
               <button type="button" className="underline" onClick={refreshOfficialEffects}>Retry</button>
             </p>
           )}

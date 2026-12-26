@@ -59,11 +59,22 @@ describe('effect record reads', () => {
     expect(global.fetch).toHaveBeenCalledTimes(3)
   })
 
-  it('rejects an unresolved featured reference', async () => {
+  it('keeps working effects and reports incomplete membership for recovery', async () => {
     global.fetch = jest.fn()
       .mockResolvedValueOnce(collection([first.uri, second.uri]))
       .mockResolvedValueOnce(response({ records: [first] }))
-    await expect(fetchOfficialLibrary()).rejects.toThrow('An effect')
+    await expect(fetchOfficialLibrary()).resolves.toMatchObject({
+      records: [first], incomplete: { members: [first.uri, second.uri], archiveUnavailable: false },
+    })
+  })
+
+  it('isolates an unavailable author without treating the result as complete', async () => {
+    const other = first.uri.replace(did, 'did:plc:other')
+    global.fetch = jest.fn().mockResolvedValueOnce(collection([other, first.uri]))
+      .mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(response({ records: [first] }))
+    await expect(fetchOfficialLibrary()).resolves.toMatchObject({
+      records: [first], incomplete: { members: [other, first.uri], archiveUnavailable: false },
+    })
   })
 
   it('accepts an authoritative empty collection without guessing a fallback', async () => {

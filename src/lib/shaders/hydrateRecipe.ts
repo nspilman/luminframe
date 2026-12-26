@@ -1,3 +1,4 @@
+import { recipeImageNeeds } from './publishability'
 import { readParameters } from './parameterValues'
 import { EffectKey, EffectRegistry, ShaderInputVars } from '@/types/shader'
 import { RawRecipeStep } from '@/types/recipe'
@@ -24,7 +25,9 @@ export function readRecipe(recipe: ReadonlyArray<RawRecipeStep>, registry: Effec
     }
     steps.push({ type: step.type, params })
   }
-  return { steps, missing }
+  // Missing photos can be supplied after import. Preserve those layers and
+  // distinguish them from invalid steps that cannot be applied at all.
+  return { steps, missing, imageNeeds: recipeImageNeeds(steps, registry) }
 }
 
 export function hydrateRecipe(recipe: ReadonlyArray<RawRecipeStep>, registry: EffectRegistry) {

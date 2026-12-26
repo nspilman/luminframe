@@ -64,3 +64,10 @@ test('a long caption can go to Luminframe alone but needs shortening for the Blu
   fireEvent.change(screen.getByLabelText(/Alt text/), { target: { value: 'x'.repeat(2001) } })
   expect(screen.getByRole('alert')).toHaveTextContent(/Alt text/)
 })
+
+test('names only the extra photos needed to reuse this recipe', () => {
+  const { rerender } = render(<PublishDialog {...props} imageNeeds={['Layer 2 · Chroma Key (Background Image)']} />)
+  expect(screen.getByText(/recipe omits extra photos/)).toHaveTextContent('Layer 2 · Chroma Key (Background Image)')
+  rerender(<PublishDialog {...props} imageNeeds={[]} />)
+  expect(screen.queryByText(/recipe omits extra photos/)).toBeNull()
+})

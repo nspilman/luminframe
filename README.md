@@ -166,11 +166,13 @@ Open the development editor with `?localEffects=preview` to try the proposed add
 | Light | Spotlight | Place a colored light with a soft edge. |
 | Texture | Film Dust | Add repeatable flecks and scratches. |
 | Composite | Chroma Key | Replace a selected color with a second image. Shared recipes omit the background image. |
-| Time | Slow Zoom | Loop a push in and out around an anchor. Set speed to zero for a still. |
+| Time | Slow Zoom | Loop a push in and out around an anchor. The default export loops over ten seconds. Set speed or Overall Strength to zero for a still. |
 
 1. Run `npm run effects:expand` for a read-only comparison with the account. Review the list in `effects/essentials.json` and the planned counts.
 2. Run `npm run effects:expand -- --stage` to create the missing public records. The featured list stays unchanged. Repeat the check and expect zero missing records.
 3. With the category-aware client deployed, run `npm run effects:expand -- --activate` to feature the new records. Check again for zero pending changes. New items lead each family and existing items keep their relative order.
+
+The first activation adds `essentials-v1` to `installedPacks` on the featured collection. Later runs preserve effects that the curator removed, reordered or recategorized. A collection without that marker is treated as a first installation.
 
 This sequence is independent of the revision migration. Both use the verified account and a repository version check. A conflicting definition stops the operation.
 

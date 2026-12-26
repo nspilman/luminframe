@@ -7,7 +7,7 @@ import { useShaderEditor } from '@/ClientApp/useShaderEditor'
 import { fetchNetworkImages, fetchImageByUri } from '@/infrastructure/atproto/luminframeFeed'
 import { urlToFile } from '@/lib/urlToFile'
 import { useGalleryLinks } from './useGalleryLinks'
-import { stillEffect } from '@/lib/shaders/testEffects'
+import { stillEffect, twoImageEffect } from '@/lib/shaders/testEffects'
 import { useExamplePhoto } from './useExamplePhoto'
 import { useUrlParamAction } from './useUrlParamAction'
 
@@ -134,7 +134,7 @@ test('the initial recipe link survives a StrictMode remount while the library st
 
 const combined = '/music?remix=pic&recipe=look&keep=yes#canvas'
 function galleryWorkspace() {
-  const registry = { still: stillEffect }
+  const registry = { still: stillEffect, composite: twoImageEffect }
   jest.mocked(fetchImageByUri).mockResolvedValue(photo)
   jest.mocked(urlToFile).mockResolvedValue(new File([], 'remix.jpg'))
   return renderHook(() => {
@@ -250,4 +250,35 @@ test('a late effect remix yields to a newer draft even when the slug is unchange
   expect(seed).not.toHaveBeenCalled()
   expect(result.current.search).toBe('')
   expect(notify).toHaveBeenCalledWith(expect.stringContaining('newer work'))
+})
+
+test('a look needing a second image requests confirmation before replacing the stack', async () => {
+  const { result } = galleryWorkspace()
+  const original = decoded('original')
+  const incoming = decoded('incoming')
+  const release = jest.spyOn(incoming, 'dispose')
+  mockDecode.mockResolvedValueOnce(original).mockResolvedValueOnce(incoming)
+  await act(async () => { await result.current.editor.handleImageDrop(new File([], 'original.jpg')) })
+  act(() => result.current.navigate('/music?recipe=first'))
+  await waitFor(() => expect(result.current.editor.appliedEffects[0]?.type).toBe('still'))
+  const recipe = [{ type: 'composite', params: { mixAmount: 0.4 } }]
+  jest.mocked(fetchImageByUri).mockResolvedValue({ ...photo, recipe })
+  const confirm = jest.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
+  try {
+    act(() => result.current.navigate('/music?remix=one&recipe=one'))
+    await waitFor(() => expect(result.current.location.search).toBe(''))
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('Layer 1 · Two Image (Second Image)'))
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('Replace your photo'))
+    expect(result.current.editor.source).toBe(original)
+    expect(release).toHaveBeenCalledTimes(1)
+    expect(result.current.editor.appliedEffects[0].type).toBe('still')
+    act(() => result.current.navigate('/music?recipe=one'))
+    await waitFor(() => expect(result.current.location.search).toBe(''))
+    expect(confirm).toHaveBeenCalledTimes(2)
+    expect(result.current.editor.appliedEffects[0]).toMatchObject({ type: 'composite', params: { mixAmount: 0.4 } })
+    act(() => result.current.editor.handleUndo())
+    expect(result.current.editor.appliedEffects[0].type).toBe('still')
+  } finally {
+    confirm.mockRestore()
+  }
 })

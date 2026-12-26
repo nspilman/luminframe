@@ -33,9 +33,12 @@ import { buildCustomEffectEntries, CustomEffectEntry } from './useCustomEffects'
 export const OFFICIAL_SNAPSHOT_KEY = 'luminframe.officialEffects'
 
 export interface OfficialEffectsState {
-  /** idle → snapshot (serving the cached copy) → loaded; 'failed' only with no snapshot to fall back on. */
+  /** A failed refresh can still offer individually validated entries. */
   status: 'idle' | 'snapshot' | 'loaded' | 'failed'
   refreshFailed?: boolean
+  unavailable?: string[]
+  usingSaved?: string[]
+  archiveUnavailable?: boolean
   entries: CustomEffectEntry[]
   archive: CustomEffectEntry[]
   categories?: CategoryIndex
@@ -56,18 +59,43 @@ export function rekeyOfficialEntries(entries: CustomEffectEntry[]): CustomEffect
   })
 }
 
-function compileLibrary(library: OfficialLibrary) {
-  const { entries } = buildCustomEffectEntries(library.records)
-  const { entries: archive } = buildCustomEffectEntries(library.archive)
+function compileLibrary(library: OfficialLibrary, fallback?: OfficialEffectsState) {
+  const raw = [...library.archive, ...library.records]
+  const { entries: compiled } = buildCustomEffectEntries(raw)
+  const members = library.incomplete?.members ?? library.records.map(r => r.uri)
+  const unavailable: string[] = []
+  const usingSaved: string[] = []
+  const previous = new Map([...(fallback?.archive ?? []), ...(fallback?.entries ?? [])].map(e => [e.key, e]))
+  const current = new Map(compiled.map(e => [e.key, e]))
   const names = Object.create(null) as Record<string, string>
-  for (const { key, effect } of [...archive, ...entries]) {
-    names[key] = effect.name
-    const alias = officialRecipeKey(key)
-    if (alias) names[alias] = effect.name
+  function resolve(uri: string): CustomEffectEntry[] {
+    const key = officialRecipeKey(uri) ?? uri
+    const entry = current.get(uri) ?? previous.get(key)
+    if (!entry) {
+      unavailable.push(uri)
+      return []
+    }
+    if (!current.has(uri)) usingSaved.push(uri)
+    names[uri] = names[key] = entry.effect.name
+    return [entry.key === key ? entry : { ...entry, key }]
+  }
+  const entries = members.flatMap(resolve)
+  const archive = library.archive.flatMap(record => resolve(record.uri))
+  const archiveUnavailable = library.incomplete?.archiveUnavailable
+  if (archiveUnavailable) {
+    // An unreachable publisher cannot tell us which historical recipes
+    // are still supported. Retain known aliases only for replay.
+    const visible = new Set(entries.map(e => e.key))
+    for (const entry of previous.values()) {
+      if (!entry.key.startsWith('at://') && !visible.has(entry.key)) {
+        archive.push(entry)
+        names[entry.key] = entry.effect.name
+      }
+    }
   }
   return {
-    entries: rekeyOfficialEntries(entries), archive: rekeyOfficialEntries(archive),
-    categories: categoryIndex(library.categories ?? []), names,
+    entries, archive, names, unavailable, usingSaved, archiveUnavailable,
+    categories: categoryIndex(library.categories ?? []),
   }
 }
 
@@ -84,7 +112,7 @@ function readSnapshot(): (Pick<OfficialLibrary, 'records'> & Partial<OfficialLib
       const members = parsed.records.map((r: { uri: string }) => r.uri)
       if (!validCategories(parsed.categories, members)) return null
     }
-    return parsed
+    return { records: parsed.records, archive: parsed.archive, categories: parsed.categories }
   } catch {
     return null
   }
@@ -121,12 +149,11 @@ function getState(): OfficialEffectsState {
   return state
 }
 
-function failedRefresh(fallback: OfficialEffectsState) {
+function failedRefresh() {
   fetchStarted = false
   const cached = getState()
-  setState(cached.status === 'snapshot' || (cached.status === 'idle' && cached.entries.length > 0)
-    ? { ...cached, status: 'snapshot', refreshFailed: true }
-    : fallback)
+  const saved = cached.status === 'snapshot' || (cached.status === 'idle' && cached.entries.length > 0)
+  setState(saved ? { ...cached, status: 'snapshot', refreshFailed: true } : { ...cached, status: 'failed' })
 }
 
 export function refreshOfficialEffects(): void {
@@ -134,15 +161,16 @@ export function refreshOfficialEffects(): void {
   fetchStarted = true
   fetchOfficialLibrary()
     .then(library => {
-      const compiled = compileLibrary(library)
-      if (compiled.entries.length !== library.records.length || compiled.archive.length !== library.archive.length) {
-        failedRefresh({ status: 'failed', ...compiled })
+      const compiled = compileLibrary(library, getState())
+      if (compiled.unavailable.length || compiled.usingSaved.length || compiled.archiveUnavailable) {
+        fetchStarted = false
+        setState({ ...compiled, status: compiled.usingSaved.length ? 'snapshot' : 'failed', refreshFailed: true })
         return
       }
       writeSnapshot(library)
       setState({ status: 'loaded', ...compiled })
     })
-    .catch(() => failedRefresh({ ...getState(), status: 'failed' }))
+    .catch(failedRefresh)
 }
 
 function subscribe(listener: () => void): () => void {

@@ -1,4 +1,4 @@
-import { passIsAnimated, chainIsAnimated, motionOf } from './animation'
+import { chainLoopSeconds, passIsAnimated, chainIsAnimated, motionOf } from './animation'
 import { animatedEffect, gatedEffect, stillEffect } from './testEffects'
 
 // Fixtures built through the production factory, one per motion character —
@@ -84,4 +84,21 @@ describe('chainIsAnimated', () => {
       ])
     ).toBe(false)
   })
+})
+
+it('ignores bypassed motion without suppressing another active layer', () => {
+  const amount = { ...animatedEffect, defaultValues: { opacity: 0 } }
+  expect(motionOf(amount)).toBe('gated')
+  expect(passIsAnimated(amount, {})).toBe(false)
+  const bypassed = { effect: animatedEffect, params: { opacity: 0 } }
+  expect(chainIsAnimated([bypassed])).toBe(false)
+  expect(chainIsAnimated([bypassed, { effect: amount, params: { opacity: .3 } }])).toBe(true)
+})
+
+it('aligns declared loops, leaves unspecified motion alone and ignores out-of-budget periods', () => {
+  const effect = { ...gatedEffect, loopRate: 'cyclesPerMinute' as const }
+  const pass = (drift: number, opacity = 1) => ({ effect, params: { drift, opacity } })
+  expect(chainLoopSeconds([pass(6), pass(9)])).toBeCloseTo(20)
+  expect(chainLoopSeconds([pass(30), pass(6, 0), pass(0)])).toBe(2)
+  expect(chainLoopSeconds([pass(.1), pass(1e9), { effect: animatedEffect, params: {} }])).toBeUndefined()
 })
