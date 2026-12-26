@@ -8,6 +8,8 @@ import { createServer } from './server'
 
 const unused = async () => { throw new Error('Unexpected catalog operation') }
 
+const grain = { galleries: unused, items: unused, inspect: unused, loadPhoto: unused }
+
 async function connect(server: ReturnType<typeof createServer>) {
   const [reader, writer] = InMemoryTransport.createLinkedPair()
   const client = new Client({ name: 'cancel-test', version: '1' })
@@ -21,7 +23,7 @@ test('cancelling a catalog read releases the request and leaves the client usabl
   const started = Promise.withResolvers<void>()
   const canceled = Promise.withResolvers<void>()
   const server = createServer({
-    effects: { search: unused, inspect: unused },
+    grain, effects: { search: unused, inspect: unused, resolveDefinition: unused },
     tracks: {
       inspect: unused,
       search: (_query, _limit, signal) => new Promise((_, reject) => {
@@ -68,7 +70,7 @@ test('a search deadline preserves earlier effects only after a page has confirme
     init?.signal?.throwIfAborted()
     throw new Error('Request still running after deadline')
   })
-  const client = await connect(createServer({ effects, tracks: { search: unused, inspect: unused } }))
+  const client = await connect(createServer({ effects, grain, tracks: { search: unused, inspect: unused } }))
   t.after(() => client.close())
   const search = () => client.callTool({ name: 'search_effects', arguments: {} })
   const partial = await search()

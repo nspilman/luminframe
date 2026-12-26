@@ -8,9 +8,10 @@ stack real-time WebGL effects on it, and publish the result to the AT Protocol
 
 ## Local MCP server
 
-[Connect Codex to Luminframe](docs/mcp.md) to search plyr.fm metadata,
-browse the featured effect library and inspect sound-responsive controls.
-The local server is read-only and requires no publishing credentials.
+[Connect Codex to Luminframe](docs/mcp.md) to search plyr.fm, browse Grain
+galleries, inspect sound-responsive effects and check local rendering. The
+server is read-only by default. Enable private drafts to save compositions
+locally and open them in the editor. No publishing credentials are needed.
 
 ## Image and Music modes (local integration)
 

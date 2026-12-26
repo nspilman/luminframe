@@ -1,9 +1,15 @@
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { createEffectCatalog } from '@/infrastructure/atproto/EffectCatalog'
 import { createTrackCatalog } from '@/infrastructure/audio/TrackCatalog'
+import { createGrainCatalog } from '@/infrastructure/atproto/GrainCatalog'
+import { draftDirectory } from './draftDirectory'
 import { createServer } from './server'
 
-const server = createServer({ tracks: createTrackCatalog(), effects: createEffectCatalog() })
+const server = createServer({
+  tracks: createTrackCatalog(),
+  effects: createEffectCatalog(),
+  grain: createGrainCatalog(),
+}, draftDirectory(process.env.LUMINFRAME_DRAFT_DIR))
 await server.connect(new StdioServerTransport())
 
 // The SDK closes outstanding requests when the transport closes. EOF from a

@@ -1,21 +1,20 @@
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
+import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { readComposition } from '@/domain/composition/Composition'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 
-test('a read-only assistant discovers a track and a sound-responsive color control over stdio', async t => {
+async function session(t: TestContext, directory?: string) {
   const client = new Client({ name: 'luminframe-smoke-test', version: '1' })
   t.after(() => client.close())
   await client.connect(new StdioClientTransport({
     command: process.execPath,
+    env: directory ? { LUMINFRAME_DRAFT_DIR: directory } : {},
     args: ['--import', 'tsx', '--import', './tests/mcp/fixtures.mjs', 'mcp/index.ts'],
   }))
-
-  const { tools } = await client.listTools()
-  assert.deepEqual(tools.map(tool => tool.name).sort(), [
-    'capabilities', 'inspect_effect', 'inspect_track', 'search_effects', 'search_tracks',
-  ])
-  for (const tool of tools) assert.equal(tool.annotations?.readOnlyHint, true, tool.name)
 
   async function call(name: string, args: Record<string, unknown>) {
     const response = await client.callTool({ name, arguments: args })
@@ -25,7 +24,24 @@ test('a read-only assistant discovers a track and a sound-responsive color contr
     return response.structuredContent
   }
 
+  return { client, call }
+}
+
+const photoUri = 'at://did:plc:5mo4amsmatgfmzpeqqsuetot/social.grain.photo/sky'
+
+test('a read-only assistant discovers a track and a sound-responsive color control over stdio', async t => {
+  const { client, call } = await session(t)
+  const { tools } = await client.listTools()
+  assert.deepEqual(tools.map(tool => tool.name).sort(), [
+    'browse_grain_galleries', 'capabilities', 'check_preview', 'inspect_effect', 'inspect_grain_photo',
+    'inspect_track', 'list_grain_gallery_items', 'search_effects', 'search_tracks',
+  ])
+  for (const tool of tools) assert.equal(tool.annotations?.readOnlyHint, true, tool.name)
+
   assert.equal((await call('capabilities', {})).readOnly, true)
+  const { photo } = await call('inspect_grain_photo', { uri: photoUri })
+  assert.ok(photo && typeof photo === 'object' && 'broadcastAvailable' in photo)
+  assert.equal(photo.broadcastAvailable, false)
   const denied = await client.callTool({ name: 'publish_effect', arguments: {} })
   assert.equal(denied.isError, true)
   for (const args of [
@@ -117,4 +133,39 @@ test('a clean client can start, close and start again without a browser or crede
     }
     assert.equal(transport.pid, null)
   }
+})
+
+test('only opt-in sessions can create and reopen a local editor backup over stdio', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'luminframe-client-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const { client, call } = await session(t, directory)
+  const capabilities = await call('capabilities', {})
+  assert.equal(capabilities.privateDrafts, true)
+  assert.equal(capabilities.readOnly, false)
+  const { tools } = await client.listTools()
+  assert.deepEqual(tools.filter(tool => !tool.annotations?.readOnlyHint).map(t => t.name).sort(),
+    ['create_draft', 'save_draft'])
+  assert.deepEqual(await readdir(directory), [])
+
+  const { effects } = await call('search_effects', { query: 'Split Tone' })
+  const { photo } = await call('inspect_grain_photo', { uri: photoUri })
+  assert.ok(Array.isArray(effects) && photo && typeof photo === 'object' && 'cid' in photo)
+  const { uri, cid } = effects[0]
+  const trackId = 'trk_aaaaaaaaaaaaaaaaaaaaaaaa.demo'
+  const { draftId, revision } = await call('create_draft', {
+    name: 'Night sky', trackId, photo: { uri: photoUri, cid: photo.cid }, effects: [{ uri, cid }],
+  })
+  assert.equal(revision, 1)
+  await client.close()
+
+  const reopened = await session(t, directory)
+  const current = await reopened.call('inspect_draft', { draftId })
+  assert.equal(current.revision, 1)
+  const files = await readdir(directory)
+  assert.equal(files.length, 1)
+  const project = readComposition(JSON.parse(await readFile(join(directory, files[0]), 'utf8')))
+  assert.equal(project.id, draftId)
+  assert.equal(project.music.trackId, trackId)
+  assert.equal(project.editor.images[0].credit?.uri, photoUri)
+  assert.equal(project.editor.effects[0].type, uri)
 })

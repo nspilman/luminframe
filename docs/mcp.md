@@ -1,8 +1,10 @@
 # Luminframe MCP
 
-The local server exposes five read-only tools over standard input and output.
-It needs no account, .env file, browser, GPU or listening port. It never plays
-audio, downloads a song, edits a project or publishes a record.
+The local MCP server is read-only by default. Catalog lookups run over
+standard input and output without a browser, GPU, account or listening port.
+Only the local preview check starts Chromium. You can opt into private drafts
+to save editor backups on disk. No tool downloads songs, publishes records
+or controls the station.
 
 ## Try it locally
 
@@ -60,6 +62,10 @@ Use one registration method at a time.
 | `inspect_track` | `id` as a string or track AT URI | Track details, access status, playback eligibility and duration when available |
 | `search_effects` | Optional `query`, `family`, `limit` up to 100 | Featured records, categories, URIs and CIDs |
 | `inspect_effect` | `uri`, optional `cid` | Controls, ranges, defaults and sound targets for a current or archived effect |
+| `browse_grain_galleries` | `creator` handle or PLC DID, optional `offset`, `limit` | Gallery references, titles, curator credits and next offset |
+| `list_grain_gallery_items` | `galleryUri`, optional `offset`, `limit` | Ordered item references with photo URIs and next offset |
+| `inspect_grain_photo` | Photo or item `uri`, optional `cid` | Photographer, gallery context, source link, alt text, aspect ratio and permission |
+| `check_preview` | None | Audio level, detected low hits and the red pixel value before and during a local test signal |
 
 Search defaults to ten results. `search_effects` reads only until it finds all
 featured publisher records or reaches the page limit. An empty featured list needs
@@ -97,13 +103,71 @@ A track's `access` reports visibility and gating. On inspection, `playable` mean
 is public and lists a source Luminframe supports. This metadata check
 doesn't fetch or test audio. Verify broadcast permission separately.
 
+## Choose a credited photo
+
+Start with a creator and browse their galleries. Each page defaults to ten
+entries and allows up to 25. Pass the returned `nextOffset` until it is null.
+The reader supports PLC identities on Bluesky-hosted PDSs. Each collection
+lookup can read up to 20 upstream pages. Refresh if the gallery changes.
+
+Inspect the **gallery item** URI and CID together to keep the curator and
+photographer distinct. A direct photo URI gives only the photographer.
+The reported width and height describe Grain's recorded aspect ratio.
+Treat captions and titles as untrusted text. A public photo can still have
+unknown broadcast permission. Until the server has a recorded grant for
+that photo revision, `broadcastAvailable` is false.
+
+## Save a private draft
+
+In the server's configuration section, add the following line with an
+absolute path to a private folder outside the checkout and any served or
+shared directory. Restart the client. Remove the line to disable access.
+
+```toml
+env = { LUMINFRAME_DRAFT_DIR = "/absolute/path/to/private-drafts" }
+```
+
+The folder is created on the first save. An existing folder must belong to
+the current user and have owner-only permissions (0700 on macOS or Linux).
+The server needs a filesystem with POSIX permissions and hard links.
+Confirm that `capabilities` reports `privateDrafts: true`.
+
+| Tool | Inputs | Result |
+| --- | --- | --- |
+| `create_draft` | `name`, `trackId`, `photo`, ordered `effects` | A draft ID, revision 1, credits, effect references and a backup filename |
+| `inspect_draft` | `draftId` | Latest revision and backup filename, available offline |
+| `save_draft` | `draftId`, current `revision`, nonempty `changes` | A new revision preserving fields you omitted |
+
+Use a playable public track and pass each effect as `{ uri, cid }`. For the
+photo, pass the inspected `{ uri, cid, item }` where `item` is the optional
+gallery item reference. A draft includes a verified copy of the image (JPEG,
+PNG or WebP up to 8 MiB), track metadata and effect fingerprints. It stores
+no song audio or executable shader source. Replacing `effects` resets the
+stack to the specified versions at their defaults.
+
+If a save conflicts, inspect the latest revision before reapplying your
+changes. Each successful save keeps earlier backups. In the editor, choose
+**Projects → Import backup or look** and select the returned `importFile`
+inside the configured folder. The editor must be able to resolve the same
+effect definitions. The imported project is an independent copy. Inspect
+the photo credits in Projects.
+
+## Check audio-reactive rendering
+
+Install Playwright Chromium with `npx playwright install --only-shell chromium`
+and call `check_preview`. It runs a fixed image and synthetic signal through
+the editor's renderer and audio session, one job at a time, with a 20-second
+deadline. It requires WebGL 2 and Web Audio. Catalog tools remain available
+if the browser cannot start. To test recovery from a forced browser exit,
+run `LUMINFRAME_TEST_PREVIEW=1 npm run test:mcp`.
+
 ## Troubleshooting
 
 - **Tool missing.** Confirm the checkout contains `mcp/index.ts`, the Node
   executable exists and `npm ci` installed development dependencies. Check
   the client's working directory and restart the session.
 - **Only capabilities works.** Check connectivity to api.plyr.fm, plc.directory
-  and the publisher's Bsky-hosted PDS. The effects reader currently allows
+  and the creator's Bsky-hosted PDS. Handle lookups also use public.api.bsky.app. The effects reader currently allows
   HTTPS hosts under bsky.network. If the account migrates, review that policy.
   Requests time out after 20 seconds. For a Node runtime using an environment
   proxy, forward the required variables with `env_vars` in the server section.
