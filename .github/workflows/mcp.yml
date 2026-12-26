@@ -16,5 +16,10 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run check:mcp
+      - name: Install Chromium for the local preview check
+        if: matrix.node == 24
+        run: npx playwright install --with-deps --only-shell chromium
       - run: npm run test:mcp
+        env:
+          LUMINFRAME_TEST_PREVIEW: ${{ matrix.node == 24 && '1' || '0' }}
       - run: npm test -- --runInBand
