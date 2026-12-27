@@ -40,6 +40,10 @@ const ensureColor = (value: number[] | Float32Array | Color | null | undefined):
   return Color.fromRGB(arr[0], arr[1], arr[2]);
 };
 
+export const redirectEffectBody = (body: string): string => body
+  .replace(/gl_FragColor/g, 'lfFragColor')
+  .replace(/\bvoid\s+main\s*\(/, 'void lfEffectMain(');
+
 /**
  * Wrap an effect body so its result is blended with the effect's input by an
  * `opacity` uniform (0 = input untouched, 1 = full effect). Applied to every
@@ -52,12 +56,9 @@ const ensureColor = (value: number[] | Float32Array | Color | null | undefined):
  * effect's opacity is its layer strength over the accumulated edit.
  */
 export const wrapBodyWithOpacity = (body: string): string => {
-  const redirected = body
-    .replace(/gl_FragColor/g, 'lfFragColor')
-    .replace(/\bvoid\s+main\s*\(/, 'void lfEffectMain(');
   return `
 vec4 lfFragColor;
-${redirected}
+${redirectEffectBody(body)}
 void main() {
   lfEffectMain();
   vec4 lfSrcColor = texture2D(imageTexture, vUv);

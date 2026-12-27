@@ -1,4 +1,5 @@
-import { validateDraftDef, bodyLinesFromCompileLog } from './effectDraftValidation'
+import { validateDraftDef } from './effectDraftValidation'
+import { checkEffectCompiles, compileErrors } from './shaders/compileCheck'
 import { EffectDefinition, buildEffectRecord, parseEffectRecord } from '@/effects-contract'
 
 const validDef: EffectDefinition = {
@@ -50,26 +51,41 @@ describe('validateDraftDef', () => {
   })
 })
 
-describe('bodyLinesFromCompileLog', () => {
-  // A draft with K declarationVars compiles with 5 + K lines before the body:
-  // precision, vUv, time, prevFrame, K uniforms, lfFragColor. K = 4 here
-  // (imageTexture + amount + resolution + opacity), so offset = 9.
-  const K = 4
+describe('author-facing compile errors', () => {
+  function errors(body: string) {
+    let lines: string[] = []
+    const gl = {
+      createShader: () => ({}), deleteShader: jest.fn(), compileShader: jest.fn(),
+      getShaderParameter: () => false,
+      shaderSource: (_: unknown, source: string) => { lines = source.split('\n') },
+      getShaderInfoLog: () => [
+        'WARNING: 0:2: extension',
+        'ERROR: 0:2: preamble',
+        'ERROR: 0:' + (lines.findIndex(line => line.includes('missingControl')) + 1) + ': unknown input',
+        'ERROR: 0:' + lines.length + ': wrapper',
+      ].join('\n'),
+    }
+    const result = validateDraftDef({ ...validDef, body }, effect =>
+      checkEffectCompiles(effect, gl as unknown as WebGL2RenderingContext))
+    expect(gl.deleteShader).toHaveBeenCalledTimes(1)
+    return compileErrors(result.compile)
+  }
 
-  it('maps an assembled line back into the body', () => {
-    // Assembled line 12 − 9 = body line 3.
-    expect(bodyLinesFromCompileLog("ERROR: 0:12: 'x' : undeclared identifier", K)).toEqual([
-      { bodyLine: 3, message: "'x' : undeclared identifier" },
+  it('locates errors against the actual submitted code and excludes generated lines', () => {
+    expect(errors('void main() {\n\n  gl_FragColor = vec4(missingControl);\n}')).toEqual([
+      { bodyLine: null, message: 'preamble' },
+      { bodyLine: 3, message: 'unknown input' },
+      { bodyLine: null, message: 'wrapper' },
     ])
   })
 
-  it('a preamble-line error keeps a null location', () => {
-    // Assembled line 5 is a generated uniform declaration, not the author's text.
-    expect(bodyLinesFromCompileLog('ERROR: 0:5: syntax error', K)[0].bodyLine).toBeNull()
+  it('avoids guessing locations when rewriting the entry point changes line counts', () => {
+    expect(errors('void\nmain() { gl_FragColor = vec4(missingControl); }')[1].bodyLine).toBeNull()
   })
 
-  it('collects every ERROR line and ignores the rest', () => {
-    const log = "WARNING: 0:2: extension\nERROR: 0:10: first\nERROR: 0:11: second"
-    expect(bodyLinesFromCompileLog(log, K).map((e) => e.message)).toEqual(['first', 'second'])
+  it('keeps unstructured driver messages visible', () => {
+    expect(compileErrors({ status: 'failed', log: 'Compiler unavailable' })).toEqual([
+      { bodyLine: null, message: 'Compiler unavailable' },
+    ])
   })
 })

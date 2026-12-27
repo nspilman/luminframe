@@ -1,5 +1,6 @@
 import { ShaderEffect } from '@/types/shader'
 import { shaderBuilder } from '@/shaders/shaderBuilder'
+import { redirectEffectBody } from '@/lib/shaderConfig'
 
 /**
  * The compile gate for runtime-loaded effects: the grammar (effects-contract)
@@ -15,8 +16,36 @@ import { shaderBuilder } from '@/shaders/shaderBuilder'
  */
 export type CompileCheck =
   | { status: 'ok' }
-  | { status: 'failed'; log: string }
+  | { status: 'failed'; log: string; diagnostics?: BodyCompileError[] }
   | { status: 'unavailable' }
+
+export interface BodyCompileError {
+  bodyLine: number | null
+  message: string
+}
+
+export function compileErrors(check: CompileCheck | null): BodyCompileError[] {
+  if (check?.status !== 'failed') return []
+  return check.diagnostics?.length ? check.diagnostics : [{ bodyLine: null, message: check.log || 'The shader could not compile.' }]
+}
+
+/** Locate the authored region in the exact shader submitted to WebGL. Generated
+ * lines and ambiguous rewrites (e.g. a multiline main declaration) stay unnumbered. */
+function diagnostics(log: string, source: string, rawBody?: string): BodyCompileError[] {
+  const body = redirectEffectBody(rawBody ?? '')
+  const at = body ? source.indexOf(body) : -1
+  const length = body.split('\n').length
+  const offset = at >= 0 && rawBody?.split('\n').length === length
+    ? source.slice(0, at).split('\n').length - 1 : null
+  const errors: BodyCompileError[] = []
+  for (const line of log.split('\n')) {
+    const match = line.match(/ERROR:\s*\d+:(\d+):\s*(.*)/)
+    if (!match) continue
+    const n = offset === null ? 0 : Number(match[1]) - offset
+    errors.push({ bodyLine: n > 0 && n <= length ? n : null, message: match[2].trim() })
+  }
+  return errors
+}
 
 // One context for every check, created lazily and kept. A context per call
 // looked tidy — each was lose-context'd in a finally — but iOS WebKit caps
@@ -60,7 +89,8 @@ export function checkEffectCompiles(effect: ShaderEffect, gl = compileContext())
     if (gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
       return { status: 'ok' }
     }
-    return { status: 'failed', log: gl.getShaderInfoLog(shader) ?? 'unknown compile error' }
+    const log = gl.getShaderInfoLog(shader) ?? 'unknown compile error'
+    return { status: 'failed', log, diagnostics: diagnostics(log, source, effect.rawBody) }
   } finally {
     gl.deleteShader(shader)
   }

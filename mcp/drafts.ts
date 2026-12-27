@@ -20,6 +20,7 @@ import { annotations, catalogLookup, effectRef, result, trackId } from './toolSu
 export interface DraftSources {
   directory: string
   access: StationAccess
+  trial?: typeof import('./compileCandidate').compileCandidate
   tracks: Pick<TrackCatalogPort, 'inspect'>
   grain: Pick<GrainCatalogPort, 'loadPhoto'>
   effects: EffectDefinitionSource
@@ -28,7 +29,7 @@ export interface DraftSources {
 const name = z.string().trim().min(1).max(100)
 const grainRef = photo.pick({ uri: true, cid: true })
 const item = grainRef.optional()
-const layers = z.array(effectRef).min(1).max(MAX_COMPOSITION_EFFECTS)
+const layers = z.array(effectRef).max(MAX_COMPOSITION_EFFECTS)
 const input = z.strictObject({
   name,
   trackId,
@@ -53,7 +54,8 @@ function summary(draft: Draft, revision: number, diff?: string[]) {
     track: { id: trackId, uri: trackId ? trackUri(trackId) : null, title: music.title, artist: music.artist },
     photo: editor.images[0]?.credit,
     effects: editor.effects.map(({ type, params, sound }) => ({
-      uri: type, cid: effectCids[type],
+      uri: type, ...(editor.privateEffects?.[type]
+        ? { name: editor.privateEffects[type].name } : { cid: effectCids[type] }),
       ...(Object.keys(params).length && {
         params: Object.fromEntries(Object.entries(params).map(([key, value]) => [key, 'v' in value ? value.v : null])),
       }),
@@ -77,6 +79,8 @@ async function photoAsset(ref: Input['photo'], grain: DraftSources['grain'], sig
 }
 
 async function compose(sources: DraftSources, changes: Partial<Input>, signal: AbortSignal, previous?: Draft) {
+  if (changes.effects?.length === 0 && !changes.edits?.some(e => e.op === 'author' || e.op === 'add'))
+    throw Error('Include a published effect or an edit that adds a layer.')
   const now = new Date().toISOString()
   const name = changes.name ?? previous?.name
   let music = previous?.music
@@ -94,7 +98,7 @@ async function compose(sources: DraftSources, changes: Partial<Input>, signal: A
   }
   const pins = previous?.effectCids ?? {}
   const stack = changes.effects || changes.edits
-    ? await prepareStack(editor, pins, sources.effects, signal, changes.effects, changes.edits)
+    ? await prepareStack(editor, pins, sources, signal, changes.effects, changes.edits)
     : { editor, effectCids: pins, diff: undefined }
   const draft: Draft = {
     $type: COMPOSITION_TYPE, version: 1, id: previous?.id ?? randomUUID(), name,
@@ -133,12 +137,12 @@ export function registerDraftTools(server: McpServer, sources: DraftSources) {
 
   if (!access.canEditDrafts) return
   server.registerTool('create_draft', {
-    description: 'Create a private local backup from a plyr.fm track, pinned Grain photo and ordered effect versions at defaults. Include the gallery item reference for curator credit. Use Import backup or look in Projects to open the returned file. No broadcast permission is implied.',
+    description: 'Create a private local backup from a plyr.fm track, pinned Grain photo and ordered effect versions at defaults. For a private GLSL effect alone, pass an empty effects array and an author edit. Include the gallery item reference for curator credit. Use Import backup or look in Projects to open the returned file. No broadcast permission is implied.',
     annotations: writes, inputSchema: input, outputSchema,
   }, (data, ctx) => save(data, writeSignal(ctx.signal)))
 
   server.registerTool('save_draft', {
-    description: 'Save against the latest revision. Omit effects to preserve the stack. Supplying effects resets it before edits. Edits run in order with zero-based indices. Add appends. Set edits the resting value. Map replaces the target connection using an absolute peak, accents means low hits. Timing is in seconds. Use restoreRevision alone to copy an older backup into a new revision.',
+    description: 'Save against the latest revision. Omit effects to preserve the stack. Supplying effects resets it before edits. Edits run in order with zero-based indices. Add appends a published layer. Author tests and appends a private GLSL layer with an optional fork reference, inheriting its parameters unless replaced. Set edits the resting value. Map replaces the target connection using an absolute peak, accents means low hits. Timing is in seconds. Use restoreRevision alone to copy an older backup into a new revision.',
     annotations: writes, outputSchema,
     inputSchema: z.strictObject({
       draftId, revision, changes: z.union([

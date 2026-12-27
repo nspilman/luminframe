@@ -1,4 +1,6 @@
 import { EffectDefinition, EffectParamDef } from '@/effects-contract'
+import { isPrivateEffectKey } from '@/domain/composition/SerializedSession'
+import { parseDraftDefinition } from '@/effects-contract/draftDefinition'
 import { createShaderRecord, createShaderVariable } from '@/lib/shaderConfig'
 import type { EffectRegistry, ShaderEffect } from '@/types/shader'
 import { officialType } from './toEffectDefinition'
@@ -64,4 +66,14 @@ export function hydratePublishedEffect(uri: string, def: EffectDefinition): Shad
 
 export function hydratePublishedEffects(definitions: Record<string, EffectDefinition>): EffectRegistry {
   return Object.fromEntries(Object.entries(definitions).map(([uri, def]) => [uri, hydratePublishedEffect(uri, def)]))
+}
+
+/** Private layers keep their own source and never enter the shared catalog. */
+export function hydratePrivateEffects(definitions: Record<string, EffectDefinition> = {}): EffectRegistry {
+  return Object.fromEntries(Object.entries(definitions).map(([key, value]) => {
+    if (!isPrivateEffectKey(key)) throw Error('Invalid private effect key.')
+    const parsed = parseDraftDefinition(value)
+    if (!parsed.ok) throw Error(parsed.errors.join(' '))
+    return [key, { ...hydrateEffectDefinition(parsed.def), privateDefinition: parsed.def }]
+  }))
 }

@@ -1,5 +1,5 @@
 import { Textarea } from '@/components/ui/textarea'
-import { BodyCompileError } from '@/lib/effectDraftValidation'
+import type { BodyCompileError } from '@/lib/shaders/compileCheck'
 
 type GlslEditorProps = {
   body: string

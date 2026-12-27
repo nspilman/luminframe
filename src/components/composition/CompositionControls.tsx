@@ -40,6 +40,9 @@ function ProjectLibrary({ work, hasPhoto, done }: { work: Projects; hasPhoto: bo
       throw Error('Choose a Luminframe backup or look ending in .luminframe.json.')
     }
     const c = importedComposition(data, crypto.randomUUID(), new Date().toISOString())
+    if (c.editor.privateEffects && !window.confirm(
+      'This backup includes custom shader code that will run on your GPU. Only open backups you trust. Open this project?'
+    )) return
     if (await work.open(c, 'import')) done()
   }
   return (

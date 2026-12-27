@@ -192,3 +192,30 @@ test('Projects credits the active photo only and falls back to a curator DID', a
   rerender(<Editor />)
   expect(screen.queryByText(/Photo by/)).toBeNull()
 })
+
+test('declining a private shader backup leaves the library open and the workspace unchanged', async () => {
+  const confirm = jest.spyOn(window, 'confirm').mockReturnValue(false)
+  try {
+    render(<Editor hasPhoto={false} />, { wrapper: MemoryRouter })
+    fireEvent.click(screen.getByRole('button', { name: 'Open project' }))
+    const input = screen.getByLabelText('Import backup or look')
+    await waitFor(() => expect(input).toBeEnabled())
+    const type = 'draft://private-' + crypto.randomUUID()
+    const data = JSON.stringify({
+      $type: 'com.luminframe.composition', version: 1, id: 'id', name: 'Private',
+      createdAt: '2026-01-01', updatedAt: '2026-01-01', music: { ...initialSoundSelection(), reducedMotion: false },
+      editor: {
+        version: 4, sourceId: 'photo', selectedShader: null, draft: {}, effects: [{ type, params: {} }],
+        images: [{ id: 'photo', url: 'data:image/png;base64,AAAA' }],
+        effectVersions: { [type]: 'v1:sha256:' + 'a'.repeat(64) },
+        privateEffects: { [type]: { name: 'Test', env: 1, params: [], body: 'void main(){gl_FragColor=vec4(1.);}' } },
+      },
+    })
+    fireEvent.change(input, { target: { files: [{ size: data.length, text: async () => data }] } })
+    await waitFor(() => expect(confirm).toHaveBeenCalledWith(expect.stringMatching(/custom shader code/)))
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    expect(store.saveComposition).not.toHaveBeenCalled()
+  } finally {
+    confirm.mockRestore()
+  }
+})

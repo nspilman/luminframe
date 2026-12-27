@@ -18,6 +18,10 @@ import { createEffectCatalog } from '@/infrastructure/atproto/EffectCatalog'
 import { restoreEdit } from '@/lib/restoreEdit'
 import { hydratePublishedEffect } from '@/lib/shaders/customEffects'
 import { stillEffect } from '@/lib/shaders/testEffects'
+import { createStationAccess } from '@/application/station/StationAccess'
+import { toMusicSession } from '@/domain/composition/MusicArrangement'
+import { withEffectVersions } from '@/lib/shaders/effectVersions'
+import { browserOnlyEffectKey } from '@/lib/shaders/publishability'
 import { createServer } from './server'
 
 const photographer = { did: 'did:plc:' + 'a'.repeat(24), handle: 'photo.test' }
@@ -42,7 +46,7 @@ async function workspace(t: TestContext) {
   return join(root, 'drafts')
 }
 
-async function connect(t: TestContext, directory: string, offline = false, audio?: string) {
+async function connect(t: TestContext, directory: string, offline = false, audio?: string, options: Parameters<typeof createServer>[1] = {}) {
   const effects = createEffectCatalog(offline ? unused : async (input, init) => {
     assert.equal(init?.method ?? 'GET', 'GET')
     const url = new URL(String(input))
@@ -73,7 +77,7 @@ async function connect(t: TestContext, directory: string, offline = false, audio
         }
       },
     },
-  }, { drafts: directory, audio })
+  }, { drafts: directory, audio, ...options })
   const [reader, writer] = InMemoryTransport.createLinkedPair()
   const client = new Client({ name: 'draft-test', version: '1' })
   await server.connect(writer)
@@ -259,4 +263,68 @@ test('a missing effect prevents a preview without altering the saved draft', asy
   await call('preview_draft', { draftId, revision, timestamps: [.5] }, /version not found/)
   assert.equal(missing.mock.callCount(), 1)
   assert.deepEqual(await call('inspect_draft', { draftId }), saved)
+})
+
+const author = {
+  op: 'author', name: 'Quiet glow', fork: effect,
+  body: 'void main() { gl_FragColor = texture2D(imageTexture, vUv) * amount; }',
+}
+
+test('a private fork keeps its own contract across local import, edits, removal and recovery', async t => {
+  const directory = await workspace(t)
+  const trial = t.mock.fn(async () => {})
+  const { call, effects } = await connect(t, directory, false, undefined, { trial })
+  const { draftId } = await call('create_draft', input)
+  const edits = [author, { op: 'map', index: 2, target: 'amount', feature: 'highs', peak: 1.5 }]
+  const second = await call('save_draft', { draftId, revision: 1, changes: { edits } })
+  assert.equal(trial.mock.callCount(), 1)
+  const { edit, imported, definition } = await reopen(t, join(directory, String(second.importFile)), effects)
+  const key = edit.effects[2].type
+  assert.equal(browserOnlyEffectKey([key]), key)
+  assert.equal(edit.definitions[key].rawBody, author.body)
+  assert.equal(edit.definitions[key].defaultValues.amount, .5)
+  assert.equal(soundRoutes(edit.effects[2].sound)[0].peak, 1.5)
+  assert.equal(edit.definitions[effect.uri].rawBody, definition.rawBody)
+  assert.notEqual(definition.rawBody, author.body)
+  const { privateEffects, ...snapshot } = imported.editor
+  assert.deepEqual((await withEffectVersions(snapshot, edit.definitions)).privateEffects, privateEffects)
+  assert.throws(() => toMusicSession(imported.editor), /private effects/)
+  assert.throws(() => readComposition({ ...imported, editor: {
+    ...snapshot, privateEffects: { [effect.uri]: privateEffects![key] },
+  } }))
+  const original = privateEffects![key]
+  await assert.rejects(restoreEdit({ ...snapshot, privateEffects: {
+    [key]: { ...original, body: original.body.replace('amount', '1.0') },
+  } }, { [effect.uri]: definition }), /changed/)
+  const local = await connect(t, directory, true)
+  const removed = await local.call('save_draft', { draftId, revision: 2, changes: { edits: [{ op: 'remove', index: 2 }] } })
+  assert.deepEqual(removed.effects, input.effects)
+  assert.ok(!(await readFile(join(directory, String(removed.importFile)), 'utf8')).includes(author.body))
+  const restored = await local.call('save_draft', { draftId, revision: 3, changes: { restoreRevision: 2 } })
+  assert.deepEqual(restored.effects, second.effects)
+  assert.deepEqual((await local.call('inspect_draft', { draftId })).effects, second.effects)
+})
+
+test('bad controls, a broken shader and a revoked session leave the previous revision intact', async t => {
+  const directory = await workspace(t)
+  const access = createStationAccess({ actor: 'local', editDrafts: true })
+  const trial = t.mock.fn(async () => { throw Error('Line 1 — missingControl') })
+  const { call, client } = await connect(t, directory, false, undefined, { access, trial })
+  const { draftId, importFile } = await call('create_draft', input)
+  const save = (change: object, error: RegExp) => call('save_draft',
+    { draftId, revision: 1, changes: { edits: [{ ...author, ...change }] } }, error)
+  await save({ params: [{ type: 'range', name: 'n', label: 'Amount', min: 0, max: 1, step: .1, default: 2 }] }, /default outside/)
+  await save({ params: [{ type: 'boolean', name: 'n', label: 'Overall Strength', default: true }] }, /built-in/)
+  await save({ approved: true }, /validation/i)
+  assert.equal(trial.mock.callCount(), 0)
+  await save({}, /missingControl/)
+  assert.equal(trial.mock.callCount(), 1)
+  const pending = await connect(t, directory, false, undefined, { access, trial: async () => access.revoke() })
+  await pending.call('save_draft', { draftId, revision: 1, changes: { edits: [author] } }, /cancel|abort|authorized/i)
+  await call('save_draft', { draftId, revision: 1, changes: { name: 'late' } }, /authorized/)
+  assert.equal((await call('capabilities', {})).readOnly, true)
+  for (const name of ['approve_broadcast', 'grant_access', 'start_broadcast']) {
+    assert.ok((await client.callTool({ name, arguments: { approved: true } })).isError)
+  }
+  assert.deepEqual(await readdir(directory), [importFile])
 })

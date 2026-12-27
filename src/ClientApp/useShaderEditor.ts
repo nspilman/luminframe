@@ -1,4 +1,5 @@
 import { replaySources } from '@/lib/shaders/foreignEffects'
+import { checkEffectCompiles } from '@/lib/shaders/compileCheck'
 import { withEffectVersions } from '@/lib/shaders/effectVersions'
 import { RenderLayout } from '@/domain/rendering/RenderLayout'
 import { type MutableRefObject, useLayoutEffect, useState, useCallback, useEffect, useMemo, useRef } from 'react'
@@ -104,9 +105,11 @@ export function useShaderEditor(
   const visibleEffects = useMemo(() => preview.visibleEffects, [preview])
   const changed = options.catalog && visibleEffects.find(({ type }) =>
     !sameEffectDefinition(registry[type], options.catalog?.[type]))
-  const publicationError = changed
-    ? (registry[changed.type]?.name ?? unavailableLabel(changed.type)) + ' changed or was removed. Replace the layer before publishing.'
-    : undefined
+  const privateLayer = visibleEffects.find(({ type }) => registry[type]?.privateDefinition)
+  const publicationError = privateLayer
+    ? registry[privateLayer.type].name + ' is private. Hide or remove it before publishing.'
+    : changed && (registry[changed.type]?.name ?? unavailableLabel(changed.type)) +
+      ' changed or was removed. Replace the layer before publishing.'
 
   const {
     canvasRef,
@@ -365,6 +368,15 @@ export function useShaderEditor(
       const borrowed = document.images?.length ? undefined : (source ?? undefined)
       const recovery = replaySources(catalog, registry)
       const restored = await restoreEdit(document, catalog, borrowed, recovery)
+      try {
+        for (const key of Object.keys(document.privateEffects ?? {})) {
+          if (checkEffectCompiles(restored.definitions[key]).status !== 'ok')
+            throw Error('A private effect cannot compile on this device. Your current work was kept.')
+        }
+      } catch (error) {
+        restored.discard()
+        throw error
+      }
       if (!isCurrent(revision) || stillCurrent?.() === false) {
         restored.discard()
         throw new Error('Opening was canceled because the workspace changed. Your newer work was kept.')

@@ -783,6 +783,23 @@ control conditions before offering a parameter as a sound target.
 [The client check](tests/mcp/client.test.ts) exercises the actual transport
 with fixture responses. See [MCP setup](docs/mcp.md) for a live verification.
 
+### Private work stays with its revision
+
+The editor and MCP use the [same effect grammar](src/effects-contract/draftDefinition.ts)
+and [compiler diagnostics](src/lib/shaders/compileCheck.ts). Only a private
+layer carries its shader source in a full project backup. The editor asks
+before opening code from an imported file. Each layer must match its saved
+fingerprint. Removal drops unused definitions from the next snapshot.
+Reusable music records exclude private source. A published effect always
+resolves through its own URI and version.
+
+[One preview worker](mcp/previewWorker.ts) reserves the browser before
+reading media. It uses a synthetic image for a shader trial, then closes the
+browser before releasing the slot. A successful trial allows a private save
+only while the session can still write and the requested revision is current.
+Analysis and still previews use locally supplied audio and the same signal
+and rendering paths as Music mode.
+
 ### Inspection and authority have separate owners
 
 The host binds each session to its [access](src/application/station/StationAccess.ts).

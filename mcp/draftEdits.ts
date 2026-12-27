@@ -3,9 +3,9 @@ import { soundSlot, SOUND_FEATURES, withSoundPeak } from '@/domain/audio/SoundBi
 import { DEFAULT_GESTURE, GESTURE_CURVES, readGesture } from '@/domain/audio/SoundGesture'
 import { resolveSoundBinding } from '@/domain/audio/resolveSoundBinding'
 import { MAX_COMPOSITION_EFFECTS } from '@/domain/composition/Composition'
-import type { SerializedSession } from '@/domain/composition/SerializedSession'
+import { isPrivateEffectKey, type SerializedSession } from '@/domain/composition/SerializedSession'
 import { EditPipeline } from '@/domain/models/EditPipeline'
-import { MAX_PARAMS_JSON_LENGTH, PARAM_NAME_PATTERN } from '@/effects-contract/constants'
+import { MAX_BODY_LENGTH, MAX_NAME_LENGTH, MAX_PARAMS_JSON_LENGTH, PARAM_NAME_PATTERN } from '@/effects-contract/constants'
 import { deserializeVars, serializeVars } from '@/lib/editorSession'
 import { controlCondition, controlInputs } from '@/lib/shaders/controlPresentation'
 import { readParameter } from '@/lib/shaders/parameterValues'
@@ -20,12 +20,27 @@ const gesture = z.strictObject({
 const value = z.union([z.number(), z.boolean(), z.string().max(100000), z.array(z.number()).min(2).max(3)])
 const mapping = z.strictObject({ target, feature: z.enum(SOUND_FEATURES), peak: z.number(), gesture: gesture.optional() })
 
-export const layerDetails = effectRef.extend({
+const settings = {
   params: z.record(target, value).optional(),
   sound: z.array(mapping).optional(),
+}
+export const layerDetails = z.union([
+  effectRef.extend(settings),
+  z.strictObject({ uri: z.string().refine(isPrivateEffectKey), name: z.string(), ...settings }),
+])
+
+const author = z.strictObject({
+  op: z.literal('author'),
+  name: z.string().trim().min(1).max(MAX_NAME_LENGTH),
+  body: z.string().min(1).max(MAX_BODY_LENGTH),
+  fork: effectRef.optional(),
+  params: z.array(z.record(z.string(), z.unknown())).max(200).optional(),
+  animatedBy: target.optional(),
+  opacityPercent: z.number().int().min(0).max(100).optional(),
 })
 
 export const draftEdits = z.array(z.discriminatedUnion('op', [
+  author,
   effectRef.extend({ op: z.literal('add') }),
   z.strictObject({ op: z.literal('move'), index, to: index }),
   z.strictObject({ op: z.literal('remove'), index }),
@@ -35,13 +50,14 @@ export const draftEdits = z.array(z.discriminatedUnion('op', [
 ])).min(1).max(MAX_COMPOSITION_EFFECTS)
 
 export type DraftEdits = z.infer<typeof draftEdits>
+export type LayerEdit = Exclude<DraftEdits[number], { op: 'author' | 'add' }> | { op: 'add'; uri: string }
 
 function display(value: ShaderInputVars[string]) {
   return typeof value === 'object' && value && 'toHex' in value ? value.toHex() : String(value)
 }
 
 /** Each operation sees the preceding result. Only the finished stack is saved. */
-export function editLayers(editor: SerializedSession, edits: DraftEdits, registry: EffectRegistry) {
+export function editLayers(editor: SerializedSession, edits: LayerEdit[], registry: EffectRegistry) {
   let stack = EditPipeline.empty().withEffects(editor.effects.map(layer => ({
     ...layer, params: deserializeVars(layer.params, new Map()),
   })))

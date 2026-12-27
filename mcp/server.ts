@@ -47,10 +47,11 @@ interface LocalServices {
   audio?: string
   access?: StationAccess
   readStation?: StationReader
+  trial?: typeof import('./compileCandidate').compileCandidate
 }
 
 export function createServer(catalogs: Catalogs, {
-  drafts, audio, readStation, access = createStationAccess({ actor: 'local', editDrafts: !!drafts }),
+  drafts, audio, readStation, trial, access = createStationAccess({ actor: 'local', editDrafts: !!drafts }),
 }: LocalServices = {}) {
   const { tracks, effects, grain } = catalogs
   const canEdit = () => !!drafts && access.canEditDrafts
@@ -104,6 +105,6 @@ export function createServer(catalogs: Catalogs, {
   registerGrainTools(server, grain)
   registerPreviewTools(server, { tracks, effects, audio, drafts, session: access.signal })
   if (readStation && access.station) registerStationTools(server, readStation, access)
-  if (drafts) registerDraftTools(server, { ...catalogs, directory: drafts, access })
+  if (drafts) registerDraftTools(server, { ...catalogs, directory: drafts, access, trial })
   return server
 }

@@ -16,6 +16,8 @@ import { Dimensions } from '@/domain/value-objects/Dimensions'
 import { LUMINFRAME_DID } from '@/effects-contract'
 import { fetchRecordByUri } from '@/infrastructure/atproto/repoRecords'
 import { buildCustomEffectEntries } from '@/lib/shaders/effectEntries'
+import { hydratePrivateEffects } from '@/lib/shaders/customEffects'
+import { checkEffectCompiles } from '@/lib/shaders/compileCheck'
 import { withEffectVersions } from '@/lib/shaders/effectVersions'
 import { buildEffectRecord } from '@/effects-contract'
 import { defFromDraft, draftEffectKey, loadDrafts, saveDraft } from '@/lib/effectDrafts'
@@ -24,7 +26,7 @@ import type { ShaderEffect } from '@/types/shader'
 import { useShaderEditor } from './useShaderEditor'
 
 jest.mock('@/infrastructure/atproto/repoRecords', () => ({ fetchRecordByUri: jest.fn() }))
-jest.mock('@/lib/shaders/compileCheck', () => ({ checkEffectCompiles: () => ({ status: 'unavailable' }) }))
+jest.mock('@/lib/shaders/compileCheck', () => ({ checkEffectCompiles: jest.fn(() => ({ status: 'unavailable' })) }))
 
 const photo = () => new Image('decoded', new Dimensions(4, 2), { url: 'blob:photo' })
 const incoming = (key = 'wave', effect: ShaderEffect = stillEffect) => withEffectVersions({
@@ -52,6 +54,9 @@ beforeEach(() => {
   Object.defineProperty(global, 'TextEncoder', { configurable: true, value: TextEncoder })
   jest.clearAllMocks()
 })
+function mockPhotoBytes() {
+  global.fetch = jest.fn().mockResolvedValue({ blob: async () => new Blob(['photo'], { type: 'image/png' }) })
+}
 const originalFetch = global.fetch
 afterEach(() => {
   jest.restoreAllMocks()
@@ -67,7 +72,7 @@ test.each(['published', 'pending'])('reselecting a changed shader invalidates th
   if (state === 'pending') page.mockRejectedValueOnce(Error('offline'))
   const confirm = jest.spyOn(window, 'confirm').mockReturnValue(true)
   jest.spyOn(Image, 'fromUrl').mockResolvedValue(photo())
-  global.fetch = jest.fn().mockResolvedValue({ blob: async () => new Blob(['photo'], { type: 'image/png' }) })
+  mockPhotoBytes()
   const { context, result, rerender } = setup('https://plyr.fm/track/42')
   await act(async () => {
     await result.current.work.open({
@@ -221,7 +226,7 @@ test.each(['published', 'pending'])('Apply preserves the %s visualizer receipt f
   const page = jest.spyOn(LuminframePagePublishAdapter.prototype, 'publishPage')
     .mockResolvedValue({ uri: 'at://page', cid: 'page' })
   if (state === 'pending') page.mockRejectedValueOnce(Error('offline'))
-  global.fetch = jest.fn().mockResolvedValue({ blob: async () => new Blob(['photo'], { type: 'image/png' }) })
+  mockPhotoBytes()
   const { result } = setup('https://plyr.fm/track/42')
   act(() => result.current.applyRemix(photo()))
   act(() => result.current.selectShader('wave'))
@@ -239,4 +244,28 @@ test.each(['published', 'pending'])('Apply preserves the %s visualizer receipt f
   expect(visualizer).toHaveBeenCalledTimes(1)
   act(() => result.current.handleToggleEffectVisibility(0))
   expect(result.current.sharing).toMatchObject({ url: undefined, retry: false })
+})
+
+test('a private layer reopens locally, survives project save and stays out of the public recipe', async () => {
+  const key = 'draft://private-' + crypto.randomUUID()
+  const def = { name: 'Quiet glow', params: [], env: 1, body: 'void main() { gl_FragColor = vec4(0.5); }' }
+  mockPhotoBytes()
+  const editor = await incoming(key, hydratePrivateEffects({ [key]: def })[key])
+  editor.selectedShader = null
+  const { result, context } = setup()
+  jest.spyOn(Image, 'fromUrl').mockImplementation(async url => new Image('image', new Dimensions(4, 2), { url }))
+  jest.mocked(checkEffectCompiles).mockReturnValueOnce({ status: 'ok' })
+  await act(async () => { await result.current.restoreComposition(editor) })
+  expect(result.current.appliedEffects[0].type).toBe(key)
+  expect(context.getRetainedEffects()[key].rawBody).toBe(def.body)
+  expect(result.current.publicationError).toMatch(/Quiet glow is private/)
+  await expect(result.current.captureComposition('visualizer')).rejects.toThrow(/private/)
+  const saved = await result.current.captureComposition()
+  expect(saved.privateEffects).toEqual({ [key]: def })
+  expect(fetchRecordByUri).not.toHaveBeenCalled()
+  // Failure on another device must preserve the currently open project.
+  await act(async () => {
+    await expect(result.current.restoreComposition(saved)).rejects.toThrow(/cannot compile/)
+  })
+  expect(result.current.appliedEffects[0].type).toBe(key)
 })

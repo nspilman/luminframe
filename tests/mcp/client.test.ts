@@ -254,6 +254,27 @@ test('a private MCP session compares a pinned low-hit gesture before and after s
   assert.deepEqual(await preview(1), first)
   assert.equal((await readdir(directory)).length, 2)
   assert.equal((await call('inspect_draft', { draftId })).revision, 2)
+
+  // Compile and render a scene with no published layers. A fresh process must
+  // recover the private shader from this backup alone.
+  const before = await call('search_effects', { query: 'Split Tone' })
+  const scene = await call('create_draft', {
+    name: 'Private response', trackId: pulse, photo: { uri: photoUri, cid: photo.cid }, effects: [],
+    edits: [
+      { op: 'author', name: 'Pulse green', body: 'void main() { gl_FragColor = vec4(0., 1., 0., 1.); }' },
+      { op: 'set', index: 0, target: 'opacity', value: 0 },
+      { op: 'map', index: 0, target: 'opacity', feature: 'accents', peak: 1 },
+    ],
+  })
+  const reopened = await session(t, directory, audio)
+  const image = await reopened.responseFor('preview_draft', { draftId: scene.draftId, revision: 1, timestamps })
+  assert.ok(image.content.some(block => block.type === 'image' && block.data !== first.png))
+  const frames = image.structuredContent!.frames
+  assert.ok(Array.isArray(frames))
+  // The default exponential release still carries a little of the previous pulse.
+  const [quiet, peak, tail] = frames.map(frame => frame.values[0].value)
+  assert.ok(peak > tail && tail > quiet && quiet >= 0)
+  assert.deepEqual(await call('search_effects', { query: 'Split Tone' }), before)
 })
 
 test('station inspection reads only the configured local snapshot and never exposes unknown fields', async t => {

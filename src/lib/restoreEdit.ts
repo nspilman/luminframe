@@ -5,13 +5,15 @@ import { EditPipeline } from '@/domain/models/EditPipeline'
 import type { Image } from '@/domain/models/Image'
 import type { EffectRegistry, ShaderInputVars } from '@/types/shader'
 import { deserializeSession, type EditorSessionState, type SerializedSession } from './editorSession'
+import { hydratePrivateEffects } from './shaders/customEffects'
 import { readParameters } from './shaders/parameterValues'
 
 /** Prepare the entire edit before changing any live surface. Both viewer and editor use this decoder. */
 export async function restoreEdit(
   document: SerializedSession, catalog: EffectRegistry, source?: Image, recovery?: ReplaySources
 ) {
-  const available = await verifyEffectVersions(document, catalog, recovery)
+  const registry = document.privateEffects ? { ...catalog, ...hydratePrivateEffects(document.privateEffects) } : catalog
+  const available = await verifyEffectVersions(document, registry, recovery)
   const state = await deserializeSession(document, source)
   function checked(type: string, values: ShaderInputVars, sound?: SoundRouting) {
     const effect = available[type]

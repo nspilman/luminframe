@@ -2,7 +2,7 @@
 
 The local MCP server is read-only by default. Catalog lookups run over
 standard input and output without a browser, GPU, account or listening port.
-Calibration, audio analysis and rendering start Chromium on demand. Private
+Calibration, shader trials, audio analysis and rendering start Chromium on demand. Private
 drafts and local audio are separate opt-ins. No tool downloads songs,
 publishes records or controls the station.
 
@@ -142,7 +142,8 @@ Use a playable public track and pass each effect as `{ uri, cid }`. For the
 photo, pass the inspected `{ uri, cid, item }` where `item` is the optional
 gallery item reference. A draft includes a verified copy of the image (JPEG,
 PNG or WebP up to 8 MiB), track metadata and effect fingerprints. It stores
-no song audio or executable shader source. Replacing `effects` resets the
+no song audio. Published effects remain references. A private effect
+includes its shader source in the local backup. Replacing `effects` resets the
 stack to the specified versions at their defaults.
 
 If a save conflicts, inspect the latest revision before reapplying your
@@ -175,6 +176,7 @@ rejects the entire batch. Successful edits return a readable `diff`.
 | Operation | Fields | Result |
 | --- | --- | --- |
 | `add` | `uri`, `cid` | Append a pinned layer |
+| `author` | `name`, `body`, optional `params`, `fork`, `animatedBy`, `opacityPercent` | Test and append a private layer |
 | `move` | `index`, `to` | Move a layer with its settings |
 | `remove` | `index` | Remove that occurrence |
 | `set` | `index`, `target`, `value` | Set the resting value of a non-image control |
@@ -187,6 +189,39 @@ accept a gesture. Times are seconds and curves are `linear`, `ease` or
 `exponential`. To undo a batch, save against the current revision with
 `{"restoreRevision": 1}` as the entire `changes` object, substituting the
 revision to recover. This creates a new backup and keeps the intervening ones.
+
+## Try a private effect
+
+Install Playwright Chromium as described below. Use this edit in a new
+draft's `edits` or in `save_draft` under `changes.edits`. For a new scene
+using only this layer, supply `effects: []`. The result can be adjusted,
+mapped and previewed like any other layer.
+
+```json
+{
+  "op": "author",
+  "name": "Cool shadows",
+  "params": [
+    { "type": "range", "name": "cool", "label": "Blue lift",
+      "default": 0.2, "min": 0, "max": 1, "step": 0.01 }
+  ],
+  "body": "void main() { vec4 c = texture2D(imageTexture, vUv); c.b += cool * (1.0 - c.b); gl_FragColor = c; }"
+}
+```
+
+Supply `fork` as a published `{ uri, cid }` to inherit the original parameters,
+animation gate and opacity. Give the fork its own name and shader body.
+Supplying `params` replaces the control list. The host generates uniforms
+and the Overall Strength control. Each trial uses a fixed 32×32 input
+inside the isolated browser. A rejected control, compile error, timeout
+or failed render leaves the previous revision intact.
+
+Private layers have a `draft://private-` key and no public CID. The backup
+includes their code, so import only files you trust. The editor checks
+the definition and compiles it on this device before replacing your work.
+Export a full backup to keep the layer. Remove private layers before
+exporting a reusable look. Hide or remove them before publishing.
+Creating a fork leaves both the public record and the featured list alone.
 
 ## Find musical moments and compare frames
 
@@ -226,7 +261,7 @@ local file. Requests cannot supply audio paths or URLs.
 
 Install Playwright Chromium with `npx playwright install --only-shell chromium`
 and call `check_preview`. It runs a fixed image and synthetic signal through
-the editor's renderer and audio session. Calibration, analysis and rendering
+the editor's renderer and audio session. Calibration, shader trials, analysis and rendering
 share one worker with a 20-second deadline per job. The browser receives
 its inputs in memory. Calibration requires WebGL 2 and Web Audio. Catalog tools remain available
 if the browser cannot start. To test recovery from a forced browser exit,

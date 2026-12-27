@@ -1,25 +1,26 @@
 import { withDeadline } from '@/infrastructure/catalogSignal'
 import { previewAssets } from './previewAssets'
 import type { MomentAnalysis } from '@/domain/audio/Moments'
-import type { PreviewJob } from './previewJob'
+import type { AudioJob, CandidateJob } from './previewJob'
 import type { contactSheet } from './contactSheet'
 import type { Browser } from '@playwright/test'
 
 type Calibration = { level: number, restingRed: number, drivenRed: number, lowHits: number }
-type Output = Calibration | MomentAnalysis | Awaited<ReturnType<typeof contactSheet>>
-type Prepare = (signal: AbortSignal) => Promise<{ job: PreviewJob, audio: Buffer }>
+type Output = Calibration | MomentAnalysis | Awaited<ReturnType<typeof contactSheet>> | { compiled: true }
+type Input = { job: AudioJob, audio: Buffer } | { job: CandidateJob, audio?: never }
+type Prepare = (signal: AbortSignal) => Promise<Input>
 const origin = 'https://preview.invalid'
 type Assets = Awaited<ReturnType<typeof previewAssets>>
 let bundle: Assets | undefined
 
-async function runPage(browser: Browser, assets: Assets, input?: Awaited<ReturnType<Prepare>>): Promise<Output | { error: string }> {
+async function runPage(browser: Browser, assets: Assets, input?: Input): Promise<Output | { error: string }> {
   const page = await browser.newPage({ serviceWorkers: 'block' })
   // Strictly in-memory. Even a future accidental catalog lookup cannot leave this context.
   await page.context().route('**/*', route => {
     const url = new URL(route.request().url())
     if (url.origin !== origin || route.request().method() !== 'GET') return route.abort()
     if (input && url.pathname === '/job.json') return route.fulfill({ json: input.job })
-    if (input && url.pathname === '/track.wav') return route.fulfill({ body: input.audio, contentType: 'audio/wav' })
+    if (input?.audio && url.pathname === '/track.wav') return route.fulfill({ body: input.audio, contentType: 'audio/wav' })
     const asset = assets.get(url.pathname)
     return asset ? route.fulfill(asset) : route.abort()
   })
@@ -29,7 +30,7 @@ async function runPage(browser: Browser, assets: Assets, input?: Awaited<ReturnT
   return JSON.parse(value ?? '')
 }
 
-export async function openPreview(signal: AbortSignal, input?: Awaited<ReturnType<Prepare>>) {
+export async function openPreview(signal: AbortSignal, input?: Input) {
   const assets = bundle ?? await previewAssets().catch(() => {
     throw Error('Could not build the local preview. Check the Vite installation.')
   })

@@ -15,6 +15,8 @@ function containsImageValue(editor: SerializedSession): boolean {
 
 /** Convert a live editor snapshot into a portable, image-free music session. */
 export function toMusicSession(editor: SerializedSession): MusicSession {
+  if (editor.privateEffects)
+    throw new Error('Remove private effects before saving a reusable look or sharing this visualizer.')
   if (containsImageValue(editor)) {
     throw new Error('This music record uses an image-valued effect parameter. Remove that parameter before saving a reusable music record.')
   }

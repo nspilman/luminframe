@@ -26,7 +26,7 @@ import { parseAtUri } from '@/infrastructure/atproto/luminframeFeed'
 import { EFFECT_COLLECTION, EFFECT_SLUG_PATTERN } from '@/effects-contract'
 import { REMIX_EFFECT_PARAM } from '@/lib/galleryRoute'
 import { defFromDraft, remixSlug } from '@/lib/effectDrafts'
-import { bodyLinesFromCompileLog } from '@/lib/effectDraftValidation'
+import { compileErrors } from '@/lib/shaders/compileCheck'
 import { Color } from '@/domain/value-objects/Color'
 import { EffectParamDef } from '@/effects-contract'
 import { ShaderInputVars } from '@/types/shader'
@@ -181,13 +181,6 @@ export function CreatorPage({
   useEffect(() => {
     if (!validation.pending && preview.image) preview.showEffect(invalidJson ? null : validation.effect, tuning)
   }, [validation.pending, validation.effect, invalidJson, preview.image, tuning, preview.showEffect])
-
-  const compileErrors = useMemo(() => {
-    if (!current || validation.compile?.status !== 'failed') return []
-    const { log } = validation.compile
-    const errors = bodyLinesFromCompileLog(log, current.params.length + 3)
-    return errors.length ? errors : [{ bodyLine: null, message: log || 'The shader could not compile.' }]
-  }, [validation.compile, current])
 
   // Tuning writes back into the authored defaults only by explicit request.
   const applyTuningAsDefaults = () => {
@@ -375,7 +368,7 @@ export function CreatorPage({
             body={current.body}
             onChange={(body) => updateDraft({ body })}
             grammarErrors={validation.grammarErrors}
-            compileErrors={compileErrors}
+            compileErrors={compileErrors(validation.compile)}
             pending={validation.pending}
             unavailable={validation.compile?.status === 'unavailable'}
           />

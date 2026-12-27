@@ -12,7 +12,9 @@ stack real-time WebGL effects on it, and publish the result to the AT Protocol
 galleries, inspect sound-responsive effects and check local rendering. The
 server is read-only by default. Enable private drafts to edit layers and map
 sound to controls. With authorized local WAVs you can find low hits and compare
-a saved scene before, during and after a hit. No publishing credentials are needed.
+a saved scene before, during and after a hit. Test private shaders in an
+isolated browser or inspect a host-provided local station snapshot.
+No publishing credentials are needed.
 
 ## Image and Music modes (local integration)
 

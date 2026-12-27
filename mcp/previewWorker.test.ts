@@ -2,9 +2,45 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
 import { createPreviewWorker, openPreview } from './previewWorker'
+import { compileCandidate } from './compileCandidate'
+import type { EffectDefinition } from '@/effects-contract'
 
 const request = () => new AbortController().signal
 const sample = { level: .3, restingRed: 255, drivenRed: 170, lowHits: 3 }
+const candidate: EffectDefinition = {
+  name: 'Trial', env: 1, params: [],
+  body: 'void main() { gl_FragColor = texture2D(imageTexture, vUv); }',
+}
+
+test('a stalled shader draw closes its worker and allows the next preview', async () => {
+  let closed = 0
+  const run = createPreviewWorker(async (_, input) => ({
+    run: async () => {
+      if (!input) return sample
+      assert.deepEqual(input, { job: { candidate } })
+      return new Promise<never>(() => {})
+    },
+    close: async () => { closed++ },
+  }), 25)
+  const timer = setTimeout(() => {}, 1000)
+  try {
+    await assert.rejects(run(request(), async () => ({ job: { candidate } })), /timed out/)
+    await setImmediate()
+    assert.equal(closed, 1)
+    assert.deepEqual(await run(request()), sample)
+  } finally {
+    clearTimeout(timer)
+  }
+})
+
+test('the isolated compiler reports the missing input and renders a corrected shader without media', {
+  skip: process.env.LUMINFRAME_TEST_PREVIEW !== '1' && 'Requires Playwright Chromium.',
+  timeout: 50_000,
+}, async () => {
+  const broken = { ...candidate, body: candidate.body.replace('vUv', 'missingControl') }
+  await assert.rejects(compileCandidate(broken, request()), /GLSL failed to compile.*Line 1.*missingControl/s)
+  await compileCandidate(candidate, request())
+})
 
 test('one preview owns the browser and cancellation closes it before reuse', async () => {
   const controller = new AbortController()
