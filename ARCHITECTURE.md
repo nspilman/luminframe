@@ -782,3 +782,19 @@ control conditions before offering a parameter as a sound target.
 
 [The client check](tests/mcp/client.test.ts) exercises the actual transport
 with fixture responses. See [MCP setup](docs/mcp.md) for a live verification.
+
+### Inspection and authority have separate owners
+
+The host binds each session to its [access](src/application/station/StationAccess.ts).
+The [station reader](mcp/station.ts) accepts only a local, bounded observation
+for that station. [Preflight](src/domain/station/StationPreflight.ts) checks
+freshness, program revision, rights, destination settings and media readiness.
+The observation has no authority to change playback.
+
+Host-side approval covers one operator session, station, command, program
+revision and time window. The host consumes it before dispatch. Revoking a
+session prevents new work and lets an existing rotation continue. Emergency
+stop invalidates pending approvals and cancels pending starts. The station
+adapter must check the cancellation signal immediately before starting.
+Only a fake adapter exercises these commands today. No MCP tool receives
+the authority, an approval handle or a stream key.

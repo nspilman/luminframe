@@ -8,12 +8,13 @@ import { calibrationWav } from '../../fixtures/calibration'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 
-async function session(t: TestContext, directory?: string, audio?: string) {
+async function session(t: TestContext, directory?: string, audio?: string, stationDirectory?: string) {
   const client = new Client({ name: 'luminframe-smoke-test', version: '1' })
   t.after(() => client.close())
   await client.connect(new StdioClientTransport({
     command: process.execPath,
     env: {
+      ...(stationDirectory && { LUMINFRAME_STATION_DIR: stationDirectory, LUMINFRAME_STATION_ID: 'studio' }),
       ...(directory && { LUMINFRAME_DRAFT_DIR: directory }),
       ...(audio && { LUMINFRAME_AUDIO_DIR: audio }),
       ...(process.env.PLAYWRIGHT_BROWSERS_PATH && { PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH }),
@@ -253,4 +254,32 @@ test('a private MCP session compares a pinned low-hit gesture before and after s
   assert.deepEqual(await preview(1), first)
   assert.equal((await readdir(directory)).length, 2)
   assert.equal((await call('inspect_draft', { draftId })).revision, 2)
+})
+
+test('station inspection reads only the configured local snapshot and never exposes unknown fields', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'lf-status-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const { call, client } = await session(t, undefined, undefined, directory)
+  const target = { stationId: 'studio', programId: 'pilot', revision: 2 }
+  const file = join(directory, 'status.json')
+  const snapshot = {
+    stationId: 'studio', observedAt: new Date().toISOString(), visibility: 'private', recording: 'off',
+    program: { programId: 'pilot', revision: 2 }, rights: { audio: 'allowed', picture: 'allowed' },
+    audio: 'ready', picture: 'ready', encoder: 'ready',
+  }
+  const write = (data: object) => writeFile(file, JSON.stringify(data), { mode: 0o600 })
+  assert.equal((await call('capabilities', {})).stationInspection, true)
+  assert.equal((await call('inspect_station', {})).status, 'unknown')
+  await write(snapshot)
+  assert.deepEqual((await call('inspect_station', {})).snapshot, snapshot)
+  assert.equal((await call('preflight_station', target)).status, 'ready')
+  assert.equal((await call('preflight_station', { ...target, revision: 3 })).status, 'degraded')
+  for (const extra of [{ stationId: 'other' }, { approved: true }, { operator: 'admin' }]) {
+    assert.ok((await client.callTool({ name: 'preflight_station', arguments: { ...target, ...extra } })).isError)
+  }
+  assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), snapshot)
+  await write({ ...snapshot, streamKey: 'never-fetch-me' })
+  assert.equal((await call('inspect_station', {})).snapshot, null)
+  await write({ ...snapshot, stationId: 'other' })
+  assert.ok((await client.callTool({ name: 'inspect_station', arguments: {} })).isError)
 })

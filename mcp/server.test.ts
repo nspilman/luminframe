@@ -4,6 +4,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { createEffectCatalog } from '@/infrastructure/atproto/EffectCatalog'
 import { EFFECT_COLLECTION, FEATURED_COLLECTION_URI, LUMINFRAME_DID } from '@/effects-contract'
+import { createStationAccess } from '@/application/station/StationAccess'
 import { createServer } from './server'
 
 const unused = async () => { throw new Error('Unexpected catalog operation') }
@@ -85,4 +86,29 @@ test('a search deadline preserves earlier effects only after a page has confirme
   const failed = await search()
   assert.equal(failed.isError, true)
   assert.match(JSON.stringify(failed.content), /timed out/i)
+})
+
+test('revocation discards a pending station read and prevents later reads', async t => {
+  const access = createStationAccess({ actor: 'assistant', station: 'studio' })
+  const started = Promise.withResolvers<void>()
+  const pending = Promise.withResolvers<unknown>()
+  const readStation = t.mock.fn(() => { started.resolve(); return pending.promise })
+  const client = await connect(createServer({
+    grain, effects: { search: unused, inspect: unused, resolveDefinition: unused },
+    tracks: { inspect: unused, search: unused },
+  }, { access, readStation }))
+  t.after(() => client.close())
+  const inspect = () => client.callTool({ name: 'inspect_station', arguments: {} })
+  const request = inspect()
+  await started.promise
+  access.revoke()
+  pending.resolve({ stationId: 'studio' })
+  for (const response of [await request, await inspect()]) {
+    assert.equal(response.isError, true)
+    assert.match(JSON.stringify(response.content), /access denied/i)
+  }
+  assert.equal(readStation.mock.callCount(), 1)
+  const flags = await client.callTool({ name: 'capabilities', arguments: {} })
+  assert.ok(!('toolResult' in flags) && flags.structuredContent)
+  assert.equal(flags.structuredContent.stationInspection, false)
 })

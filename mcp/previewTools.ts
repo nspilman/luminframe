@@ -9,6 +9,7 @@ import {
 import { isTrackId, trackIdFromUri } from '@/domain/audio/TrackId'
 import { resolveDraftDefinitions } from './draftEffects'
 import { draftId, loadRevision, revision } from './draftStore'
+import { withDeadline } from '@/infrastructure/catalogSignal'
 import { readPrivateFile } from './privateDirectory'
 import { runPreview } from './previewWorker'
 import { annotations, result, trackId } from './toolSupport'
@@ -16,6 +17,7 @@ import { annotations, result, trackId } from './toolSupport'
 interface Sources {
   tracks: Pick<TrackCatalogPort, 'inspect'>
   effects: EffectDefinitionSource
+  session: AbortSignal
   audio?: string
   drafts?: string
 }
@@ -44,7 +46,7 @@ const band = z.strictObject({ mean: z.number(), peak: z.number() })
 const preference = (key: 'sensitivity' | 'hitSensitivity') =>
   z.number().min(LISTENING_RANGES[key].min).max(LISTENING_RANGES[key].max).default(LISTENING_DEFAULTS[key])
 
-export function registerPreviewTools(server: McpServer, { tracks, effects, audio, drafts }: Sources) {
+export function registerPreviewTools(server: McpServer, { tracks, effects, audio, drafts, session }: Sources) {
   server.registerTool('check_preview', {
     description: 'Test WebGL rendering and Web Audio analysis with a local calibration signal. Starts headless Chromium on demand without accessing the network or a draft.',
     annotations: { ...annotations, openWorldHint: false },
@@ -73,7 +75,7 @@ export function registerPreviewTools(server: McpServer, { tracks, effects, audio
   }, async ({ trackId, ...range }, ctx) => {
     validateMomentRequest(range)
     const id = trackIdFromUri(trackId) ?? trackId
-    const output = await runPreview(ctx.signal, async signal => ({
+    const output = await runPreview(withDeadline(ctx.signal, session), async signal => ({
       job: { range }, audio: await localAudio(audio, id, tracks, signal),
     }))
     if (!('energy' in output)) throw Error('Missing analysis result.')
@@ -99,7 +101,7 @@ export function registerPreviewTools(server: McpServer, { tracks, effects, audio
     const start = timestamps[0]
     // Cover at least one meter sample after the final requested position when possible.
     const end = Math.min(timestamps[timestamps.length - 1] + .05, start + MAX_MOMENT_SECONDS, MAX_ANALYSIS_SECONDS)
-    const output = await runPreview(ctx.signal, async signal => {
+    const output = await runPreview(withDeadline(ctx.signal, session), async signal => {
       const draft = await loadRevision(drafts, draftId, revision)
       const { trackId, sensitivity, hitSensitivity } = draft.music
       if (!trackId) throw Error('This draft needs a track.')

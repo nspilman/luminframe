@@ -232,6 +232,51 @@ its inputs in memory. Calibration requires WebGL 2 and Web Audio. Catalog tools 
 if the browser cannot start. To test recovery from a forced browser exit,
 run `LUMINFRAME_TEST_PREVIEW=1 npm run test:mcp`.
 
+## Inspect a station without going live
+
+The optional station reader uses a local status file. The station host must
+produce it. Luminframe does not yet connect to an encoder or Streamplace.
+Add both settings to the same `env` entry as any other options, then restart
+the client.
+
+```toml
+env = { LUMINFRAME_STATION_ID = "studio", LUMINFRAME_STATION_DIR = "/absolute/path/to/private-station" }
+```
+
+Use an owner-only directory (0700) outside the checkout. The host writes
+`status.json` as an owner-only regular file (0600, up to 16 KiB). Use only
+the following fields. The example is deliberately offline and cannot certify
+a broadcast. The host must assess audio and picture rights for the exact
+program revision, visibility and recording setting.
+
+```json
+{
+  "stationId": "studio",
+  "observedAt": "2026-12-26T18:00:00Z",
+  "visibility": "private",
+  "recording": "off",
+  "program": { "programId": "pilot", "revision": 2 },
+  "rights": { "audio": "unknown", "picture": "unknown" },
+  "audio": "ready",
+  "picture": "ready",
+  "encoder": "offline"
+}
+```
+
+- Call `inspect_station` with no arguments for the configured station.
+- Call `preflight_station` with `stationId`, `programId` and `revision` to
+  check a planned selection. Compare `observedAt` with `checkedAt`. Follow
+  each blocker's remedy before checking again.
+- `ready` means the requested selection matches, both rights are allowed,
+  visibility and recording are known, and both media and encoder are ready.
+  An offline encoder returns `offline`. Unresolved checks return `degraded`.
+  Missing, malformed, future or older-than-30-second observations and an
+  unknown encoder return `unknown`.
+- Keep credentials and URLs out of the file. Extra fields invalidate it.
+  Removing the station settings and restarting disconnects inspection.
+  The MCP client cannot issue grants, approve commands, start or stop a
+  broadcast. Closing the client leaves an existing rotation alone.
+
 ## Troubleshooting
 
 - **Tool missing.** Confirm the checkout contains `mcp/index.ts`, the Node

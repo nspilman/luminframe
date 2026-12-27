@@ -7,7 +7,7 @@ const project = realpathSync(fileURLToPath(new URL('..', import.meta.url)))
 
 /** Resolve existing ancestors before accepting a directory that may not exist yet.
  * Vite can serve files from the checkout. Private compositions must stay outside it. */
-export function privateDirectory(key: 'LUMINFRAME_DRAFT_DIR' | 'LUMINFRAME_AUDIO_DIR', path?: string): string | undefined {
+export function privateDirectory(key: 'LUMINFRAME_DRAFT_DIR' | 'LUMINFRAME_AUDIO_DIR' | 'LUMINFRAME_STATION_DIR', path?: string): string | undefined {
   if (!path) return undefined
   if (!isAbsolute(path)) throw new Error(key + ' must be an absolute path.')
   const target = resolve(path)

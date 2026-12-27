@@ -1,3 +1,5 @@
+import type { StationAccess } from '@/application/station/StationAccess'
+import { withDeadline } from '@/infrastructure/catalogSignal'
 import { randomUUID } from 'node:crypto'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
@@ -17,6 +19,7 @@ import { annotations, catalogLookup, effectRef, result, trackId } from './toolSu
 
 export interface DraftSources {
   directory: string
+  access: StationAccess
   tracks: Pick<TrackCatalogPort, 'inspect'>
   grain: Pick<GrainCatalogPort, 'loadPhoto'>
   effects: EffectDefinitionSource
@@ -102,7 +105,11 @@ async function compose(sources: DraftSources, changes: Partial<Input>, signal: A
 }
 
 export function registerDraftTools(server: McpServer, sources: DraftSources) {
-  const { directory } = sources
+  const { directory, access } = sources
+  function writeSignal(request: AbortSignal) {
+    access.requireDraftWrite()
+    return withDeadline(request, access.signal)
+  }
   const writes = { ...annotations, readOnlyHint: false, idempotentHint: false }
   async function save(changes: Partial<Input>, request: AbortSignal, revision = 0, previous?: Draft) {
     const { data, signal } = await catalogLookup(request, s => compose(sources, changes, s, previous))
@@ -114,18 +121,21 @@ export function registerDraftTools(server: McpServer, sources: DraftSources) {
     return response
   }
 
-  server.registerTool('create_draft', {
-    description: 'Create a private local backup from a plyr.fm track, pinned Grain photo and ordered effect versions at defaults. Include the gallery item reference for curator credit. Use Import backup or look in Projects to open the returned file. No broadcast permission is implied.',
-    annotations: writes, inputSchema: input, outputSchema,
-  }, (data, ctx) => save(data, ctx.signal))
-
   server.registerTool('inspect_draft', {
     description: 'Read the latest or a specific local revision, credits, ordered layers, authored overrides and sound connections offline.',
     annotations: { ...annotations, openWorldHint: false }, inputSchema: z.strictObject({ draftId, revision: revision.optional() }), outputSchema,
   }, async ({ draftId, revision: at }) => {
+    access.signal.throwIfAborted()
     const { draft, revision } = await loadDraft(directory, draftId, at)
+    access.signal.throwIfAborted()
     return result(summary(draft, revision))
   })
+
+  if (!access.canEditDrafts) return
+  server.registerTool('create_draft', {
+    description: 'Create a private local backup from a plyr.fm track, pinned Grain photo and ordered effect versions at defaults. Include the gallery item reference for curator credit. Use Import backup or look in Projects to open the returned file. No broadcast permission is implied.',
+    annotations: writes, inputSchema: input, outputSchema,
+  }, (data, ctx) => save(data, writeSignal(ctx.signal)))
 
   server.registerTool('save_draft', {
     description: 'Save against the latest revision. Omit effects to preserve the stack. Supplying effects resets it before edits. Edits run in order with zero-based indices. Add appends. Set edits the resting value. Map replaces the target connection using an absolute peak, accents means low hits. Timing is in seconds. Use restoreRevision alone to copy an older backup into a new revision.',
@@ -137,14 +147,15 @@ export function registerDraftTools(server: McpServer, sources: DraftSources) {
       ]),
     }),
   }, async ({ draftId, revision, changes }, ctx) => {
+    const signal = writeSignal(ctx.signal)
     const draft = await currentDraft(directory, draftId, revision)
     summary(draft, revision)
     if ('restoreRevision' in changes) {
       if (changes.restoreRevision >= revision) throw new Error('Choose an earlier revision.')
       const old = await loadRevision(directory, draftId, changes.restoreRevision)
-      return commit({ ...old, updatedAt: new Date().toISOString() }, revision + 1, ctx.signal,
+      return commit({ ...old, updatedAt: new Date().toISOString() }, revision + 1, signal,
         [`Restored revision ${changes.restoreRevision}.`])
     }
-    return save(changes, ctx.signal, revision, draft)
+    return save(changes, signal, revision, draft)
   })
 }
