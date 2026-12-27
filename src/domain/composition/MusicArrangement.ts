@@ -3,7 +3,7 @@ import type { SerializedSession } from './SerializedSession'
 import { readComposition } from './Composition'
 
 /** The reusable part of an editor session. It carries no source pixels. */
-export type MusicSession = Omit<SerializedSession, 'sourceId' | 'images'> & {
+export type MusicSession = Omit<SerializedSession, 'sourceId' | 'images' | 'privateEffects'> & {
   sourceId: ''
   images: []
 }
@@ -15,10 +15,14 @@ function containsImageValue(editor: SerializedSession): boolean {
 
 /** Convert a live editor snapshot into a portable, image-free music session. */
 export function toMusicSession(editor: SerializedSession): MusicSession {
+  if (editor.privateEffects)
+    throw new Error('Remove private effects before saving a reusable look or sharing this visualizer.')
   if (containsImageValue(editor)) {
     throw new Error('This music record uses an image-valued effect parameter. Remove that parameter before saving a reusable music record.')
   }
-  return { ...editor, sourceId: '', images: [] }
+  const { version, selectedShader, draft, effects, draftSound, editingIndex, effectVersions, remixOf } = editor
+  return { version, selectedShader, draft, effects, draftSound, editingIndex, effectVersions, remixOf,
+    sourceId: '', images: [] }
 }
 
 export function createMusicComposition(input: {

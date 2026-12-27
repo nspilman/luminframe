@@ -1,4 +1,4 @@
-import { SoundAnalysis } from '../../src/domain/audio/SoundAnalysis'
+import { stereoMeter } from '../../src/infrastructure/audio/StereoMeter'
 const output = document.querySelector('#results')!
 const button = document.querySelector<HTMLButtonElement>('#run')!
 button.onclick = async () => {
@@ -24,19 +24,14 @@ button.onclick = async () => {
           for(let i=0;i<samples.length;i++) samples[i]=kind==='silence'||(kind==='left only'&&c===1)?0:Math.sin(i*2*Math.PI*frequency/rate)*(kind==='opposite'&&c===1?-1:1)
         }
         source.buffer=buffer
-        const stereo=ctx.createGain();stereo.channelCount=2;stereo.channelCountMode='explicit';stereo.channelInterpretation='speakers'
-        const splitter=ctx.createChannelSplitter(2)
-        source.connect(stereo);stereo.connect(splitter)
-        const analysers=[ctx.createAnalyser(),ctx.createAnalyser()]
-        const silent=ctx.createGain();silent.gain.value=0;silent.connect(ctx.destination)
-        analysers.forEach((a,c)=>{a.fftSize=2048;a.smoothingTimeConstant=0;splitter.connect(a,c);a.connect(silent)})
+        const stereo=stereoMeter(ctx)
+        source.connect(stereo.input)
         source.start()
         const paused=ctx.suspend(.125)
         const rendered=ctx.startRendering()
         await paused
-        const waves=[new Float32Array(2048),new Float32Array(2048)], spectra=[new Float32Array(1024),new Float32Array(1024)]
-        analysers.forEach((a,c)=>{a.getFloatTimeDomainData(waves[c]);a.getFloatFrequencyData(spectra[c])})
-        const raw=new SoundAnalysis(rate).measure(waves[0],waves[1],spectra[0],spectra[1])
+        const raw=stereo.measure()
+        stereo.dispose()
         const expected=kind==='silence'?0:kind==='left only'?.5:Math.SQRT1_2
         check(`${rate} Hz / ${kind} / RMS`,raw.rms,expected,.002)
         check(`${rate} Hz / ${kind} / total band power`,raw.bandPower.bass+raw.bandPower.mids+raw.bandPower.highs,expected*expected,.025)

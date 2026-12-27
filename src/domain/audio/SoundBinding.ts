@@ -5,9 +5,11 @@ import { SoundSignals } from './SoundAnalysis';
 import { readGesture } from './SoundGesture';
 export type { SoundSignals } from './SoundAnalysis';
 
+export const SOUND_FEATURES = ['level', 'bass', 'mids', 'highs', 'accents', 'hits'] as const
+
 /** A musical connection belongs to one effect, independently of its authored values. */
 export interface SoundBinding {
-  feature: 'level' | 'bass' | 'mids' | 'highs' | 'accents' | 'hits';
+  feature: typeof SOUND_FEATURES[number];
   depth: number;
   enabled: boolean;
   target?: string;
@@ -25,7 +27,7 @@ export const MAX_SOUND_ROUTES = 32;
 export function readSoundBinding(value: unknown): SoundBinding | undefined {
   if (!value || typeof value !== 'object') return undefined
   const binding = value as SoundBinding
-  if (!['level', 'bass', 'mids', 'highs', 'accents', 'hits'].includes(binding.feature) ||
+  if (!SOUND_FEATURES.includes(binding.feature) ||
       typeof binding.enabled !== 'boolean' || !Number.isFinite(binding.depth) || binding.depth < -1 || binding.depth > 1 ||
       (binding.target !== undefined && (typeof binding.target !== 'string' ||
         binding.target.length > MAX_PARAMS_JSON_LENGTH || !PARAM_NAME_PATTERN.test(binding.target))) ||
@@ -56,6 +58,25 @@ export function isValidSoundRouting(value: unknown): boolean {
 
 export function soundRoutes(routing?: SoundRouting): readonly SoundBinding[] {
   return routing ? (Array.isArray(routing) ? routing : [routing as SoundBinding]) : [];
+}
+
+/** A control has one slot. Retuning it keeps all other connections in order. */
+export function soundSlot(routing: SoundRouting | undefined, target: string) {
+  const routes = soundRoutes(routing)
+  const index = routes.findIndex(route => (route.target ?? 'opacity') === target)
+  const full = index < 0 && routes.length >= MAX_SOUND_ROUTES
+  return {
+    binding: index < 0 ? undefined : routes[index],
+    full,
+    replace(next?: SoundBinding): SoundRouting {
+      if (!next) return routes.filter((_, i) => i !== index)
+      if (index < 0) {
+        if (full) throw new Error('All sound connections are in use.')
+        return [...routes, next]
+      }
+      return routes.map((route, i) => i === index ? next : route)
+    },
+  }
 }
 
 const bounded = (n: number, min: number, max: number): number =>

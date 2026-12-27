@@ -1,14 +1,12 @@
 import { useLayoutEffect, useMemo, useState, useRef } from 'react'
 import { LuminframePagePublishAdapter } from '@/infrastructure/adapters/LuminframePagePublishAdapter'
 import { LuminframeVisualizerPublishAdapter } from '@/infrastructure/adapters/LuminframeVisualizerPublishAdapter'
-import { LUMINFRAME_VISUALIZER_COLLECTION } from '@/infrastructure/adapters/luminframeVisualizerRecords'
+import { LUMINFRAME_VISUALIZER_COLLECTION, publicPalette } from '@/infrastructure/adapters/luminframeVisualizerRecords'
 import { createVisualizerJournal } from '@/infrastructure/atproto/visualizerDelivery'
 import { readRecordVersion } from '@/infrastructure/atproto/recordVersion'
 import { toVisualizerPageUrl } from '@/lib/publishUrls'
 import type { AtprotoSession } from './useAtprotoSession'
 import type { Projects } from './useProjects'
-import { browserOnlyEffectKey } from '@/lib/shaders/publishability'
-import { toMusicSession } from '@/domain/composition/MusicArrangement'
 import { publishingAuthError } from '@/infrastructure/atproto/authErrors'
 
 type Receipt = { revision: string; rkey: string; url?: string }
@@ -42,10 +40,8 @@ export function useMusicPublish(
     if (!c.music.trackId) throw Error('Choose a song first.')
     const sourceImage = c.editor.images.find((i) => i.id === c.editor.sourceId)
     if (!sourceImage) throw Error('Choose a photo first.')
-    if (browserOnlyEffectKey(c.editor.effects.map((e) => e.type)))
-      throw Error('Publish local shaders before sharing this visualizer.')
     const { attempt, input } = await journal.reserve(did, {
-      name: c.name, editor: toMusicSession(c.editor), music: c.music, sourceImage,
+      name: c.name, editor: publicPalette(c.editor), music: c.music, sourceImage,
     })
     beforeWrite()
 

@@ -13,7 +13,7 @@ const effect = {
     params: JSON.stringify([
       { type: 'range', name: 'strength', label: 'Strength', min: 0, max: 1, step: 0.01, default: 0.5 },
     ]),
-    body: 'void main() { gl_FragColor = texture2D(imageTexture, vUv) * strength; }',
+    body: 'void main() { gl_FragColor = vec4(strength, 0., 0., 1.); }',
   },
 }
 const unlisted = {
@@ -93,10 +93,15 @@ function lookup({ origin, pathname, searchParams: params }) {
     if (pathname === '/xrpc/fm.plyr.unspecced.getTrack' && params.get('uri') === uri + 'other') {
       return { id, record: { uri: uri + 'other' }, metadata: { title: 'Wrong song' } }
     }
-    if (pathname === '/xrpc/fm.plyr.unspecced.getTrack' && params.get('uri') === uri) {
+    if (pathname === '/xrpc/fm.plyr.unspecced.getTrack') {
+      const legacy = params.get('legacyId') === '42'
+      const ref = legacy ? uri : params.get('uri')
+      const suffix = ['', 'quiet', 'restricted'].find(s => uri + s === ref)
+      if (suffix === undefined) return
       return {
-        id, record: { uri }, metadata: { title: 'Pulse', artist_name: 'Artist', duration_seconds: 42 },
-        access: { visibility: 'public', gate: null },
+        id: id + suffix, record: { uri: ref }, ...(legacy && { legacy_id: 42 }),
+        metadata: { title: suffix === 'quiet' ? 'Silence' : 'Pulse', artist_name: 'Artist', duration_seconds: suffix ? 4 : 42 },
+        access: { visibility: suffix === 'restricted' ? 'private' : 'public', gate: null },
         media: { origins: [{ url: 'https://media.plyr.fm/never-fetch-me' }] },
       }
     }

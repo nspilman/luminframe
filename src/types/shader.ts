@@ -72,6 +72,8 @@ export type ShaderInputDefinition =
   | TextInputDefinition
 
 export interface ShaderEffect {
+  /** Retained only for a private layer that must survive a local resave. */
+  privateDefinition?: import('@/effects-contract').EffectDefinition
   /** Catalog and presentation metadata. Neither is part of a saved shader contract. */
   officialKey?: ShaderType
   /** Stable numeric parameter key preferred for new sound connections. */

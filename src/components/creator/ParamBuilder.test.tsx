@@ -27,6 +27,16 @@ it('keeps a pending or unavailable compiler from claiming a successful check', (
   expect(screen.getByText(/WebGL is unavailable/)).toBeInTheDocument()
 })
 
+it('shows authored line numbers only for errors inside the shader body', () => {
+  render(<GlslEditor body="" onChange={jest.fn()} pending={false} grammarErrors={[]} compileErrors={[
+    { bodyLine: 1, message: 'missingControl' },
+    { bodyLine: null, message: 'link failed' },
+  ]} />)
+  expect(screen.getByText(/line 1: missingControl/)).toBeInTheDocument()
+  expect(screen.getByText(/link failed/)).not.toHaveTextContent('line')
+  expect(screen.queryByText('Compiles clean.')).not.toBeInTheDocument()
+})
+
 it('allows a range name to be blank while editing without creating an empty Select option', () => {
   const draft = { slug: 'effect', name: 'Effect', body: '', updatedAt: '', animatedBy: 'speed',
     params: [{ ...newParam('range', []), name: '' }] }

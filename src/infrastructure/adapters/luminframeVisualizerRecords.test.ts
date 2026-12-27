@@ -33,3 +33,25 @@ test('reconstructed parameter order does not change the palette string on a dura
   const opacity = { t: 'num', v: 1 }
   expect(publish({ amount, opacity })).toEqual(publish({ opacity, amount }))
 })
+
+test('a direct publishing call rejects private source before it touches a photo or the network', async () => {
+  const { LuminframeVisualizerPublishAdapter } = await import('./LuminframeVisualizerPublishAdapter')
+  const agent = { uploadBlob: jest.fn() }
+  const adapter = new LuminframeVisualizerPublishAdapter(agent as any)
+  const attempt = { rkey: 'test', createdAt: '2026-01-01T00:00:00Z' }
+  const parts = {
+    name: 'Private',
+    music: { title: 'Song', artist: 'Artist', volume: .6, sensitivity: 1, hitSensitivity: 1, reducedMotion: false },
+    createdAt: attempt.createdAt,
+    editor: { ...editor, privateEffects: { 'draft://private-test': { body: 'private source' } } },
+  }
+  expect(() => buildLuminframeVisualizerRecord(parts)).toThrow(/private effects/)
+  expect(() => buildLuminframeVisualizerRecord({
+    ...parts, editor: { ...editor, selectedShader: 'draft://other' },
+  })).toThrow(/local shaders/)
+  const photo = jest.fn(() => 'private-photo')
+  await expect(adapter.publishMusic({ ...parts, sourceImage: { get url() { return photo() } } }, attempt))
+    .rejects.toThrow(/private effects/)
+  expect(photo).not.toHaveBeenCalled()
+  expect(agent.uploadBlob).not.toHaveBeenCalled()
+})

@@ -2,9 +2,10 @@ import { clampPreference, type ListeningPreferences } from '@/domain/audio/Liste
 import { MAX_TRACK_RESULTS, trackSearchTerm } from '@/domain/audio/TrackSearch';
 import { createTrackCatalog, resolvePlayback } from './TrackCatalog';
 import { trackUrl } from '@/domain/audio/TrackId';
-import { ageOfLastHit, hitEnvelope } from '@/domain/audio/HitTimeline';
+import { hitSignals } from '@/domain/audio/HitTimeline';
 import { soundDebug } from '@/infrastructure/diagnostics/SoundDebug';
-import { SoundAnalysis, zeroRaw, zeroSignals, SOUND_CALIBRATION } from '@/domain/audio/SoundAnalysis';
+import { stereoMeter } from './StereoMeter';
+import { zeroRaw, zeroSignals } from '@/domain/audio/SoundAnalysis';
 import { ListeningScope, SettingOrigin, SoundSessionPort, initialSoundSnapshot, clampPlaybackPosition } from '@/application/ports/SoundSessionPort';
 import { readListeningPreferences, saveListeningPreference } from './listeningPreferences';
 const NO_ANALYSIS = {
@@ -19,11 +20,7 @@ export class BrowserSoundSession implements SoundSessionPort {
     private media?: HTMLAudioElement;
     private output?: GainNode;
     private mediaNode?: MediaElementAudioSourceNode;
-    private stereo?: GainNode;
-    private analysisSink?: GainNode;
-    private splitter?: ChannelSplitterNode;
-    private analysers: AnalyserNode[] = [];
-    private meter?: SoundAnalysis;
+    private stereo?: ReturnType<typeof stereoMeter>;
     private request?: AbortController;
     private hitRequest?: AbortController;
     private hitSensitivityTimer?: ReturnType<typeof setTimeout>;
@@ -33,11 +30,9 @@ export class BrowserSoundSession implements SoundSessionPort {
     private transportGeneration = 0;
     private searchGeneration = 0;
     private disposed = false;
-    private lastRead = -1;
+    private lastRead = -Infinity;
     private debugAccentPeak = 0;
     private lastWall = 0;
-    private waves = [new Float32Array(2048), new Float32Array(2048)];
-    private spectra = [new Float32Array(1024), new Float32Array(1024)];
     private onPageHide = (event: PageTransitionEvent) => {
         if (!event.persisted) return this.dispose();
         // Back/forward restores this same session. Keep the playhead and wait
@@ -67,30 +62,10 @@ export class BrowserSoundSession implements SoundSessionPort {
         if (this.context)
             return;
         this.context = new AudioContext();
-        this.meter = new SoundAnalysis(this.context.sampleRate);
         this.output = this.context.createGain();
         this.output.gain.value = this.state.volume;
         this.output.connect(this.context.destination);
-        // Explicit speaker upmix duplicates mono before splitting; multichannel follows Web Audio stereo speaker downmix.
-        this.stereo = this.context.createGain();
-        this.stereo.channelCount = 2;
-        this.stereo.channelCountMode = 'explicit';
-        this.stereo.channelInterpretation = 'speakers';
-        this.splitter = this.context.createChannelSplitter(2);
-        this.stereo.connect(this.splitter);
-        // Keep the analysis branch connected to an actively pulled destination.
-        // Its permanently muted sink cannot duplicate or alter audible playback.
-        this.analysisSink = this.context.createGain();
-        this.analysisSink.gain.value = 0;
-        this.analysisSink.connect(this.context.destination);
-        this.analysers = [0, 1].map(channel => {
-            const a = this.context!.createAnalyser();
-            a.fftSize = SOUND_CALIBRATION.fftSize;
-            a.smoothingTimeConstant = 0;
-            this.splitter!.connect(a, channel);
-            a.connect(this.analysisSink!);
-            return a;
-        });
+        this.stereo = stereoMeter(this.context);
         this.context.onstatechange = () => {
             soundDebug.event('audio-event', { event: 'context-state', state: this.context?.state });
             this.syncPlayback();
@@ -153,15 +128,16 @@ export class BrowserSoundSession implements SoundSessionPort {
         });
     }
     private reset() {
-        this.meter?.reset();
+        this.stereo?.meter.reset();
         this.state.signals = zeroSignals();
         this.state.raw = zeroRaw();
-        this.lastRead = -1;
+        this.lastRead = -Infinity;
         this.lastWall = 0;
     }
     // A play request needs a ready media element and a running output graph, in either order.
     private syncPlayback(phase = this.mediaPhase) {
         if (!this.state.playRequested || !this.media) return;
+        this.lastRead = -Infinity;
         this.mediaPhase = phase;
         const running = this.context?.state === 'running';
         this.state.playing = phase === 'playing' && running;
@@ -344,7 +320,7 @@ export class BrowserSoundSession implements SoundSessionPort {
             };
             this.mediaNode = this.context!.createMediaElementSource(media);
             this.mediaNode.connect(this.output!);
-            this.mediaNode.connect(this.stereo!);
+            this.mediaNode.connect(this.stereo!.input);
             media.src = source;
             this.analyzeHits(media);
             await media.play();
@@ -362,6 +338,7 @@ export class BrowserSoundSession implements SoundSessionPort {
         }
     }
     private settlePlayback(status: 'paused' | 'ended') {
+        this.lastRead = -Infinity;
         this.state.playRequested = false;
         ++this.transportGeneration;
         if (this.state.status === 'loading' || (this.media && !this.state.trackUrl)) {
@@ -411,6 +388,7 @@ export class BrowserSoundSession implements SoundSessionPort {
         try {
             media.currentTime = next;
             this.state.position = next;
+            this.lastRead = -Infinity;
         } catch {
             // A stream can lose its metadata while buffering; the next snapshot will recover.
         }
@@ -446,32 +424,24 @@ export class BrowserSoundSession implements SoundSessionPort {
         this.lastRead = wall;
         const dt = this.lastWall ? Math.max(0, (wall - this.lastWall) / 1000) : 1 / 60;
         this.lastWall = wall;
-        const valid = this.state.playing && this.context?.state === 'running' && !!this.media && !this.media.seeking && this.media.readyState >= 3;
+        const media = this.confirmedMedia;
+        const valid = this.state.playing && this.context?.state === 'running' && !!media && !media.seeking && media.readyState >= 3;
         this.state.validity = valid ? 'valid' : this.context && this.context.state !== 'running' ? 'suspended' : 'unavailable';
-        if (valid && this.meter) {
-            for (let i = 0; i < 2; i++) {
-                this.analysers[i].getFloatTimeDomainData(this.waves[i]);
-                this.analysers[i].getFloatFrequencyData(this.spectra[i]);
-            }
-            this.state.raw = this.meter.measure(this.waves[0], this.waves[1], this.spectra[0], this.spectra[1]);
-        }
-        if (!valid)
-            this.state.raw = zeroRaw();
-        if (this.meter)
-            this.state.signals = this.meter.smooth(dt, !!valid, this.state.sensitivity);
+        this.state.raw = valid && this.stereo ? this.stereo.measure() : zeroRaw();
+        if (this.stereo)
+            this.state.signals = this.stereo.meter.smooth(dt, !!valid, this.state.sensitivity);
         // Align precomputed events to audible output when the browser exposes its output clock.
         let outputLag = 0;
-        if (this.context?.getOutputTimestamp) {
+        if (valid && this.context?.getOutputTimestamp) {
             const stamp = this.context.getOutputTimestamp();
             if (stamp.contextTime && stamp.performanceTime) outputLag = Math.max(0, Math.min(.5,
                 this.context.currentTime - (stamp.contextTime + (wall - stamp.performanceTime) / 1000)));
         }
-        const time = (this.media?.currentTime ?? 0) - outputLag;
+        const time = media ? clampPlaybackPosition(media.currentTime - outputLag, media.duration) : 0;
+        this.state.signals.playhead = media ? time : undefined;
         if (this.state.analysisCoverage !== 'unavailable') this.state.analysisCoverage = (this.state.analyzedUntil ?? 0) > time ? 'ready' : 'pending';
         const covered = this.state.analysisCoverage === 'ready';
-        const hitAge = valid && covered ? ageOfLastHit(this.hits, time) : Infinity;
-        const lowHitAge = valid && covered ? ageOfLastHit(this.lowHits, time) : Infinity;
-        Object.assign(this.state.signals, { hitAge, lowHitAge, hits: hitEnvelope(hitAge), accents: hitEnvelope(lowHitAge) });
+        Object.assign(this.state.signals, hitSignals(this.hits, this.lowHits, time, !!valid && covered));
         this.state.audioTime = this.context?.currentTime || 0;
         if (soundDebug.enabled) this.debugAccentPeak = Math.max(this.debugAccentPeak, this.state.signals.accents);
         if (soundDebug.due('audio')) { soundDebug.event('audio', {
@@ -483,7 +453,7 @@ export class BrowserSoundSession implements SoundSessionPort {
             paused: this.media?.paused, readyState: this.media?.readyState, networkState: this.media?.networkState,
             seeking: this.media?.seeking, errorCode: this.media?.error?.code,
             visibility: document.visibilityState, volume: this.state.volume, sensitivity: this.state.sensitivity, hitSensitivity: this.state.hitSensitivity,
-            detector: this.state.hitAnalysis, hitCount: this.hits.length, lowHitCount: this.lowHits.length, outputLag, analyserCount: this.analysers.length, raw: this.state.raw, signals: this.state.signals,
+            detector: this.state.hitAnalysis, hitCount: this.hits.length, lowHitCount: this.lowHits.length, outputLag, analyserCount: this.stereo?.channelCount ?? 0, raw: this.state.raw, signals: this.state.signals,
         });
         this.debugAccentPeak = 0; }
         this.state.sequence++;
@@ -515,10 +485,7 @@ export class BrowserSoundSession implements SoundSessionPort {
         this.searchRequest?.abort();
         ++this.searchGeneration;
         this.state.searching = false;
-        this.analysers.forEach(a => a.disconnect());
-        this.splitter?.disconnect();
-        this.stereo?.disconnect();
-        this.analysisSink?.disconnect();
+        this.stereo?.dispose();
         this.output?.disconnect();
         if (this.context) {
             this.context.onstatechange = null;

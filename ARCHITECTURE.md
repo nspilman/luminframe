@@ -782,3 +782,42 @@ control conditions before offering a parameter as a sound target.
 
 [The client check](tests/mcp/client.test.ts) exercises the actual transport
 with fixture responses. See [MCP setup](docs/mcp.md) for a live verification.
+
+### Private work stays with its revision
+
+The editor and MCP use the [same effect grammar](src/effects-contract/draftDefinition.ts)
+and [compiler diagnostics](src/lib/shaders/compileCheck.ts). Only a private
+layer carries its shader source in a full project backup. The editor asks
+before opening code from an imported file. Each layer must match its saved
+fingerprint. Offline inspection derives private controls from the verified
+definition. Each edit sees the preceding stack. Removing the last copy frees
+its version pin, and an untouched layer needs no catalog lookup. Recovery
+checks the latest revision number and copies a readable backup into a new
+revision. Public visualizers reject private layers before any photo upload.
+
+[One preview worker](mcp/previewWorker.ts) reserves the browser before
+reading media. It uses a synthetic image for a shader trial, then closes the
+browser before releasing the slot. A successful trial allows a private save
+only while the session can still write and the requested revision is current.
+Analysis and still previews use locally supplied audio and the same signal
+and rendering paths as Music mode. A frame's signal sample and shader passes
+share one playhead position. A capture pins that position explicitly. Only
+visible, enabled hit and accent mappings require hit detection for a still.
+
+### Inspection and authority have separate owners
+
+The host binds each session to its [access](src/application/station/StationAccess.ts).
+The [station reader](mcp/station.ts) accepts only a local, bounded observation
+for that station. [Preflight](src/domain/station/StationPreflight.ts) checks
+freshness, program revision, rights, destination settings and media readiness.
+The observation has no authority to change playback. Revocation, caller
+cancellation or a 20-second deadline ends the wait even for a stalled reader.
+
+Host-side approval covers one operator session, station, command, program
+revision and time window. The host consumes it before off-air preparation.
+The authority checks the operator, approval, time window and supersession
+again before synchronous activation. A newer command cancels the pending
+start. Revoking access leaves an active rotation running. Emergency stop
+also invalidates outstanding approvals and takes effect synchronously.
+Only a fake adapter exercises these commands today. No MCP tool receives
+the authority, an approval handle or a stream key.

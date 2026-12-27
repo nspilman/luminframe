@@ -4,6 +4,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { createEffectCatalog } from '@/infrastructure/atproto/EffectCatalog'
 import { EFFECT_COLLECTION, FEATURED_COLLECTION_URI, LUMINFRAME_DID } from '@/effects-contract'
+import { createStationAccess } from '@/application/station/StationAccess'
 import { createServer } from './server'
 
 const unused = async () => { throw new Error('Unexpected catalog operation') }
@@ -86,3 +87,42 @@ test('a search deadline preserves earlier effects only after a page has confirme
   assert.equal(failed.isError, true)
   assert.match(JSON.stringify(failed.content), /timed out/i)
 })
+
+for (const reason of ['revocation', 'deadline'] as const) {
+  test(reason + ' releases a station read even if the reader never settles', { timeout: 5000 }, async t => {
+    const access = createStationAccess({ actor: 'assistant', station: 'studio' })
+    const deadline = new AbortController()
+    t.mock.method(AbortSignal, 'timeout', () => deadline.signal)
+    const started = Promise.withResolvers<AbortSignal>()
+    const readStation = t.mock.fn((signal: AbortSignal) => {
+      started.resolve(signal)
+      return new Promise<never>(() => {})
+    })
+    const client = await connect(createServer({
+      grain, effects: { search: unused, inspect: unused, resolveDefinition: unused },
+      tracks: { inspect: unused, search: unused },
+    }, { access, readStation }))
+    t.after(() => client.close())
+    const inspect = () => client.callTool({ name: 'inspect_station', arguments: {} })
+    const request = inspect()
+    const signal = await started.promise
+    if (reason === 'revocation') access.revoke()
+    else deadline.abort()
+    assert.equal(signal.aborted, true)
+    const response = await request
+    if (reason === 'revocation') {
+      for (const denied of [response, await inspect()]) {
+        assert.equal(denied.isError, true)
+        assert.match(JSON.stringify(denied.content), /access denied/i)
+      }
+    } else {
+      assert.ok(!response.isError && !('toolResult' in response))
+      assert.equal(response.structuredContent?.status, 'unknown')
+      assert.equal(response.structuredContent?.snapshot, null)
+    }
+    assert.equal(readStation.mock.callCount(), 1)
+    const flags = await client.callTool({ name: 'capabilities', arguments: {} })
+    assert.ok(!('toolResult' in flags) && flags.structuredContent)
+    assert.equal(flags.structuredContent.stationInspection, reason !== 'revocation')
+  })
+}

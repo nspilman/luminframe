@@ -1,5 +1,6 @@
 import { RenderLayout } from '@/domain/rendering/RenderLayout';
-import { SoundRouting, SoundSignals } from '@/domain/audio/SoundBinding';
+import { SoundRouting } from '@/domain/audio/SoundBinding';
+import type { SoundSample } from './SoundSessionPort';
 import { Image } from '@/domain/models/Image';
 import { Dimensions } from '@/domain/value-objects/Dimensions';
 import { ImageFormat } from '@/domain/value-objects/ImageFormat';
@@ -24,7 +25,7 @@ export interface RenderPass {
  * This is an OUTPUT port - the application uses this to render scenes.
  */
 export interface SoundRenderInput {
-  sample: () => SoundSignals;
+  sample: () => SoundSample;
   active: () => boolean;
   reducedMotion: () => boolean;
 }

@@ -1,8 +1,8 @@
+import { z } from 'zod'
 import { randomUUID } from 'node:crypto'
-import { constants } from 'node:fs'
-import { link, lstat, mkdir, open, readdir, realpath, unlink, writeFile } from 'node:fs/promises'
+import { link, mkdir, readdir, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { insideProject } from './draftDirectory'
+import { checkDirectory, readPrivateFile } from './privateDirectory'
 import { compositionJson, MAX_COMPOSITION_BYTES, readComposition, type Composition } from '@/domain/composition/Composition'
 
 /** A revision is itself an importable backup. The extra map preserves publisher
@@ -11,6 +11,9 @@ export interface Draft extends Composition {
   effectCids: Record<string, string>
 }
 
+export const draftId = z.uuidv4()
+export const revision = z.number().int().positive()
+
 export function importFile(id: string, revision: number) {
   return `${id}.${revision}.luminframe.json`
 }
@@ -18,40 +21,41 @@ export function importFile(id: string, revision: number) {
 const storageError = 'Cannot access private drafts. Check the configured directory and owner-only permissions.'
 const conflict = 'Draft revision conflict. Inspect the draft and retry against its current revision.'
 
-function privateMode(stat: { mode: number; uid: number }) {
-  return !(stat.mode & 0o077) && stat.uid === process.getuid?.()
-}
-
-async function checkDirectory(directory: string) {
-  const stat = await lstat(directory)
-  if (!stat.isDirectory() || !privateMode(stat) || insideProject(await realpath(directory))) throw new Error(storageError)
-}
-
-export async function loadDraft(directory: string, id: string, expected?: number) {
-  let revision = 0
-  let draft: Draft
-  try {
-    await checkDirectory(directory)
-    for (const name of await readdir(directory)) {
-      if (!name.startsWith(id + '.')) continue
-      const n = Number(name.split('.')[1])
-      if (Number.isSafeInteger(n) && n > revision && name === importFile(id, n)) revision = n
-    }
-    if (!revision) throw new Error()
-    const file = await open(join(directory, importFile(id, revision)), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
-    try {
-      const stat = await file.stat()
-      if (!stat.isFile() || !privateMode(stat) || stat.size > MAX_COMPOSITION_BYTES) throw new Error()
-      draft = JSON.parse(await file.readFile('utf8'))
-      if (readComposition(draft).id !== id || draft.version !== 1 || !draft.effectCids) throw new Error()
-    } finally {
-      await file.close()
-    }
-  } catch {
-    throw new Error('Draft missing or unreadable. Check its ID and private directory permissions.')
+async function latest(directory: string, id: string) {
+  await checkDirectory(directory)
+  let latest = 0
+  for (const name of await readdir(directory)) {
+    if (!name.startsWith(id + '.')) continue
+    const n = Number(name.split('.')[1])
+    if (Number.isSafeInteger(n) && n > latest && name === importFile(id, n)) latest = n
   }
-  if (expected !== undefined && expected !== revision) throw new Error(conflict)
-  return { draft, revision }
+  return latest
+}
+
+export async function loadDraft(directory: string, id: string, atRevision?: number) {
+  let number: number | undefined
+  try {
+    draftId.parse(id)
+    number = revision.parse(atRevision ?? await latest(directory, id))
+    const bytes = await readPrivateFile(directory, importFile(id, number), MAX_COMPOSITION_BYTES)
+    const draft: Draft = JSON.parse(bytes.toString('utf8'))
+    if (readComposition(draft).id !== id || draft.version !== 1 || !draft.effectCids || !draft.editor.effectVersions)
+      throw new Error()
+    return { draft, revision: number }
+  } catch {
+    const label = number ? 'Draft revision ' + number : 'Draft'
+    throw new Error(label + ' missing or unreadable. Check its ID and private directory permissions.')
+  }
+}
+
+export async function loadRevision(directory: string, id: string, atRevision: number): Promise<Draft> {
+  return (await loadDraft(directory, id, revision.parse(atRevision))).draft
+}
+
+/** Restoring a known-good backup requires the head's number, never its contents. */
+export async function checkRevision(directory: string, id: string, expected: number) {
+  const head = await latest(directory, draftId.parse(id)).catch(() => { throw new Error(storageError) })
+  if (head !== expected) throw new Error(conflict)
 }
 
 /** link publishes the complete file only if the next revision doesn't exist,

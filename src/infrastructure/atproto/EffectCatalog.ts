@@ -6,11 +6,10 @@ import {
   MAX_COLLECTION_EFFECTS, parseEffectRecord,
 } from '@/effects-contract'
 import { categoryIndex, effectFamilies, familyOf } from '@/lib/shaders/catalog'
-import { angleUnits, controlCondition, controlInputs } from '@/lib/shaders/controlPresentation'
-import { hydrateEffectDefinition } from '@/lib/shaders/customEffects'
+import { describeControls } from '@/lib/shaders/controlPresentation'
+import { hydratePublishedEffect } from '@/lib/shaders/customEffects'
 import { effectNameRank, textMatchesQuery } from '@/lib/shaders/effectSearch'
 import { resolveMembers } from '@/lib/shaders/resolveMembers'
-import { officialType } from '@/lib/shaders/toEffectDefinition'
 import { fetchCollectionByUri, type RawEffectRecord } from './effectRecords'
 import { parseAtUri, type PublicRead } from './publicNetwork'
 import { publisherRead } from './publicRead'
@@ -77,14 +76,12 @@ export function createEffectCatalog(request: typeof fetch = fetch): EffectCatalo
     }
     const detail = describe(record)
     if (!detail) throw new Error('Invalid effect record. Refresh the library.')
-    const effect = hydrateEffectDefinition(detail.def)
-    effect.officialKey = officialType(uri)
-    return { ...detail, effect }
+    return detail
   }
 
   return {
     async resolveDefinition(uri, signal, expectedCid) {
-      return (await resolve(uri, signal, expectedCid)).effect
+      return (await resolve(uri, signal, expectedCid)).def
     },
 
     async search({ query = '', family, limit }, signal) {
@@ -109,22 +106,14 @@ export function createEffectCatalog(request: typeof fetch = fetch): EffectCatalo
       // Budget optional curation from the start, so even a slow record read
       // can return before the caller's deadline without waiting for membership.
       const membershipDeadline = AbortSignal.timeout(10_000)
-      const { summary, def, effect } = await resolve(uri, signal, expectedCid)
+      const { summary, def } = await resolve(uri, signal, expectedCid)
+      const effect = hydratePublishedEffect(uri, def)
       // Curation enriches the result. It never decides whether the record exists.
       const collection = await readMembership(request, signal, membershipDeadline)
       signal.throwIfAborted()
       const family = familyOf(uri, categoryIndex(collection?.def.categories ?? []))
       const featured = collection?.def.effectUris.includes(uri) ?? null
-      const defaults = new Map(def.params.map(p => [p.name, 'default' in p ? p.default : null]))
-      const controls = Array.from(controlInputs(effect), ([key, input]) => {
-        const condition = controlCondition(effect, key)
-        return {
-          key, ...input, ...angleUnits(effect, key),
-          soundMappable: input.type === 'range' && (!condition || condition.met),
-          ...(condition && { requires: condition.requires }),
-          default: key === 'opacity' ? Number(effect.defaultValues.opacity) : defaults.get(key) ?? null,
-        }
-      })
+      const controls = describeControls(effect, def)
       return { ...summary, family, featured, env: def.env, controls }
     },
   }

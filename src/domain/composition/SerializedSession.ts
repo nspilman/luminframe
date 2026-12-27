@@ -28,7 +28,14 @@ interface SerializedEffect {
   sound?: SoundRouting
 }
 
+export const PRIVATE_EFFECT_PREFIX = 'draft://private-'
+export function isPrivateEffectKey(key: string) {
+  return key.startsWith(PRIVATE_EFFECT_PREFIX) && /^[a-f0-9-]{36}$/.test(key.slice(PRIVATE_EFFECT_PREFIX.length))
+}
+
 export interface SerializedSession {
+  /** Only private, image-bearing backups can carry shader source. */
+  privateEffects?: Record<string, import('@/effects-contract').EffectDefinition>
   /** Fingerprints for the exact definitions used by a project, including hidden layers and drafts. */
   effectVersions?: Record<EffectKey, string>
   remixOf?: import('@/types/atproto').StrongRef

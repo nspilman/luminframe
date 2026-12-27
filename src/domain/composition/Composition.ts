@@ -2,7 +2,7 @@ import { type ListeningPreferences, validPreference } from '../audio/ListeningSe
 import { validImageCredit } from '../models/ImageCredit'
 import { isTrackId } from '../audio/TrackId'
 import { isValidSoundRouting } from '@/domain/audio/SoundBinding'
-import { sessionEffectKeys, type SerializedSession } from './SerializedSession'
+import { isPrivateEffectKey, sessionEffectKeys, type SerializedSession } from './SerializedSession'
 
 export const COMPOSITION_TYPE = 'com.luminframe.composition'
 export const MAX_COMPOSITION_EFFECTS = 100
@@ -95,6 +95,11 @@ export function readComposition(value: unknown): Composition {
         typeof versions[key] !== 'string' || !/^v1:sha256:[a-f0-9]{64}$/.test(versions[key]))
     )
       fail()
+  }
+  if (e.privateEffects !== undefined) {
+    if (musicOnly || !versions || !e.privateEffects || typeof e.privateEffects !== 'object' ||
+        Array.isArray(e.privateEffects) || Object.keys(e.privateEffects).some(key =>
+          !isPrivateEffectKey(key) || !Object.hasOwn(versions, key))) fail()
   }
   // Resolve each reference to exactly one asset before any asynchronous decoding.
   const ids = new Set<string>()

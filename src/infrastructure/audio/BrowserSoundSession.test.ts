@@ -1,5 +1,5 @@
 import { BrowserSoundSession } from './BrowserSoundSession';
-import { act, fireEvent, render, renderHook, screen } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { createElement } from 'react';
 import { SoundPlayer } from '@/components/sound/SoundControls';
 import { useSoundMode } from '@/hooks/useSoundMode';
@@ -582,6 +582,30 @@ test('navigating away during buffering cancels an unconfirmed song and Back can 
     expect(result.current.snapshot).toMatchObject({ trackUrl: 'https://plyr.fm/track/42', playing: true });
     unmount();
 });
+test('the render clock follows audible hits, pause, seeks and replacement even inside a cached sample', async () => {
+    jest.spyOn(performance, 'now').mockReturnValue(1000);
+    const session = new BrowserSoundSession();
+    await session.playTrack(1);
+    await waitFor(() => expect(session.snapshot().hitCount).toBe(3));
+    Object.assign(contexts[0], {
+        currentTime: 5,
+        getOutputTimestamp: () => ({ contextTime: 4.875, performanceTime: 1000 }),
+    });
+    session.seek(1.25);
+    expect(session.sample()).toMatchObject({ playhead: 1.125, hitAge: .125 });
+    session.pause();
+    expect(session.sample().playhead).toBe(1.25);
+    session.seek(.75);
+    expect(session.sample().playhead).toBe(.75);
+    const next = session.playTrack(2);
+    expect(session.sample().playhead).toBeUndefined();
+    await next;
+    expect(session.sample().playhead).toBe(0);
+    session.stop();
+    expect(session.sample().playhead).toBeUndefined();
+    session.dispose();
+});
+
 test('seek moves the media playhead, clamps to duration, and preserves transport ownership', async () => {
     const session = new BrowserSoundSession();
     await session.playTrack(1);

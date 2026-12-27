@@ -3,9 +3,9 @@ import type { RawEffectRecord } from '@/infrastructure/atproto/effectRecords'
 import type { EffectKey, ShaderEffect } from '@/types/shader'
 import type { EffectCategory } from './catalog'
 import { checkEffectCompiles, type CompileCheck } from './compileCheck'
-import { hydrateEffectDefinition } from './customEffects'
+import { hydratePublishedEffect } from './customEffects'
 import { resolveMembers } from './resolveMembers'
-import { officialRecipeKey, officialType } from './toEffectDefinition'
+import { officialRecipeKey } from './toEffectDefinition'
 
 export interface CustomEffectEntry {
   /** The record URI or the exact legacy alias used by a recipe. */
@@ -46,9 +46,7 @@ export function buildCustomEffectEntries(
       skipped.push({ uri: record.uri, cid: record.cid, reasons: parsed.errors })
       continue
     }
-    const effect = hydrateEffectDefinition(parsed.def)
-    const officialKey = officialType(record.uri)
-    if (officialKey) effect.officialKey = officialKey
+    const effect = hydratePublishedEffect(record.uri, parsed.def)
     const check = compile(effect)
     if (check.status === 'failed') {
       skipped.push({ uri: record.uri, cid: record.cid, reasons: [`GLSL failed to compile: ${check.log}`] })

@@ -1,3 +1,4 @@
+import type { EffectDefinition } from '@/effects-contract'
 import { freshControlLabel, normalizeLabel, OVERALL_STRENGTH_LABEL } from '@/effects-contract/controlLabels'
 import type { ShaderEffect, ShaderInputDefinition, ShaderInputVars, ShaderType, Vec2InputDefinition } from '@/types/shader'
 
@@ -83,4 +84,18 @@ export function controlInputs(effect: ShaderEffect) {
 export function controlLabel(effect: ShaderEffect | undefined, key = 'opacity') {
   const label = effect && controlInputs(effect).get(key)?.label
   return label ?? (key === 'opacity' ? OVERALL_STRENGTH_LABEL : key)
+}
+
+/** Both published and private effects expose the editor's controls without shader source. */
+export function describeControls(effect: ShaderEffect, def: EffectDefinition) {
+  const defaults = new Map(def.params.map(p => [p.name, 'default' in p ? p.default : null]))
+  return Array.from(controlInputs(effect), ([key, input]) => {
+    const condition = controlCondition(effect, key)
+    return {
+      key, ...input, ...angleUnits(effect, key),
+      soundMappable: input.type === 'range' && (!condition || condition.met),
+      ...(condition && { requires: condition.requires }),
+      default: key === 'opacity' ? Number(effect.defaultValues.opacity) : defaults.get(key) ?? null,
+    }
+  })
 }

@@ -10,8 +10,11 @@ stack real-time WebGL effects on it, and publish the result to the AT Protocol
 
 [Connect Codex to Luminframe](docs/mcp.md) to search plyr.fm, browse Grain
 galleries, inspect sound-responsive effects and check local rendering. The
-server is read-only by default. Enable private drafts to save compositions
-locally and open them in the editor. No publishing credentials are needed.
+server is read-only by default. Enable private drafts to edit layers and map
+sound to controls. With authorized local WAVs you can find low hits and compare
+a saved scene before, during and after a hit. Test private shaders in an
+isolated browser or inspect a host-provided local station snapshot.
+No publishing credentials are needed.
 
 ## Image and Music modes (local integration)
 

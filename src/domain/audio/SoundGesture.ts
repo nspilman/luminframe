@@ -1,9 +1,11 @@
+export const GESTURE_CURVES = ['linear', 'ease', 'exponential'] as const
+
 /** A finite, playhead-evaluated visual gesture. Durations are seconds. */
 export interface SoundGesture {
   attack: number
   hold: number
   decay: number
-  curve: 'linear' | 'ease' | 'exponential'
+  curve: typeof GESTURE_CURVES[number]
 }
 export const DEFAULT_GESTURE: SoundGesture = { attack: 0, hold: 0, decay: .9, curve: 'exponential' }
 export function readGesture(value: unknown): SoundGesture | undefined {
@@ -12,7 +14,7 @@ export function readGesture(value: unknown): SoundGesture | undefined {
   if (!Number.isFinite(g.attack) || g.attack < 0 || g.attack > 2 ||
       !Number.isFinite(g.hold) || g.hold < 0 || g.hold > 2 ||
       !Number.isFinite(g.decay) || g.decay < .05 || g.decay > 4 ||
-      !['linear','ease','exponential'].includes(g.curve)) return undefined
+      !GESTURE_CURVES.includes(g.curve)) return undefined
   return { attack:g.attack, hold:g.hold, decay:g.decay, curve:g.curve }
 }
 export function gestureEnvelope(age: number, gesture: SoundGesture): number {
