@@ -36,8 +36,7 @@ function compileContext(): WebGL2RenderingContext | null {
   return sharedGl
 }
 
-export function checkEffectCompiles(effect: ShaderEffect): CompileCheck {
-  const gl = compileContext()
+export function checkEffectCompiles(effect: ShaderEffect, gl = compileContext()): CompileCheck {
   if (!gl) return { status: 'unavailable' }
 
   // The same GLSL1 → GLSL3 shim three's WebGLProgram applies when it

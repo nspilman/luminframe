@@ -2,9 +2,9 @@
 
 The local MCP server is read-only by default. Catalog lookups run over
 standard input and output without a browser, GPU, account or listening port.
-Only the local preview check starts Chromium. You can opt into private drafts
-to save editor backups on disk. No tool downloads songs, publishes records
-or controls the station.
+Calibration, audio analysis and rendering start Chromium on demand. Private
+drafts and local audio are separate opt-ins. No tool downloads songs,
+publishes records or controls the station.
 
 ## Try it locally
 
@@ -134,8 +134,8 @@ Confirm that `capabilities` reports `privateDrafts: true`.
 
 | Tool | Inputs | Result |
 | --- | --- | --- |
-| `create_draft` | `name`, `trackId`, `photo`, ordered `effects` | A draft ID, revision 1, credits, effect references and a backup filename |
-| `inspect_draft` | `draftId` | Latest revision and backup filename, available offline |
+| `create_draft` | `name`, `trackId`, `photo`, ordered `effects`, optional `edits` | A draft ID, revision 1, credits, effect references and a backup filename |
+| `inspect_draft` | `draftId`, optional `revision` | Selected or latest backup with ordered layers, overrides and sound mappings, available offline |
 | `save_draft` | `draftId`, current `revision`, nonempty `changes` | A new revision preserving fields you omitted |
 
 Use a playable public track and pass each effect as `{ uri, cid }`. For the
@@ -152,12 +152,83 @@ inside the configured folder. The editor must be able to resolve the same
 effect definitions. The imported project is an independent copy. Inspect
 the photo credits in Projects.
 
+## Make a control respond to music
+
+Inspect the effect for control keys and ranges. For example, to make the first
+layer flash on low hits, pass this as `changes` to `save_draft` along with
+the draft ID and current revision. This example assumes the layer has an
+`opacity` range of 0 to 1.
+
+```json
+{
+  "edits": [
+    { "op": "set", "index": 0, "target": "opacity", "value": 0 },
+    { "op": "map", "index": 0, "target": "opacity", "feature": "accents", "peak": 1,
+      "gesture": { "attack": 0, "hold": 0.12, "decay": 0.6, "curve": "linear" } }
+  ]
+}
+```
+
+Each edit uses the zero-based order left by the previous edit. A failed edit
+rejects the entire batch. Successful edits return a readable `diff`.
+
+| Operation | Fields | Result |
+| --- | --- | --- |
+| `add` | `uri`, `cid` | Append a pinned layer |
+| `move` | `index`, `to` | Move a layer with its settings |
+| `remove` | `index` | Remove that occurrence |
+| `set` | `index`, `target`, `value` | Set the resting value of a non-image control |
+| `map` | `index`, `target`, `feature`, `peak`, optional `gesture` | Replace the connection on a range control |
+| `unmap` | `index`, `target` | Clear the connection and keep the resting value |
+
+Choose `level`, `bass`, `mids`, `highs`, `hits` or `accents` (low hits).
+A peak below the resting value moves the control down. Only hits and accents
+accept a gesture. Times are seconds and curves are `linear`, `ease` or
+`exponential`. To undo a batch, save against the current revision with
+`{"restoreRevision": 1}` as the entire `changes` object, substituting the
+revision to recover. This creates a new backup and keeps the intervening ones.
+
+## Find musical moments and compare frames
+
+In the same server section, use one `env` entry for both directories.
+Omit `LUMINFRAME_DRAFT_DIR` for analysis alone.
+
+```toml
+env = { LUMINFRAME_DRAFT_DIR = "/absolute/path/to/private-drafts", LUMINFRAME_AUDIO_DIR = "/absolute/path/to/authorized-audio" }
+```
+
+Provide an existing private audio folder outside the checkout (0700).
+Place only audio you have permission to use there. Name each regular file
+`<trackId>.wav` using the canonical ID from `inspect_track`. Use owner-only
+permissions (0600) and no symlinks. Limits are 64 MiB per WAV, 15 minutes,
+128 MiB decoded and one or two channels. Restart the client and confirm
+`capabilities` reports `localAudio: true`. Install Chromium as described below.
+The server rechecks public playback eligibility and reads only the matching
+local file. Requests cannot supply audio paths or URLs.
+
+1. Call `analyze_track` with `trackId` (ID or track AT URI), `start` and `end`
+   in seconds. Choose up to 30 seconds, including the start and excluding
+   the end. Optional `sensitivity` and `hitSensitivity` default to 1 and
+   accept 0.25 to 4.
+2. Read `hits` and `lowHits` in absolute track seconds. Energy and bass,
+   mids and highs report normalized means and peaks sampled at 60 Hz.
+   Check `status`, `analyzedIntervals` and `hitIntervals` before interpreting
+   an empty list. Silence measures zero. Missing energy data returns null.
+3. Call `preview_draft` with `draftId`, `revision` and `timestamps`, for example
+   `[0.75, 1.06, 1.5]` for a hit at one second. Choose one to six increasing
+   times spanning less than 30 seconds. Compare the labeled PNG tiles and
+   the mapped values by layer in `frames`. The preview uses the saved track
+   ID, sensitivities and pinned effects. Keep the matching WAV unchanged to
+   reproduce a comparison. Missing versions and effects that require previous
+   frames prevent a still preview.
+
 ## Check audio-reactive rendering
 
 Install Playwright Chromium with `npx playwright install --only-shell chromium`
 and call `check_preview`. It runs a fixed image and synthetic signal through
-the editor's renderer and audio session, one job at a time, with a 20-second
-deadline. It requires WebGL 2 and Web Audio. Catalog tools remain available
+the editor's renderer and audio session. Calibration, analysis and rendering
+share one worker with a 20-second deadline per job. The browser receives
+its inputs in memory. Calibration requires WebGL 2 and Web Audio. Catalog tools remain available
 if the browser cannot start. To test recovery from a forced browser exit,
 run `LUMINFRAME_TEST_PREVIEW=1 npm run test:mcp`.
 

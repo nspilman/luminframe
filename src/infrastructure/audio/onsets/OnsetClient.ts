@@ -1,9 +1,8 @@
 import { LISTENING_DEFAULTS } from '@/domain/audio/ListeningSettings'
 import OnsetWorker from './onsets.worker?worker'
 import type { DetectorMessage, AnalysisProgress, AnalysisResult } from './protocol'
-export const MAX_ANALYSIS_BYTES = 64 * 1024 * 1024
-export const MAX_ANALYSIS_SECONDS = 15 * 60
-export const MAX_DECODED_BYTES = 128 * 1024 * 1024
+import { MAX_ANALYSIS_BYTES, MAX_ANALYSIS_SECONDS, MAX_DECODED_BYTES } from '@/domain/audio/Moments'
+export { MAX_ANALYSIS_BYTES, MAX_ANALYSIS_SECONDS, MAX_DECODED_BYTES }
 let analysisTail: Promise<unknown> = Promise.resolve()
 const canceled = (signal:AbortSignal) => { if(signal.aborted) throw new DOMException('Analysis canceled','AbortError') }
 type Progress = (value:string, partial?:AnalysisProgress) => void
@@ -38,14 +37,26 @@ async function runAnalysis(url: string, signal: AbortSignal, progress: Progress,
   let offset = 0
   for (const chunk of chunks) { encoded.set(chunk, offset); offset += chunk.length }
   chunks.length = 0
+  const decoded = await decodeForAnalysis(encoded.buffer, signal)
+  const channels = Array.from({ length: decoded.numberOfChannels }, (_, c) => decoded.getChannelData(c).slice())
+  return detectOnsets(channels, signal, progress, hitSensitivity)
+}
+
+export async function decodeForAnalysis(bytes: ArrayBuffer, signal: AbortSignal): Promise<AudioBuffer> {
+  canceled(signal)
+  if (bytes.byteLength > MAX_ANALYSIS_BYTES) throw new Error('Hit analysis is limited to 64 MB per song.')
   // Native decoding resamples to the library's reference rate; no custom resampler.
   const context = new OfflineAudioContext(2, 1, 44100)
-  const decoded = await context.decodeAudioData(encoded.buffer)
+  const decoded = await context.decodeAudioData(bytes)
   if (signal.aborted) throw new DOMException('Analysis canceled', 'AbortError')
   if (decoded.duration > MAX_ANALYSIS_SECONDS) throw new Error('Hit analysis is limited to 15-minute songs.')
   if (decoded.length * decoded.numberOfChannels * Float32Array.BYTES_PER_ELEMENT > MAX_DECODED_BYTES) throw new Error('Hit analysis exceeds the 128 MiB decoded-audio budget. Try a shorter song.');
   if (decoded.numberOfChannels > 2) throw new Error('Hit analysis currently supports mono/stereo audio.')
-  const channels = Array.from({ length: decoded.numberOfChannels }, (_, c) => decoded.getChannelData(c).slice())
+  return decoded
+}
+
+/** Takes ownership of the channel copies and transfers them to the shared detector. */
+export function detectOnsets(channels: Float32Array[], signal: AbortSignal, progress: Progress, hitSensitivity: number): Promise<AnalysisResult> {
   return new Promise((resolve, reject) => {
     const worker = new OnsetWorker()
     const finish = () => { worker.terminate(); signal.removeEventListener('abort', abort) }

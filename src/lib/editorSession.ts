@@ -78,7 +78,7 @@ export function deserializeValue(
   }
 }
 
-function serializeVars(vars: ShaderInputVars): SerializedVars {
+export function serializeVars(vars: ShaderInputVars): SerializedVars {
   const out: SerializedVars = {}
   for (const [key, value] of Object.entries(vars)) {
     out[key] = serializeValue(value)
@@ -86,7 +86,7 @@ function serializeVars(vars: ShaderInputVars): SerializedVars {
   return out
 }
 
-function deserializeVars(vars: SerializedVars, imagesById: Map<string, Image>): ShaderInputVars {
+export function deserializeVars(vars: SerializedVars, imagesById: Map<string, Image>): ShaderInputVars {
   const out: ShaderInputVars = {}
   for (const [key, sv] of Object.entries(vars)) {
     out[key] = deserializeValue(sv, imagesById)

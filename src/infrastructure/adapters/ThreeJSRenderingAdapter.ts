@@ -381,12 +381,27 @@ export class ThreeJSRenderingAdapter implements RenderingPort {
     this.renderer?.clear();
   }
 
+  /** Sample a paused preview at a media position. Unlike still export, use the live
+   * sound path and report the exact uniform values applied to visible passes. */
+  drawSoundFrame(time: number, report: (pass: number, target: string, value: number) => void): void {
+    if (this.previewActive || this.capturing || !this.lastChainParams || !this.soundInput)
+      throw Error('A paused preview and a sound source are required.');
+    if (this.chainUsesFeedback(this.lastChainParams.passes))
+      throw Error('Effects that need the previous frame require continuous playback.');
+    this.captureTime = time;
+    try {
+      this.drawChain(report);
+    } finally {
+      this.captureTime = null;
+    }
+  }
+
   /**
    * Draw the remembered chain once, at the current clock time. Splitting this
    * out of renderChain lets the animation loop redraw the same chain each frame
    * (advancing `time`) without re-running the start/stop bookkeeping.
    */
-  private drawChain(): void {
+  private drawChain(report?: (pass: number, target: string, value: number) => void): void {
     const params = this.lastChainParams;
     if (!params) {
       return;
@@ -499,6 +514,7 @@ export class ThreeJSRenderingAdapter implements RenderingPort {
           material.uniforms[target].value = Math.max(min, Math.min(max, base + offset));
         }
       }
+      if (report && binding?.enabled && !reason) report(i, target, material.uniforms[target]?.value);
       if (soundDebug.enabled && this.soundInput) {
         const value = Number(material.uniforms[target]?.value);
         this.debugRanges[i] ??= {};

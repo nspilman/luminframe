@@ -110,6 +110,41 @@ describe('live sound rendering', () => {
   });
   afterEach(() => jest.restoreAllMocks());
 
+  it('samples the actual live uniform at a pinned time and releases the clock even after a failed sample', () => {
+    const adapter = new ThreeJSRenderingAdapter(document.createElement('canvas'))
+    const moving = { ...effect, getBody: () => 'void main(){gl_FragColor=vec4(time);}' }
+    const signal = { level: .5, bass: 0, mids: 0, highs: 0, accents: 0 }
+    adapter.setSoundInput({ sample: () => signal, active: () => true, reducedMotion: () => true })
+    adapter.renderChain(source(), [{ effect: moving, params: { opacity: .8 }, sound: binding }], [4, 2])
+    const uniforms = (adapter as any).mesh.material.uniforms
+    const live = uniforms.opacity.value
+    expect(live).toBeCloseTo(.75)
+    const report = jest.fn()
+    expect(() => adapter.drawSoundFrame(1, report)).toThrow(/paused/)
+    adapter.setPreviewActive(false)
+    adapter.drawSoundFrame(4, report)
+    expect(uniforms.time.value).toBe(4)
+    expect(report).toHaveBeenCalledWith(0, 'opacity', live)
+    signal.level = 1
+    adapter.drawSoundFrame(2, report)
+    expect(report).toHaveBeenLastCalledWith(0, 'opacity', expect.closeTo(.7))
+    expect(uniforms.time.value).toBe(2)
+    expect(() => adapter.drawSoundFrame(7, () => { throw Error('aborted') })).toThrow(/aborted/)
+    adapter.setSoundInput(null)
+    expect(uniforms.time.value).toBe(0)
+    adapter.dispose()
+  })
+
+  it('rejects isolated timestamps for feedback effects that depend on intervening frames', () => {
+    const adapter = new ThreeJSRenderingAdapter(document.createElement('canvas'))
+    const feedback = { ...effect, getBody: () => 'void main(){gl_FragColor=texture2D(prevFrame,vUv);}' }
+    adapter.setPreviewActive(false)
+    adapter.setSoundInput({ sample: () => ({ level: 1, bass: 0, mids: 0, highs: 0, accents: 0 }), active: () => false, reducedMotion: () => false })
+    adapter.renderChain(source(), [{ effect: feedback, params: {} }], [4, 2])
+    expect(() => adapter.drawSoundFrame(.5, jest.fn())).toThrow(/continuous playback/)
+    adapter.dispose()
+  })
+
   it('lets live sound reveal a bypassed animation while still exporting its resting photo', async () => {
     const adapter = new ThreeJSRenderingAdapter(document.createElement('canvas'))
     const moving = { ...effect, getBody: () => 'void main(){gl_FragColor=vec4(time);}' }

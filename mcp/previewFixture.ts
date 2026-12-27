@@ -1,3 +1,6 @@
+import { analyzeMoments } from './moments'
+import { contactSheet } from './contactSheet'
+import type { PreviewJob } from './previewJob'
 import { BrowserSoundSession } from '@/infrastructure/audio/BrowserSoundSession'
 import { ThreeJSRenderingAdapter } from '@/infrastructure/adapters/ThreeJSRenderingAdapter'
 import { calibrationWav, renderCalibration } from '../fixtures/calibration'
@@ -50,17 +53,32 @@ async function calibrate() {
   }
 }
 
+async function runJob(signal: AbortSignal) {
+  const job: PreviewJob = await (await fetch('/job.json', { signal })).json()
+  const audio = await (await fetch('/track.wav', { signal })).blob()
+  const analysis = await analyzeMoments(audio, job.range, signal)
+  if (!job.scene) return analysis
+  if (analysis.frames.length !== job.range.timestamps?.length)
+    throw new Error('Analysis does not cover every selected frame. Choose timestamps inside the analyzed intervals.')
+  return contactSheet(job.scene.draft, job.scene.definitions, analysis.frames, signal)
+}
+
 const button = document.querySelector<HTMLButtonElement>('#run')!
 const output = document.querySelector('output')!
 button.onclick = async () => {
   button.disabled = true
   delete output.dataset.ready
   output.value = 'Checking…'
+  const controller = new AbortController()
+  const cancel = () => controller.abort()
+  window.addEventListener('pagehide', cancel)
   try {
-    output.value = JSON.stringify(await calibrate())
+    const result = location.search === '?job' ? await runJob(controller.signal) : await calibrate()
+    output.value = JSON.stringify(result)
   } catch (error) {
     output.value = JSON.stringify({ error: error instanceof Error ? error.message : 'Preview failed.' })
   } finally {
+    window.removeEventListener('pagehide', cancel)
     output.dataset.ready = 'true'
     button.disabled = false
   }

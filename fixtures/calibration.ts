@@ -24,7 +24,7 @@ export async function renderCalibration(renderer: ThreeJSRenderingAdapter) {
 }
 
 // Four seconds of mono PCM. A steady test tone with three low-frequency pulses.
-export function calibrationWav() {
+export function calibrationWav(silent = false) {
   const rate = 44100, frames = rate * 4
   const bytes = new ArrayBuffer(44 + frames * 2)
   const view = new DataView(bytes)
@@ -42,7 +42,7 @@ export function calibrationWav() {
   view.setUint16(34, 16, true)
   text(36, 'data')
   view.setUint32(40, frames * 2, true)
-  for (let i = 0; i < frames; i++) {
+  for (let i = 0; !silent && i < frames; i++) {
     const t = i / rate, age = t - Math.floor(t)
     const pulse = t >= 1 ? .4 * Math.exp(-age * 25) * Math.sin(2 * Math.PI * 70 * t) : 0
     view.setInt16(44 + i * 2, Math.round((.15 * Math.sin(2 * Math.PI * 1000 * t) + pulse) * 32767), true)

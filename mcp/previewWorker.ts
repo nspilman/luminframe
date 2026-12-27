@@ -1,27 +1,35 @@
 import { withDeadline } from '@/infrastructure/catalogSignal'
 import { previewAssets } from './previewAssets'
+import type { MomentAnalysis } from '@/domain/audio/Moments'
+import type { PreviewJob } from './previewJob'
+import type { contactSheet } from './contactSheet'
 import type { Browser } from '@playwright/test'
 
 type Calibration = { level: number, restingRed: number, drivenRed: number, lowHits: number }
+type Output = Calibration | MomentAnalysis | Awaited<ReturnType<typeof contactSheet>>
+type Prepare = (signal: AbortSignal) => Promise<{ job: PreviewJob, audio: Buffer }>
 const origin = 'https://preview.invalid'
 type Assets = Awaited<ReturnType<typeof previewAssets>>
 let bundle: Assets | undefined
 
-async function calibrate(browser: Browser, assets: Assets): Promise<Calibration | { error: string }> {
+async function runPage(browser: Browser, assets: Assets, input?: Awaited<ReturnType<Prepare>>): Promise<Output | { error: string }> {
   const page = await browser.newPage({ serviceWorkers: 'block' })
   // Strictly in-memory. Even a future accidental catalog lookup cannot leave this context.
   await page.context().route('**/*', route => {
     const url = new URL(route.request().url())
-    const asset = url.origin === origin && assets.get(url.pathname)
+    if (url.origin !== origin || route.request().method() !== 'GET') return route.abort()
+    if (input && url.pathname === '/job.json') return route.fulfill({ json: input.job })
+    if (input && url.pathname === '/track.wav') return route.fulfill({ body: input.audio, contentType: 'audio/wav' })
+    const asset = assets.get(url.pathname)
     return asset ? route.fulfill(asset) : route.abort()
   })
-  await page.goto(origin + '/mcp/preview.html')
+  await page.goto(origin + '/mcp/preview.html' + (input ? '?job' : ''))
   await page.getByRole('button').click()
   const value = await page.locator('output[data-ready]').textContent()
   return JSON.parse(value ?? '')
 }
 
-export async function openPreview(signal: AbortSignal) {
+export async function openPreview(signal: AbortSignal, input?: Awaited<ReturnType<Prepare>>) {
   const assets = bundle ?? await previewAssets().catch(() => {
     throw Error('Could not build the local preview. Check the Vite installation.')
   })
@@ -40,8 +48,8 @@ export async function openPreview(signal: AbortSignal) {
   }
   return {
     async run() {
-      const result = await calibrate(browser, assets).catch(() => {
-        throw Error('Preview browser closed or failed to load the local fixture.')
+      const result = await runPage(browser, assets, input).catch(() => {
+        throw Error('Preview browser closed or failed to load the local preview.')
       })
       if ('error' in result) throw Error(result.error)
       return result
@@ -53,7 +61,7 @@ export async function openPreview(signal: AbortSignal) {
 // One isolated browser per job. Only a successful launch may start rendering.
 export function createPreviewWorker(open = openPreview, timeoutMs = 20_000) {
   let active: AbortSignal | undefined
-  return async (request: AbortSignal) => {
+  return async (request: AbortSignal, prepare?: Prepare) => {
     request.throwIfAborted()
     if (active && !active.aborted) throw Error('Preview busy. Retry when the current job finishes.')
     // A browser that stops responding even to close() cannot block later jobs
@@ -65,7 +73,10 @@ export function createPreviewWorker(open = openPreview, timeoutMs = 20_000) {
       signal.addEventListener('abort', () => reject(Error(request.aborted ? 'Preview canceled.' : 'Preview timed out.')), { once: true })
     })
     const job = async () => {
-      const opening = open(signal)
+      // Reserve the single slot before reading any media or starting a browser.
+      const input = prepare ? await Promise.race([prepare(signal), canceled]) : undefined
+      signal.throwIfAborted()
+      const opening = open(signal, input)
       const worker = await Promise.race([opening, canceled]).catch(error => {
         // A stalled launch must not lock the worker. Reap a late browser
         // without running any page or interfering with a newer job.
@@ -83,4 +94,4 @@ export function createPreviewWorker(open = openPreview, timeoutMs = 20_000) {
   }
 }
 
-export const runPreviewCheck = createPreviewWorker()
+export const runPreview = createPreviewWorker()

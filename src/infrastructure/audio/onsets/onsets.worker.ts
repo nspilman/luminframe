@@ -1,5 +1,5 @@
 import { transientSensitivity, transientThresholds } from './settings'
-import type { DetectorMessage, HitMap } from './protocol'
+import { ONSET_CHUNK_SECONDS, ONSET_PADDING_SECONDS, type DetectorMessage, type HitMap } from './protocol'
 import { DETECTOR, detectChannel, mergeHits, releaseDetector } from './detect'
 const send = (message:DetectorMessage) => self.postMessage(message)
 self.onmessage = (event: MessageEvent<{ channels: Float32Array[]; hitSensitivity?: number }>) => {
@@ -9,8 +9,9 @@ self.onmessage = (event: MessageEvent<{ channels: Float32Array[]; hitSensitivity
     const duration = channels[0].length / DETECTOR.sampleRate
     const timeline: HitMap = {hits:[],lowHits:[]}
     // Bounded WASM working sets; overlapping context avoids artificial chunk-edge attacks.
-    for (let start = 0; start < duration; start += 8) {
-      const end = Math.min(duration, start + 8), from = Math.max(0, start - 1), to = Math.min(duration, end + 1)
+    for (let start = 0; start < duration; start += ONSET_CHUNK_SECONDS) {
+      const end = Math.min(duration, start + ONSET_CHUNK_SECONDS)
+      const from = Math.max(0, start - ONSET_PADDING_SECONDS), to = Math.min(duration, end + ONSET_PADDING_SECONDS)
       const chunk: HitMap = {hits:[],lowHits:[]}
       for (const channel of channels) {
         const result = detectChannel(channel.subarray(Math.round(from * DETECTOR.sampleRate), Math.round(to * DETECTOR.sampleRate)), event.data.hitSensitivity)

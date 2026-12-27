@@ -11,8 +11,7 @@ import { AudioLines, ChevronDown, ExternalLink, Lock, Pause, Play, Search, X } f
 import {
   SoundBinding,
   SoundRouting,
-  soundRoutes,
-  MAX_SOUND_ROUTES,
+  soundSlot,
   SoundSignals,
   effectiveParameter,
   soundPeak,
@@ -480,23 +479,20 @@ export function SoundConnection({
   binding?: SoundRouting
   onChange: (routing: SoundRouting) => void
 }) {
-  const routes = soundRoutes(binding)
-  const index = routes.findIndex((r) => (r.target ?? 'opacity') === target)
-  if (index < 0 && routes.length >= MAX_SOUND_ROUTES) return <p>All connections are in use.</p>
+  const slot = soundSlot(binding, target)
+  if (slot.full) return <p>All connections are in use.</p>
   return (
     <>
       <SingleSoundConnection
         {...props}
         parameter={target}
-        binding={routes[index]}
-        onChange={(next) =>
-          onChange(index < 0 ? [...routes, next] : routes.map((r, i) => (i === index ? next : r)))
-        }
+        binding={slot.binding}
+        onChange={next => onChange(slot.replace(next))}
       />
-      {index >= 0 && (
+      {slot.binding && (
         <button
           className="py-2 text-xs text-zinc-400"
-          onClick={() => onChange(routes.filter((_, i) => i !== index))}
+          onClick={() => onChange(slot.replace())}
         >
           Remove movement
         </button>

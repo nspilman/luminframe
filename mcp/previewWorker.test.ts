@@ -94,7 +94,9 @@ test('real renderer and audio recover after a forced Chromium exit', {
     return browser
   })
   const check = async () => {
-    const { level, restingRed, drivenRed, lowHits } = await run(request())
+    const result = await run(request())
+    assert.ok('level' in result)
+    const { level, restingRed, drivenRed, lowHits } = result
     assert.ok(level > 0 && level <= 1)
     assert.ok(restingRed >= 240 && drivenRed > 0 && drivenRed < restingRed - 5)
     assert.ok(lowHits >= 3)
@@ -103,4 +105,22 @@ test('real renderer and audio recover after a forced Chromium exit', {
   await check()
   await assert.rejects(run(request()), /closed/)
   await check()
+})
+
+test('cancelling local audio preparation releases the slot without opening a browser', async () => {
+  const controller = new AbortController()
+  let launches = 0
+  const run = createPreviewWorker(async () => {
+    launches++
+    return { run: async () => sample, close: async () => {} }
+  })
+  const pending = run(controller.signal, signal => new Promise((_, reject) => {
+    signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+  }))
+  await assert.rejects(run(request()), /busy/)
+  controller.abort()
+  await assert.rejects(pending, /canceled/)
+  await setImmediate()
+  assert.equal(launches, 0)
+  assert.deepEqual(await run(request()), sample)
 })
