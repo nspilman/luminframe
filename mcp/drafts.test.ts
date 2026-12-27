@@ -328,3 +328,63 @@ test('bad controls, a broken shader and a revoked session leave the previous rev
   }
   assert.deepEqual(await readdir(directory), [importFile])
 })
+
+test('private controls survive offline inspection and a mixed edit needs only the layers it touches', async t => {
+  const directory = await workspace(t)
+  const online = await connect(t, directory, false, undefined, { trial: async () => {} })
+  const { draftId } = await online.call('create_draft', { ...input, edits: [author] })
+  const { call } = await connect(t, directory, true)
+  const inspected = await call('inspect_draft', { draftId })
+  const [, , layer] = inspected.effects as { controls: { key: string, default: number }[] }[]
+  assert.doesNotMatch(JSON.stringify(inspected), /gl_FragColor/)
+  assert.deepEqual(layer.controls.map(c => [c.key, c.default]), [['amount', .5], ['opacity', 1]])
+  const edited = await call('save_draft', { draftId, revision: 1, changes: { edits: [
+    { op: 'remove', index: 0 }, { op: 'set', index: 1, target: 'amount', value: 1.5 },
+  ] } })
+  assert.deepEqual(edited.effects, [effect, { ...layer, params: { amount: 1.5 } }])
+  const { imported } = await reopen(t, join(directory, String(edited.importFile)), online.effects)
+  assert.equal(imported.editor.effects.length, 2)
+  const file = join(directory, String(edited.importFile))
+  const saved = JSON.parse(await readFile(file, 'utf8'))
+  saved.editor.privateEffects[saved.editor.effects[1].type].body = author.body.replace('amount', '1.0')
+  await writeFile(file, JSON.stringify(saved))
+  await call('inspect_draft', { draftId }, /revision 2.*unreadable/)
+  const restored = await call('save_draft', { draftId, revision: 2, changes: { restoreRevision: 1 } })
+  assert.deepEqual(restored.effects, inspected.effects)
+  await call('save_draft', { draftId, revision: 3, changes: { restoreRevision: 2 } }, /private effect has changed/)
+  assert.equal((await call('inspect_draft', { draftId })).revision, 3)
+})
+
+test('a new CID can replace the last copy of a layer in one atomic edit', async t => {
+  const { call, effects } = await connect(t, await workspace(t))
+  const { draftId } = await call('create_draft', input)
+  const original = await effects.resolveDefinition(effect.uri, new AbortController().signal, effect.cid)
+  const next = { ...effect, cid: 'next' }
+  const resolve = t.mock.method(effects, 'resolveDefinition', async (_uri: string, _signal: AbortSignal, cid: string) => {
+    assert.equal(cid, next.cid)
+    return { ...original, name: 'Updated' }
+  })
+  const remove = { op: 'remove', index: 0 }
+  const add = { op: 'add', ...next }
+  const save = (edits: unknown[], error?: RegExp) => call('save_draft', { draftId, revision: 1, changes: { edits } }, error)
+  await save([remove, add], /single version/)
+  assert.deepEqual((await save([remove, remove, add, add])).effects, [next, next])
+  assert.equal(resolve.mock.callCount(), 1)
+})
+
+test('a damaged head can be recovered without overwriting it or accepting stale saves', async t => {
+  const directory = await workspace(t)
+  const { call } = await connect(t, directory)
+  const { draftId } = await call('create_draft', input)
+  const save = (revision: number, changes: object, error?: RegExp) => call('save_draft', { draftId, revision, changes }, error)
+  const head = await save(1, { name: 'Later' })
+  const file = join(directory, String(head.importFile))
+  await writeFile(file, '{')
+  await call('inspect_draft', { draftId }, /revision 2.*unreadable/i)
+  await save(2, { name: 'Invalid' }, /unreadable/)
+  await save(1, { restoreRevision: 1 }, /conflict/)
+  const restored = await save(2, { restoreRevision: 1 })
+  assert.equal(restored.revision, 3)
+  assert.equal(restored.name, input.name)
+  assert.equal(await readFile(file, 'utf8'), '{')
+})

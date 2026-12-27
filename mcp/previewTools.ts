@@ -6,7 +6,7 @@ import { LISTENING_DEFAULTS, LISTENING_RANGES } from '@/domain/audio/ListeningSe
 import {
   MAX_ANALYSIS_BYTES, MAX_ANALYSIS_SECONDS, MAX_MOMENT_FRAMES, MAX_MOMENT_SECONDS, validateMomentRequest,
 } from '@/domain/audio/Moments'
-import { isTrackId, trackIdFromUri } from '@/domain/audio/TrackId'
+import { isTrackId } from '@/domain/audio/TrackId'
 import { resolveDraftDefinitions } from './draftEffects'
 import { draftId, loadRevision, revision } from './draftStore'
 import { withDeadline } from '@/infrastructure/catalogSignal'
@@ -24,16 +24,19 @@ interface Sources {
 
 // Only an operator-provided local copy can supply samples. The public catalog
 // independently confirms eligibility. Never follow an audio URL or accept a path.
-export async function localAudio(directory: string, id: string, tracks: Sources['tracks'], signal: AbortSignal) {
+export async function localAudio(
+  directory: string, reference: { lookup: string } | { pinned: string }, tracks: Sources['tracks'], signal: AbortSignal,
+) {
   signal.throwIfAborted()
-  if (!isTrackId(id)) throw Error('Choose a valid track ID.')
-  const track = await tracks.inspect(id, signal)
-  if (track.access !== 'public' || !track.playable || track.id !== id)
+  // Only the catalog can attest an alias. Replaying a saved revision must never retarget it.
+  const track = await tracks.inspect('pinned' in reference ? reference.pinned : reference.lookup, signal)
+  if (track.access !== 'public' || !track.playable || !isTrackId(track.id) ||
+      ('pinned' in reference && track.id !== reference.pinned))
     throw Error('Choose a matching, playable public track with authorized local audio.')
   try {
-    const bytes = await readPrivateFile(directory, id + '.wav', MAX_ANALYSIS_BYTES, signal)
+    const bytes = await readPrivateFile(directory, track.id + '.wav', MAX_ANALYSIS_BYTES, signal)
     if (bytes.toString('latin1', 0, 4) !== 'RIFF' || bytes.toString('latin1', 8, 12) !== 'WAVE') throw Error()
-    return bytes
+    return { bytes, trackId: track.id }
   } catch {
     signal.throwIfAborted()
     throw Error('No authorized local WAV for this track. Check the track ID, file size and owner-only permissions.')
@@ -74,13 +77,13 @@ export function registerPreviewTools(server: McpServer, { tracks, effects, audio
     }),
   }, async ({ trackId, ...range }, ctx) => {
     validateMomentRequest(range)
-    const id = trackIdFromUri(trackId) ?? trackId
-    const output = await runPreview(withDeadline(ctx.signal, session), async signal => ({
-      job: { range }, audio: await localAudio(audio, id, tracks, signal),
-    }))
+    const output = await runPreview(withDeadline(ctx.signal, session), async signal => {
+      const input = await localAudio(audio, { lookup: trackId }, tracks, signal)
+      return { job: { range, trackId: input.trackId }, audio: input.bytes }
+    })
     if (!('energy' in output)) throw Error('Missing analysis result.')
     const { frames: _, ...summary } = output
-    return result({ ...summary, trackId: id })
+    return result(summary)
   })
 
   if (!drafts) return
@@ -107,7 +110,7 @@ export function registerPreviewTools(server: McpServer, { tracks, effects, audio
       if (!trackId) throw Error('This draft needs a track.')
       const range = { start, end, timestamps, sensitivity, hitSensitivity }
       validateMomentRequest(range)
-      const bytes = await localAudio(audio, trackId, tracks, signal)
+      const { bytes } = await localAudio(audio, { pinned: trackId }, tracks, signal)
       const definitions = await resolveDraftDefinitions(draft, effects, signal)
       return { audio: bytes, job: { range, scene: { draft, definitions } } }
     })

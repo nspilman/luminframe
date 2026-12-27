@@ -3,6 +3,10 @@ import type { TrackMetadata } from './TrackCatalogPort';
 import { SoundRaw, SoundSignals, zeroRaw, zeroSignals } from '@/domain/audio/SoundAnalysis';
 export type { SoundSignals } from '@/domain/audio/SoundAnalysis';
 export type SoundTrack = Pick<TrackMetadata, 'id' | 'title' | 'artist' | 'access'>;
+export interface SoundSample extends SoundSignals {
+    /** Position in seconds used for this sample's hit ages, absent without a confirmed track. */
+    playhead?: number;
+}
 /** Durable musical choice; playback and analysis state are intentionally absent. */
 export interface SoundSelection extends ListeningPreferences {
     trackUrl: string;
@@ -10,7 +14,7 @@ export interface SoundSelection extends ListeningPreferences {
     artist: string;
 }
 export interface SoundSnapshot extends SoundSelection {
-    signals: SoundSignals;
+    signals: SoundSample;
     raw: SoundRaw;
     status: 'idle' | 'loading' | 'playing' | 'paused' | 'buffering' | 'ended' | 'error';
     validity: 'unavailable' | 'valid' | 'suspended';
@@ -48,7 +52,7 @@ export interface SoundSessionPort {
     setVolume(volume: number): void;
     setSensitivity(sensitivity: number, origin?: SettingOrigin): void;
     setHitSensitivity(sensitivity: number, origin?: SettingOrigin): void;
-    sample(): SoundSignals;
+    sample(): SoundSample;
     snapshot(): SoundSnapshot;
     dispose(): void;
 }

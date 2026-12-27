@@ -91,11 +91,13 @@ async function runJob(signal: AbortSignal) {
   const job: PreviewJob = await (await fetch('/job.json', { signal })).json()
   if ('candidate' in job) return trialCandidate(job.candidate)
   const audio = await (await fetch('/track.wav', { signal })).blob()
-  const analysis = await analyzeMoments(audio, job.range, signal)
-  if (!job.scene) return analysis
-  if (analysis.frames.length !== job.range.timestamps?.length)
-    throw new Error('Analysis does not cover every selected frame. Choose timestamps inside the analyzed intervals.')
-  return contactSheet(job.scene.draft, job.scene.definitions, analysis.frames, signal)
+  if (!job.scene) return { ...await analyzeMoments(audio, job.range, signal), trackId: job.trackId }
+  return contactSheet(job.scene.draft, job.scene.definitions, async includeHits => {
+    const { frames } = await analyzeMoments(audio, { ...job.range, includeHits }, signal)
+    if (frames.length !== job.range.timestamps?.length)
+      throw new Error('Analysis does not cover every selected frame. Choose timestamps inside the analyzed intervals.')
+    return frames
+  }, signal)
 }
 
 const button = document.querySelector<HTMLButtonElement>('#run')!

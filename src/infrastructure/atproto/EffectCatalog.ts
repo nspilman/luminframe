@@ -6,7 +6,7 @@ import {
   MAX_COLLECTION_EFFECTS, parseEffectRecord,
 } from '@/effects-contract'
 import { categoryIndex, effectFamilies, familyOf } from '@/lib/shaders/catalog'
-import { angleUnits, controlCondition, controlInputs } from '@/lib/shaders/controlPresentation'
+import { describeControls } from '@/lib/shaders/controlPresentation'
 import { hydratePublishedEffect } from '@/lib/shaders/customEffects'
 import { effectNameRank, textMatchesQuery } from '@/lib/shaders/effectSearch'
 import { resolveMembers } from '@/lib/shaders/resolveMembers'
@@ -113,16 +113,7 @@ export function createEffectCatalog(request: typeof fetch = fetch): EffectCatalo
       signal.throwIfAborted()
       const family = familyOf(uri, categoryIndex(collection?.def.categories ?? []))
       const featured = collection?.def.effectUris.includes(uri) ?? null
-      const defaults = new Map(def.params.map(p => [p.name, 'default' in p ? p.default : null]))
-      const controls = Array.from(controlInputs(effect), ([key, input]) => {
-        const condition = controlCondition(effect, key)
-        return {
-          key, ...input, ...angleUnits(effect, key),
-          soundMappable: input.type === 'range' && (!condition || condition.met),
-          ...(condition && { requires: condition.requires }),
-          default: key === 'opacity' ? Number(effect.defaultValues.opacity) : defaults.get(key) ?? null,
-        }
-      })
+      const controls = describeControls(effect, def)
       return { ...summary, family, featured, env: def.env, controls }
     },
   }

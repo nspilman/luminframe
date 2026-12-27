@@ -4,7 +4,7 @@ import type { EffectRegistry, ShaderEffect } from '@/types/shader'
 import { effectDefinitionJson } from './effectKeys'
 
 /** A fingerprint detects a changed contract. It neither embeds nor executes the author's shader. */
-async function effectVersion(effect: ShaderEffect): Promise<string> {
+export async function effectVersion(effect: ShaderEffect): Promise<string> {
   if (!globalThis.crypto?.subtle)
     throw Error('This browser cannot check saved effects. Open the project on HTTPS or localhost.')
   return 'v1:sha256:' + await sha256Hex(effectDefinitionJson(effect))

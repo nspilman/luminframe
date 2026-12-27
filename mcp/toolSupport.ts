@@ -11,6 +11,18 @@ export const effectRef = z.strictObject({
   uri: z.string().min(1).max(MAX_EFFECT_URI_LENGTH), cid: z.string().regex(RECORD_CID_PATTERN),
 })
 
+const numeric = z.union([z.number(), z.array(z.number())])
+export const control = z.strictObject({
+  key: z.string(), label: z.string(),
+  type: z.enum(['range', 'vec2', 'color', 'text', 'image', 'boolean']),
+  default: z.union([numeric, z.string(), z.boolean(), z.null()]),
+  min: numeric.optional(), max: numeric.optional(), step: numeric.optional(),
+  unit: z.enum(['radians', 'degrees']).optional(), displayUnit: z.literal('degrees').optional(),
+  displayScale: z.number().positive().optional(),
+  requires: z.strictObject({ key: z.string(), above: z.number() }).optional(),
+  labels: z.array(z.string()).optional(), placeholder: z.string().optional(), soundMappable: z.boolean(),
+})
+
 export const annotations = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }
 
 export function result(data: Record<string, unknown>): CallToolResult {

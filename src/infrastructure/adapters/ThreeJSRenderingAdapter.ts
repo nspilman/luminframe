@@ -266,7 +266,7 @@ export class ThreeJSRenderingAdapter implements RenderingPort {
    */
   private convertToUniforms(inputVars: ShaderInputVars): Record<string, { value: any }> {
     const uniforms: Record<string, { value: any }> = {
-      time: { value: this.elapsedSeconds() }, // advances while the animation loop runs
+      time: { value: 0 }, // set for all passes by drawChain
     };
 
     for (const [key, value] of Object.entries(inputVars)) {
@@ -457,6 +457,10 @@ export class ThreeJSRenderingAdapter implements RenderingPort {
     const trace = !!this.soundInput && !this.capturing && soundDebug.due('renderer');
     const tracedPasses: Record<string, unknown>[] = [];
     const signals = !this.capturing && this.soundInput ? this.soundInput.sample() : null;
+    // A pinned frame wins. Live Music follows the same playhead as its hit
+    // signals, including on pause and seek. Other previews use the loop clock.
+    const time = this.captureTime ?? signals?.playhead ??
+      (this.clockStartMs === null ? 0 : (now - this.clockStartMs) / 1000);
     for (let i = 0; i < passes.length; i++) {
       const step = plan[i];
       const inputTexture =
@@ -479,7 +483,7 @@ export class ThreeJSRenderingAdapter implements RenderingPort {
       material.uniforms.lfInputIsSurface.value = i > 0;
       material.uniforms.imageTexture.value = inputTexture;
       material.uniforms.resolution.value.set(sourceSize[0], sourceSize[1]);
-      material.uniforms.time.value = this.elapsedSeconds();
+      material.uniforms.time.value = time;
       if (this.feedbackTexture && this.effectUsesFeedback(pass.effect)) {
         if (material.uniforms.prevFrame) material.uniforms.prevFrame.value = this.feedbackTexture;
         else material.uniforms.prevFrame = { value: this.feedbackTexture };
@@ -570,17 +574,6 @@ export class ThreeJSRenderingAdapter implements RenderingPort {
       this.renderer.state.activeTexture(this.renderer.getContext().TEXTURE0);
       this.renderer.copyFramebufferToTexture(this.feedbackTexture, new THREE.Vector2(viewport.x, viewport.y));
     }
-  }
-
-  /**
-   * The value fed to the `time` uniform. During a capture it is the pinned frame
-   * time; otherwise it's seconds since the animation loop started (0 while stopped).
-   */
-  private elapsedSeconds(): number {
-    if (this.captureTime !== null) return this.captureTime;
-    return this.clockStartMs === null
-      ? 0
-      : (performance.now() - this.clockStartMs) / 1000;
   }
 
   /** Whether an effect samples last frame's output (`prevFrame`). */

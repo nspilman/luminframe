@@ -94,11 +94,12 @@ function lookup({ origin, pathname, searchParams: params }) {
       return { id, record: { uri: uri + 'other' }, metadata: { title: 'Wrong song' } }
     }
     if (pathname === '/xrpc/fm.plyr.unspecced.getTrack') {
-      const ref = params.get('uri')
+      const legacy = params.get('legacyId') === '42'
+      const ref = legacy ? uri : params.get('uri')
       const suffix = ['', 'quiet', 'restricted'].find(s => uri + s === ref)
       if (suffix === undefined) return
       return {
-        id: id + suffix, record: { uri: ref },
+        id: id + suffix, record: { uri: ref }, ...(legacy && { legacy_id: 42 }),
         metadata: { title: suffix === 'quiet' ? 'Silence' : 'Pulse', artist_name: 'Artist', duration_seconds: suffix ? 4 : 42 },
         access: { visibility: suffix === 'restricted' ? 'private' : 'public', gate: null },
         media: { origins: [{ url: 'https://media.plyr.fm/never-fetch-me' }] },

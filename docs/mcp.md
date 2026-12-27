@@ -135,7 +135,7 @@ Confirm that `capabilities` reports `privateDrafts: true`.
 | Tool | Inputs | Result |
 | --- | --- | --- |
 | `create_draft` | `name`, `trackId`, `photo`, ordered `effects`, optional `edits` | A draft ID, revision 1, credits, effect references and a backup filename |
-| `inspect_draft` | `draftId`, optional `revision` | Selected or latest backup with ordered layers, overrides and sound mappings, available offline |
+| `inspect_draft` | `draftId`, optional `revision` | Selected or latest backup with ordered layers, private controls, overrides and sound mappings, available offline |
 | `save_draft` | `draftId`, current `revision`, nonempty `changes` | A new revision preserving fields you omitted |
 
 Use a playable public track and pass each effect as `{ uri, cid }`. For the
@@ -189,13 +189,18 @@ accept a gesture. Times are seconds and curves are `linear`, `ease` or
 `exponential`. To undo a batch, save against the current revision with
 `{"restoreRevision": 1}` as the entire `changes` object, substituting the
 revision to recover. This creates a new backup and keeps the intervening ones.
+If the latest backup is unreadable, use the revision number in the error as
+the current revision and choose an earlier readable backup. To change an
+effect's CID in one batch, remove its last copy before adding the new version.
 
 ## Try a private effect
 
 Install Playwright Chromium as described below. Use this edit in a new
 draft's `edits` or in `save_draft` under `changes.edits`. For a new scene
 using only this layer, supply `effects: []`. The result can be adjusted,
-mapped and previewed like any other layer.
+mapped and previewed like any other layer. Use `inspect_draft` to recover
+its control names, defaults, ranges and sound options offline. The response
+omits shader source.
 
 ```json
 {
@@ -239,7 +244,9 @@ permissions (0600) and no symlinks. Limits are 64 MiB per WAV, 15 minutes,
 128 MiB decoded and one or two channels. Restart the client and confirm
 `capabilities` reports `localAudio: true`. Install Chromium as described below.
 The server rechecks public playback eligibility and reads only the matching
-local file. Requests cannot supply audio paths or URLs.
+local file. Analysis resolves catalog aliases and returns the canonical track
+ID. A saved draft keeps its original track ID. Requests cannot supply audio
+paths or URLs.
 
 1. Call `analyze_track` with `trackId` (ID or track AT URI), `start` and `end`
    in seconds. Choose up to 30 seconds, including the start and excluding
@@ -255,7 +262,9 @@ local file. Requests cannot supply audio paths or URLs.
    the mapped values by layer in `frames`. The preview uses the saved track
    ID, sensitivities and pinned effects. Keep the matching WAV unchanged to
    reproduce a comparison. Missing versions and effects that require previous
-   frames prevent a still preview.
+   frames prevent a still preview. Every requested time needs audio meter
+   coverage. Only visible layers with enabled hit or accent mappings also
+   need hit detection at those times.
 
 ## Check audio-reactive rendering
 

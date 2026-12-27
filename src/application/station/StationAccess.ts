@@ -20,7 +20,9 @@ export function createStationAccess(
 }
 
 export type StationAccess = ReturnType<typeof createStationAccess>
-type Command = StationTarget & { action: 'start' | 'stop' }
+type Start = StationTarget & { action: 'start' }
+type Stop = StationTarget & { action: 'stop' }
+type Command = Start | Stop
 type EmergencyStop = { action: 'emergency-stop'; stationId: string }
 type Window = { validFrom: number; validUntil: number }
 type Approval = { revoke(): void }
@@ -45,17 +47,19 @@ function snapshot(input: Command): Command | undefined {
 
 /** One authority per station. Only the host holds this object and the station adapter.
  * Sessions and one-use approvals are matched by identity, never by a serialized token.
- * The station checks the stop signal after preparation, immediately before going live. */
-export function createStationAuthority({ station, dispatch, audit, now = Date.now }: {
+ * Preparation must stay off air. Activate and stop switch the station synchronously
+ * so no later command can slip between the final authorization and the switch. */
+export function createStationAuthority({ station, prepareStart, stop, audit, now = Date.now }: {
   station: string
-  dispatch: (command: Command | EmergencyStop, stop: AbortSignal) => Promise<void>
+  prepareStart: (command: Start, signal: AbortSignal) => Promise<{ activate(): undefined; discard(): void }>
+  stop: (command: Stop | EmergencyStop) => undefined
   audit: (entry: StationAudit) => void
   now?: () => number
 }) {
   if (!isStationId(station)) throw Error('Invalid station identifier.')
   const operators = new WeakSet<StationAccess>()
   let grants = new WeakMap<Approval, Grant>()
-  let stop = new AbortController()
+  let pending: { approval: Approval; controller: AbortController } | undefined
   const authorized = (access: StationAccess) => operators.has(access) && access.canReadStation(station)
 
   function record(access: StationAccess, command: Command | EmergencyStop | undefined, outcome: StationAudit['outcome']) {
@@ -73,14 +77,55 @@ export function createStationAuthority({ station, dispatch, audit, now = Date.no
     throw Error('Station operation denied. Check the operator, approved revision and time window.')
   }
 
-  async function send(access: StationAccess, command: Command | EmergencyStop) {
+  function eligible(grant: Grant) {
+    const time = now()
+    return authorized(grant.operator) && grant.validFrom <= time && time < grant.validUntil
+  }
+
+  function cancelPending() {
+    const previous = pending
+    pending = undefined
+    previous?.controller.abort()
+  }
+
+  function failed(access: StationAccess, command: Command | EmergencyStop): never {
+    record(access, command, 'failed')
+    throw Error('Station command failed. Check station state before requesting another approval.')
+  }
+
+  function stopNow(operator: StationAccess, command: Stop | EmergencyStop) {
+    cancelPending()
+    try { stop(command) } catch { failed(operator, command) }
+    record(operator, command, 'executed')
+  }
+
+  async function start(grant: Grant, command: Start, approval: Approval) {
+    const { operator } = grant
+    const controller = new AbortController()
+    const cancel = () => controller.abort()
+    const previous = pending
+    pending = { approval, controller }
+    operator.signal.addEventListener('abort', cancel, { once: true })
+    previous?.controller.abort()
+    let canceled = false
     try {
-      await dispatch(command, stop.signal)
+      const prepared = await prepareStart(command, controller.signal)
+      // An encoder may finish preparing even after cancellation. Only the latest
+      // command may activate. Revocation after this point leaves playback alone.
+      canceled = controller.signal.aborted || !eligible(grant)
+      if (canceled) prepared.discard()
+      else {
+        pending = undefined
+        prepared.activate()
+      }
     } catch {
-      record(access, command, 'failed')
-      throw Error('Station command failed. Check station state before requesting another approval.')
+      failed(operator, command)
+    } finally {
+      if (pending?.controller === controller) pending = undefined
+      operator.signal.removeEventListener('abort', cancel)
     }
-    record(access, command, 'executed')
+    if (canceled) return deny(operator, command)
+    record(operator, command, 'executed')
   }
 
   return {
@@ -97,7 +142,9 @@ export function createStationAuthority({ station, dispatch, audit, now = Date.no
           validFrom >= validUntil || validUntil <= now()) return deny(operator, command)
       const approval = Object.freeze({
         revoke() {
-          if (grants.delete(approval)) record(operator, command, 'revoked')
+          if (pending?.approval === approval) cancelPending()
+          else if (!grants.delete(approval)) return
+          record(operator, command, 'revoked')
         },
       })
       grants.set(approval, { operator, command, validFrom, validUntil })
@@ -108,16 +155,14 @@ export function createStationAuthority({ station, dispatch, audit, now = Date.no
     async execute(operator: StationAccess, input: Command, approval: Approval) {
       const command = snapshot(input)
       const grant = grants.get(approval)
-      const time = now()
-      if (!authorized(operator) || !grant || grant.operator !== operator || !command ||
-          !(grant.validFrom <= time && time < grant.validUntil) ||
+      if (!grant || grant.operator !== operator || !eligible(grant) || !command ||
           grant.command.action !== command.action || grant.command.stationId !== command.stationId ||
           grant.command.programId !== command.programId || grant.command.revision !== command.revision)
         return deny(operator, command)
-      // Consume before dispatch, even if an encoder fails after accepting the command.
-      // Session expiry prevents new commands. An approved rotation owns its own lifetime.
+      // Consume once, even if preparation fails or another command supersedes it.
       grants.delete(approval)
-      await send(operator, grant.command)
+      if (command.action === 'stop') return stopNow(operator, command)
+      return start(grant, command, approval)
     },
 
     async emergencyStop(operator: StationAccess, confirmedStation: string) {
@@ -125,10 +170,7 @@ export function createStationAuthority({ station, dispatch, audit, now = Date.no
       if (!authorized(operator) || confirmedStation !== station) return deny(operator, command)
       // Cancel already dispatched starts without waiting for an unresponsive encoder.
       grants = new WeakMap()
-      const previous = stop
-      stop = new AbortController()
-      previous.abort()
-      await send(operator, command)
+      stopNow(operator, command)
     },
   }
 }

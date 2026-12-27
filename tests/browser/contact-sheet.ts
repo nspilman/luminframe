@@ -12,7 +12,8 @@ import { readPixels } from './pixels'
 
 const type = 'at://did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/com.luminframe.effect/test'
 const definitions = {
-  [type]: { env: 1, name: 'Flash', params: [], body: 'void main(){gl_FragColor=vec4(1.,0.,0.,1.);}' },
+  // Red follows the gesture. On the left, green also encodes the shader clock.
+  [type]: { env: 1, name: 'Flash', params: [], body: 'void main(){gl_FragColor=vec4(1.,vUv.x < .5 ? time * .5 : 0.,0.,1.);}' },
 }
 const effects = hydratePublishedEffects(definitions)
 const moments = [
@@ -37,7 +38,7 @@ async function compare() {
       ],
     }, effects),
   }
-  const sheet = await contactSheet(draft, definitions, moments)
+  const sheet = await contactSheet(draft, definitions, () => moments)
   const image = document.querySelector<HTMLImageElement>('#sheet')!
   image.src = 'data:image/png;base64,' + sheet.png
   await image.decode()
@@ -54,19 +55,23 @@ async function compare() {
   const live = new ThreeJSRenderingAdapter(canvas, new Dimensions(32, 32))
   try {
     const { params, sound } = edit.effects[1]
-    const pixels = []
-    for (const [i, moment] of moments.entries()) {
-      live.setSoundInput({ sample: () => moment.signals, reducedMotion: () => false, active: () => true })
+    const pixels: number[] = []
+    // Visit the last position first so the live clock must also seek backwards.
+    for (const i of [2, 0, 1]) {
+      const moment = moments[i]
+      const sample = { ...moment.signals, playhead: moment.time }
+      live.setSoundInput({ sample: () => sample, reducedMotion: () => false, active: () => true })
       live.renderChain(edit.source, [{ effect: effects[type], params, sound }], [1, 1])
       await live.waitForInputs()
-      const red = (await readPixels(canvas, 16, 16))[0]
-      const tile = ctx.getImageData((i + .5) * image.width / moments.length, image.height / 2, 1, 1).data
+      const [red, green] = await readPixels(canvas, 8, 16)
+      const tile = ctx.getImageData((i + .25) * image.width / moments.length, image.height / 2, 1, 1).data
       const { time, values } = sheet.frames[i]
       const [mapped] = values
       if (time !== moment.time || values.length !== 1 || mapped.layer !== 1 || mapped.target !== 'opacity' ||
-          mapped.value !== [0, 1, .5][i] || Math.abs(red - mapped.value * 255) > 1 || tile[0] !== red)
-        throw Error(`Mismatch at ${time}s: sheet ${tile[0]}, live ${red}, mapped ${JSON.stringify(values)}`)
-      pixels.push(red)
+          mapped.value !== [0, 1, .5][i] || Math.abs(red - mapped.value * 255) > 1 ||
+          Math.abs(green - mapped.value * time * .5 * 255) > 1 || tile[0] !== red || tile[1] !== green)
+        throw Error(`Mismatch at ${time}s: sheet ${tile}, live ${red},${green}, mapped ${JSON.stringify(values)}`)
+      pixels[i] = red
     }
     return 'PASS Music mode matches rest, attack and decay. Red values ' + pixels.join(', ')
   } finally {

@@ -22,6 +22,7 @@ const storageError = 'Cannot access private drafts. Check the configured directo
 const conflict = 'Draft revision conflict. Inspect the draft and retry against its current revision.'
 
 async function latest(directory: string, id: string) {
+  await checkDirectory(directory)
   let latest = 0
   for (const name of await readdir(directory)) {
     if (!name.startsWith(id + '.')) continue
@@ -32,17 +33,18 @@ async function latest(directory: string, id: string) {
 }
 
 export async function loadDraft(directory: string, id: string, atRevision?: number) {
+  let number: number | undefined
   try {
     draftId.parse(id)
-    if (atRevision === undefined) await checkDirectory(directory)
-    const number = revision.parse(atRevision ?? await latest(directory, id))
+    number = revision.parse(atRevision ?? await latest(directory, id))
     const bytes = await readPrivateFile(directory, importFile(id, number), MAX_COMPOSITION_BYTES)
     const draft: Draft = JSON.parse(bytes.toString('utf8'))
     if (readComposition(draft).id !== id || draft.version !== 1 || !draft.effectCids || !draft.editor.effectVersions)
       throw new Error()
     return { draft, revision: number }
   } catch {
-    throw new Error('Draft missing or unreadable. Check its ID and private directory permissions.')
+    const label = number ? 'Draft revision ' + number : 'Draft'
+    throw new Error(label + ' missing or unreadable. Check its ID and private directory permissions.')
   }
 }
 
@@ -50,10 +52,10 @@ export async function loadRevision(directory: string, id: string, atRevision: nu
   return (await loadDraft(directory, id, revision.parse(atRevision))).draft
 }
 
-export async function currentDraft(directory: string, id: string, expected: number): Promise<Draft> {
-  const current = await loadDraft(directory, id)
-  if (current.revision !== expected) throw new Error(conflict)
-  return current.draft
+/** Restoring a known-good backup requires the head's number, never its contents. */
+export async function checkRevision(directory: string, id: string, expected: number) {
+  const head = await latest(directory, draftId.parse(id)).catch(() => { throw new Error(storageError) })
+  if (head !== expected) throw new Error(conflict)
 }
 
 /** link publishes the complete file only if the next revision doesn't exist,

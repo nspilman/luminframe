@@ -1,6 +1,5 @@
 import type { Agent } from '@atproto/api'
 import { createOnce } from '@/infrastructure/atproto/createOnce'
-import type { BlobRef } from '@atproto/api'
 import type { Composition } from '@/domain/composition/Composition'
 import type { SerializedSession } from '@/lib/editorSession'
 import {
@@ -46,7 +45,10 @@ export class LuminframeVisualizerPublishAdapter {
     attempt: { rkey: string; createdAt: string },
     beforeWrite?: () => void
   ): Promise<PublishVisualizerResult> {
-    let source: BlobRef | undefined
+    // Freeze the public palette before the first asynchronous or external operation.
+    const record = buildLuminframeVisualizerRecord({
+      editor: input.editor, name: input.name, music: input.music, createdAt: attempt.createdAt,
+    })
     if (input.sourceImage?.url) {
       const blob = await publicPhoto(input.sourceImage.url)
       const bytes = new Uint8Array(await blob.arrayBuffer())
@@ -54,9 +56,8 @@ export class LuminframeVisualizerPublishAdapter {
       const upload = await this.agent.uploadBlob(bytes, {
         encoding: blob.type,
       })
-      source = upload.data.blob
+      record.source = upload.data.blob
     }
-    const record = buildLuminframeVisualizerRecord({ ...input, source, createdAt: attempt.createdAt })
     beforeWrite?.()
     return createOnce(this.agent, LUMINFRAME_VISUALIZER_COLLECTION, attempt.rkey, record)
   }

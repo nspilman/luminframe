@@ -1,11 +1,38 @@
 import { zeroSignals } from './SoundAnalysis'
 import { hitEnvelope } from './HitTimeline'
-import { summarizeMoments, validateMomentRequest } from './Moments'
+import { needsHitTimeline, summarizeMoments, validateMomentRequest } from './Moments'
+import { EditPipeline } from '../models/EditPipeline'
 
 const request = { start: 60, end: 62, sensitivity: 1, hitSensitivity: 1, timestamps: [60, 61.5] }
 const silence = { time: 60, signals: zeroSignals() }
 const pulse = { time: 61, signals: { ...zeroSignals(), level: .8, bass: .5 } }
 const events = { hits: [60, 61, 62], lowHits: [59.9, 61], analyzedUntil: 62 }
+
+it('requests hit coverage only for enabled routes in the actual preview stack', () => {
+  const hits = { feature: 'hits', enabled: true, depth: 1 } as const
+  const accents = { ...hits, feature: 'accents' } as const
+  const base = EditPipeline.empty().append('test', {}).append('test', {}, true, hits)
+  const continuous = base.preview('test', {}, null, [
+    { ...hits, feature: 'bass' }, { ...accents, target: 'strength', enabled: false },
+  ])
+  expect(needsHitTimeline(base.visibleEffects)).toBe(false)
+  expect(needsHitTimeline(continuous.visibleEffects)).toBe(false)
+  expect(needsHitTimeline(continuous.preview('test', {}, 1, hits).visibleEffects)).toBe(true)
+  const trial = continuous.preview('test', {}, null, accents)
+  expect(needsHitTimeline(trial.visibleEffects)).toBe(true)
+  expect(needsHitTimeline(trial.preview('test', {}, 3).visibleEffects)).toBe(false)
+})
+
+it('samples continuous controls without a detector but never beyond the audio', () => {
+  const continuous = { ...request, includeHits: false }
+  const result = summarizeMoments(continuous, [silence, pulse], 62)
+  expect(result.frames).toEqual([silence, { time: 61.5, signals: pulse.signals }])
+  expect(result).toMatchObject({ status: 'complete', hitIntervals: [] })
+  expect(summarizeMoments(continuous, [silence, pulse], 61.5)).toMatchObject({
+    status: 'partial', frames: [silence],
+  })
+  expect(summarizeMoments(continuous, [], 0).frames).toEqual([])
+})
 
 it('summarizes only the requested interval while preserving earlier gestures and absolute event times', () => {
   const result = summarizeMoments(request, [{ ...pulse, time: 59.9 }, silence, pulse], 65, events)

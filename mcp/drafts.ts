@@ -11,9 +11,12 @@ import { isTrackId, trackUri } from '@/domain/audio/TrackId'
 import { COMPOSITION_TYPE, MAX_COMPOSITION_EFFECTS } from '@/domain/composition/Composition'
 import type { SerializedSession } from '@/domain/composition/SerializedSession'
 import { soundRoutes } from '@/domain/audio/SoundBinding'
+import { hydratePrivateEffects } from '@/lib/shaders/customEffects'
+import { effectVersion } from '@/lib/shaders/effectVersions'
+import { describeControls } from '@/lib/shaders/controlPresentation'
 import { draftEdits, layerDetails } from './draftEdits'
 import { prepareStack } from './draftEffects'
-import { commitDraft, currentDraft, draftId, importFile, loadDraft, loadRevision, revision, type Draft } from './draftStore'
+import { commitDraft, checkRevision, draftId, importFile, loadDraft, loadRevision, revision, type Draft } from './draftStore'
 import { photo } from './grain'
 import { annotations, catalogLookup, effectRef, result, trackId } from './toolSupport'
 
@@ -46,16 +49,21 @@ const outputSchema = z.strictObject({
 })
 type Input = z.infer<typeof input>
 
-function summary(draft: Draft, revision: number, diff?: string[]) {
+async function summary(draft: Draft, revision: number, diff?: string[]) {
   const { id, name, music, editor, effectCids } = draft
   const trackId = music.trackId
+  const local = hydratePrivateEffects(editor.privateEffects)
+  for (const [key, effect] of Object.entries(local)) {
+    if (editor.effectVersions?.[key] !== await effectVersion(effect))
+      throw Error('A private effect has changed since it was saved. Restore a known-good revision.')
+  }
   const data = outputSchema.safeParse({
     draftId: id, revision, importFile: importFile(id, revision), name,
     track: { id: trackId, uri: trackId ? trackUri(trackId) : null, title: music.title, artist: music.artist },
     photo: editor.images[0]?.credit,
     effects: editor.effects.map(({ type, params, sound }) => ({
       uri: type, ...(editor.privateEffects?.[type]
-        ? { name: editor.privateEffects[type].name } : { cid: effectCids[type] }),
+        ? { name: local[type].name, controls: describeControls(local[type], editor.privateEffects[type]) } : { cid: effectCids[type] }),
       ...(Object.keys(params).length && {
         params: Object.fromEntries(Object.entries(params).map(([key, value]) => [key, 'v' in value ? value.v : null])),
       }),
@@ -120,19 +128,22 @@ export function registerDraftTools(server: McpServer, sources: DraftSources) {
     return commit(data.draft, revision + 1, signal, data.diff)
   }
   async function commit(draft: Draft, number: number, signal: AbortSignal, diff?: string[]) {
-    const response = result(summary(draft, number, diff))
+    const response = result(await summary(draft, number, diff))
     await commitDraft(directory, draft, number, signal)
     return response
   }
 
   server.registerTool('inspect_draft', {
-    description: 'Read the latest or a specific local revision, credits, ordered layers, authored overrides and sound connections offline.',
+    description: 'Read the latest or a specific local revision, credits, ordered layers, private controls, authored overrides and sound connections offline.',
     annotations: { ...annotations, openWorldHint: false }, inputSchema: z.strictObject({ draftId, revision: revision.optional() }), outputSchema,
   }, async ({ draftId, revision: at }) => {
     access.signal.throwIfAborted()
     const { draft, revision } = await loadDraft(directory, draftId, at)
+    const data = await summary(draft, revision).catch(() => {
+      throw Error(`Draft revision ${revision} has unreadable credits, controls or effect versions. Restore a known-good revision.`)
+    })
     access.signal.throwIfAborted()
-    return result(summary(draft, revision))
+    return result(data)
   })
 
   if (!access.canEditDrafts) return
@@ -152,14 +163,15 @@ export function registerDraftTools(server: McpServer, sources: DraftSources) {
     }),
   }, async ({ draftId, revision, changes }, ctx) => {
     const signal = writeSignal(ctx.signal)
-    const draft = await currentDraft(directory, draftId, revision)
-    summary(draft, revision)
+    await checkRevision(directory, draftId, revision)
     if ('restoreRevision' in changes) {
       if (changes.restoreRevision >= revision) throw new Error('Choose an earlier revision.')
       const old = await loadRevision(directory, draftId, changes.restoreRevision)
       return commit({ ...old, updatedAt: new Date().toISOString() }, revision + 1, signal,
         [`Restored revision ${changes.restoreRevision}.`])
     }
+    const draft = await loadRevision(directory, draftId, revision)
+    await summary(draft, revision)
     return save(changes, signal, revision, draft)
   })
 }

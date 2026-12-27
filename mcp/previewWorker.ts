@@ -6,7 +6,7 @@ import type { contactSheet } from './contactSheet'
 import type { Browser } from '@playwright/test'
 
 type Calibration = { level: number, restingRed: number, drivenRed: number, lowHits: number }
-type Output = Calibration | MomentAnalysis | Awaited<ReturnType<typeof contactSheet>> | { compiled: true }
+type Output = Calibration | (MomentAnalysis & { trackId: string }) | Awaited<ReturnType<typeof contactSheet>> | { compiled: true }
 type Input = { job: AudioJob, audio: Buffer } | { job: CandidateJob, audio?: never }
 type Prepare = (signal: AbortSignal) => Promise<Input>
 const origin = 'https://preview.invalid'

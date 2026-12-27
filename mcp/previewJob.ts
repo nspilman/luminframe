@@ -6,10 +6,6 @@ import type { EffectDefinition } from '@/effects-contract'
 export type PreviewJob = CandidateJob | AudioJob
 export type CandidateJob = { candidate: EffectDefinition }
 
-export interface AudioJob {
-  range: MomentRequest
-  scene?: {
-    draft: Composition
-    definitions: Record<string, EffectDefinition>
-  }
-}
+export type AudioJob =
+  | { range: MomentRequest; trackId: string; scene?: never }
+  | { range: MomentRequest; scene: { draft: Composition; definitions: Record<string, EffectDefinition> } }

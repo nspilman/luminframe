@@ -110,10 +110,34 @@ describe('live sound rendering', () => {
   });
   afterEach(() => jest.restoreAllMocks());
 
+  it('shares a single playhead across animated passes and falls back to loop time without a track', () => {
+    const clock = jest.spyOn(performance, 'now').mockReturnValue(1000)
+    const adapter = new ThreeJSRenderingAdapter(document.createElement('canvas'))
+    const moving = { ...effect, getBody: () => 'void main(){gl_FragColor=vec4(time);}' }
+    let playhead: number | undefined = 7
+    const sample = jest.fn(() => ({ level: 0, bass: 0, mids: 0, highs: 0, accents: 0, playhead }))
+    adapter.setSoundInput({ sample, active: () => false, reducedMotion: () => false })
+    adapter.renderChain(source(), [{ effect: moving, params: {} }, { effect: moving, params: {} }], [4, 2])
+    const times = () => (adapter as any).passMaterials.map((pass: any) => pass.material.uniforms.time.value)
+    expect(times()).toEqual([7, 7])
+    clock.mockReturnValue(4000)
+    sample.mockClear()
+    scheduled!(4000)
+    expect(sample).toHaveBeenCalledTimes(1)
+    expect(times()).toEqual([7, 7])
+    playhead = 0
+    scheduled!(4000)
+    expect(times()).toEqual([0, 0])
+    playhead = undefined
+    scheduled!(4000)
+    expect(times()).toEqual([3, 3])
+    adapter.dispose()
+  })
+
   it('samples the actual live uniform at a pinned time and releases the clock even after a failed sample', () => {
     const adapter = new ThreeJSRenderingAdapter(document.createElement('canvas'))
     const moving = { ...effect, getBody: () => 'void main(){gl_FragColor=vec4(time);}' }
-    const signal = { level: .5, bass: 0, mids: 0, highs: 0, accents: 0 }
+    const signal = { level: .5, bass: 0, mids: 0, highs: 0, accents: 0, playhead: 8 }
     adapter.setSoundInput({ sample: () => signal, active: () => true, reducedMotion: () => true })
     adapter.renderChain(source(), [{ effect: moving, params: { opacity: .8 }, sound: binding }], [4, 2])
     const uniforms = (adapter as any).mesh.material.uniforms

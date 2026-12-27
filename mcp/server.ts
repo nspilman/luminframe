@@ -10,7 +10,7 @@ import { registerStationTools, type StationReader } from './station'
 import { registerGrainTools } from './grain'
 import { registerDraftTools } from './drafts'
 import { registerPreviewTools } from './previewTools'
-import { annotations, effectRef, read, result, trackId } from './toolSupport'
+import { annotations, control, effectRef, read, result, trackId } from './toolSupport'
 
 interface Catalogs {
   tracks: TrackCatalogPort
@@ -30,18 +30,6 @@ const effect = effectRef.extend({
   name: z.string(), family: z.string().nullable(),
   featured: z.boolean(), description: z.string().optional(),
 })
-const numeric = z.union([z.number(), z.array(z.number())])
-const control = z.strictObject({
-  key: z.string(), label: z.string(),
-  type: z.enum(['range', 'vec2', 'color', 'text', 'image', 'boolean']),
-  default: z.union([numeric, z.string(), z.boolean(), z.null()]),
-  min: numeric.optional(), max: numeric.optional(), step: numeric.optional(),
-  unit: z.enum(['radians', 'degrees']).optional(), displayUnit: z.literal('degrees').optional(),
-  displayScale: z.number().positive().optional(),
-  requires: z.strictObject({ key: z.string(), above: z.number() }).optional(),
-  labels: z.array(z.string()).optional(), placeholder: z.string().optional(), soundMappable: z.boolean(),
-})
-
 interface LocalServices {
   drafts?: string
   audio?: string

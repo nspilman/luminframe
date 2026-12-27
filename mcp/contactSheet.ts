@@ -1,5 +1,5 @@
 import { RenderEditUseCase } from '@/application/usecases/RenderEditUseCase'
-import { MAX_MOMENT_FRAMES, type MomentFrame } from '@/domain/audio/Moments'
+import { MAX_MOMENT_FRAMES, needsHitTimeline, type MomentFrame } from '@/domain/audio/Moments'
 import { readComposition, type Composition } from '@/domain/composition/Composition'
 import type { EffectDefinition } from '@/effects-contract'
 import { InMemoryShaderRepositoryAdapter } from '@/infrastructure/adapters/InMemoryShaderRepositoryAdapter'
@@ -18,12 +18,9 @@ export interface ContactFrame {
  * outside the image, so every tile can be compared directly to the live pixels. */
 export async function contactSheet(
   draft: Composition, definitions: Record<string, EffectDefinition>,
-  moments: readonly MomentFrame[], signal?: AbortSignal,
+  sample: (includeHits: boolean) => readonly MomentFrame[] | Promise<readonly MomentFrame[]>, signal?: AbortSignal,
 ): Promise<{ png: string; trackId: string; frames: ContactFrame[] }> {
   signal?.throwIfAborted()
-  if (!moments.length || moments.length > MAX_MOMENT_FRAMES ||
-      moments.some(({ time }) => !Number.isFinite(time) || time < 0))
-    throw Error('Choose a bounded set of preview positions.')
   const { editor, music } = readComposition(draft)
   if (!music.trackId) throw Error('This draft needs a track.')
   if (!editor.effectVersions) throw Error('This draft has no pinned effect versions.')
@@ -32,7 +29,13 @@ export async function contactSheet(
   try {
     signal?.throwIfAborted()
     const pipeline = restoredPreview(state)
-    const layers = pipeline.visibleEffects.map(effect => pipeline.effects.indexOf(effect))
+    const visible = pipeline.visibleEffects
+    const moments = await sample(needsHitTimeline(visible))
+    signal?.throwIfAborted()
+    if (!moments.length || moments.length > MAX_MOMENT_FRAMES ||
+        moments.some(({ time }) => !Number.isFinite(time) || time < 0))
+      throw Error('Choose a bounded set of preview positions.')
+    const layers = visible.map(effect => pipeline.effects.indexOf(effect))
     const source = state.source.getDimensions()
     const tile = thumbnailDimensions(source, 320)
     const canvas = document.createElement('canvas')

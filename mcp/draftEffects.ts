@@ -4,29 +4,34 @@ import { ENV_VERSION, minimalEnvFor, type EffectDefinition } from '@/effects-con
 import { parseDraftDefinition } from '@/effects-contract/draftDefinition'
 import { compileCandidate } from './compileCandidate'
 import { PRIVATE_EFFECT_PREFIX, type SerializedSession } from '@/domain/composition/SerializedSession'
-import { hydratePublishedEffects, hydratePrivateEffects, hydrateEffectDefinition } from '@/lib/shaders/customEffects'
-import { verifyEffectVersions, withEffectVersions } from '@/lib/shaders/effectVersions'
-import { editLayers, type DraftEdits, type LayerEdit } from './draftEdits'
+import { hydratePublishedEffect, hydratePrivateEffects, hydrateEffectDefinition } from '@/lib/shaders/customEffects'
+import { effectVersion } from '@/lib/shaders/effectVersions'
+import { editLayers, type DraftEdits } from './draftEdits'
 import { isRecordCid, type StrongRef } from '@/types/atproto'
+import type { ShaderEffect } from '@/types/shader'
 import type { Draft } from './draftStore'
 
-async function resolveDefinitions(
-  versions: Map<string, string>, source: EffectDefinitionSource, signal: AbortSignal
-): Promise<Record<string, EffectDefinition>> {
-  const definitions: Record<string, EffectDefinition> = Object.create(null)
-  for (const [uri, cid] of versions) {
+// A request may use the same published revision in the stack and as a fork.
+function pinnedReader(source: EffectDefinitionSource, signal: AbortSignal) {
+  const fetched = new Map<string, EffectDefinition>()
+  return async ({ uri, cid }: StrongRef) => {
     signal.throwIfAborted()
     if (!isRecordCid(cid)) throw new Error('Draft is missing an effect revision.')
-    definitions[uri] = await source.resolveDefinition(uri, signal, cid)
+    const key = JSON.stringify([uri, cid])
+    const def = fetched.get(key) ?? await source.resolveDefinition(uri, signal, cid)
+    fetched.set(key, def)
+    return def
   }
-  return definitions
 }
 
-export function resolveDraftDefinitions(draft: Draft, effects: EffectDefinitionSource, signal: AbortSignal) {
-  const versions = new Map(draft.editor.effects
-    .filter(({ type }) => !Object.hasOwn(draft.editor.privateEffects ?? {}, type))
-    .map(({ type }) => [type, draft.effectCids[type]]))
-  return resolveDefinitions(versions, effects, signal)
+export async function resolveDraftDefinitions(draft: Draft, effects: EffectDefinitionSource, signal: AbortSignal) {
+  const read = pinnedReader(effects, signal)
+  const definitions: Record<string, EffectDefinition> = Object.create(null)
+  for (const { type: uri } of draft.editor.effects) {
+    if (!Object.hasOwn(draft.editor.privateEffects ?? {}, uri))
+      definitions[uri] ??= await read({ uri, cid: draft.effectCids[uri] })
+  }
+  return definitions
 }
 
 /** Resolve one pin per URI, even when the same shader appears on several layers. */
@@ -35,57 +40,72 @@ export async function prepareStack(
   { effects: source, trial = compileCandidate }: { effects: EffectDefinitionSource; trial?: typeof compileCandidate },
   signal: AbortSignal, replacement?: StrongRef[], edits?: DraftEdits
 ) {
-  const pins = new Map(replacement ? [] : Object.entries(previousPins))
-  function pin({ uri, cid }: StrongRef) {
-    if (pins.has(uri) && pins.get(uri) !== cid) throw new Error('Choose a single version per effect URI.')
-    pins.set(uri, cid)
-  }
+  // A binding belongs to a URI only while a copy remains in the stack.
+  // Untouched layers carry their exact fingerprints forward even when offline.
+  type Binding = { cid?: string, version?: string, effect?: ShaderEffect }
+  const bindings = new Map<string, Binding>()
   if (replacement) {
-    replacement.forEach(pin)
-    editor = { ...editor, privateEffects: undefined, effects: replacement.map(({ uri }) => ({ type: uri, params: {} })) }
-  }
-  for (const edit of edits ?? []) {
-    if (edit.op === 'add') pin(edit)
-    if (edit.op === 'author' && edit.fork) pin(edit.fork)
+    editor = { ...editor, effects: [], privateEffects: undefined }
+  } else {
+    const local = hydratePrivateEffects(editor.privateEffects)
+    for (const { type } of editor.effects)
+      bindings.set(type, { cid: previousPins[type], version: editor.effectVersions?.[type], effect: local[type] })
   }
 
-  // Reordering and removing layers need no publisher. An unavailable effect
-  // must still be removable without replacing the rest of a good stack.
-  const structural = !replacement && edits?.every(edit => edit.op === 'move' || edit.op === 'remove')
-  const published = structural ? {} : await resolveDefinitions(pins, source, signal)
-  const registry = structural ? {} : { ...hydratePublishedEffects(published), ...hydratePrivateEffects(editor.privateEffects) }
-  if (!replacement && !structural) await verifyEffectVersions(editor, registry)
+  const published = pinnedReader(source, signal)
+  async function resolve(uri: string) {
+    const binding = bindings.get(uri)
+    if (!binding) throw Error('Missing layer definition.')
+    if (binding.effect) return binding.effect
+    if (!binding.cid) throw Error('Draft is missing an effect revision.')
+    const effect = hydratePublishedEffect(uri, await published({ uri, cid: binding.cid }))
+    const version = await effectVersion(effect)
+    if (binding.version && binding.version !== version)
+      throw Error('Effect changed since the draft was saved. Restore its original version.')
+    bindings.set(uri, { cid: binding.cid, version, effect })
+    return effect
+  }
 
-  const operations: LayerEdit[] = []
+  const initial = (replacement ?? []).map(ref => ({ ...ref, op: 'add' as const }))
   const candidates: EffectDefinition[] = []
-  for (const edit of edits ?? []) {
-    if (edit.op !== 'author') {
-      operations.push(edit)
-      continue
-    }
-    const original = edit.fork && published[edit.fork.uri]
-    const parsed = parseDraftDefinition({
-      ...original, ...edit, env: ENV_VERSION, params: edit.params ?? original?.params ?? [],
-    })
-    if (!parsed.ok) throw Error(parsed.errors.join(' '))
-    const def = { ...parsed.def, env: minimalEnvFor(parsed.def.params) }
-    const uri = PRIVATE_EFFECT_PREFIX + randomUUID()
-    registry[uri] = { ...hydrateEffectDefinition(def), privateDefinition: def }
-    operations.push({ op: 'add', uri })
-    candidates.push(def)
-  }
-  const { effects, diff } = edits ? editLayers(editor, operations, registry) : { effects: editor.effects, diff: undefined }
+  const { effects, diff } = await editLayers(editor, [...initial, ...(edits ?? [])], {
+    resolve,
+    release(uri) { bindings.delete(uri) },
+    async add(edit) {
+      if (edit.op === 'add') {
+        const { uri, cid } = edit
+        const existing = bindings.get(uri)
+        if (existing && existing.cid !== cid) throw Error('Choose a single version per effect URI.')
+        if (!existing) bindings.set(uri, { cid })
+        return { uri, name: (await resolve(uri)).name }
+      }
+
+      const original = edit.fork && await published(edit.fork)
+      const parsed = parseDraftDefinition({
+        ...original, ...edit, env: ENV_VERSION, params: edit.params ?? original?.params ?? [],
+      })
+      if (!parsed.ok) throw Error(parsed.errors.join(' '))
+      const def = { ...parsed.def, env: minimalEnvFor(parsed.def.params) }
+      const uri = PRIVATE_EFFECT_PREFIX + randomUUID()
+      const effect = { ...hydrateEffectDefinition(def), privateDefinition: def }
+      bindings.set(uri, { effect, version: await effectVersion(effect) })
+      candidates.push(def)
+      return { uri, name: effect.name }
+    },
+  })
+
   // Reject invalid controls and edits before spending the shared browser budget.
   for (const candidate of candidates) await trial(candidate, signal)
-  const used = new Set(effects.map(({ type }) => type))
-  const effectCids = Object.fromEntries([...pins].filter(([key]) => used.has(key)))
-  const { privateEffects, ...base } = editor
-  const next: SerializedSession = { ...base, effects, effectVersions: {} }
-  if (structural) {
-    const keep = ([key]: [string, unknown]) => used.has(key)
-    next.effectVersions = Object.fromEntries(Object.entries(editor.effectVersions!).filter(keep))
-    const kept = Object.entries(privateEffects ?? {}).filter(keep)
-    if (kept.length) next.privateEffects = Object.fromEntries(kept)
+  const effectCids: Draft['effectCids'] = {}
+  const effectVersions: Record<string, string> = {}
+  const privateEffects: Record<string, EffectDefinition> = {}
+  for (const [key, { version, cid, effect }] of bindings) {
+    if (!version) throw Error('Missing layer fingerprint.')
+    effectVersions[key] = version
+    if (effect?.privateDefinition) privateEffects[key] = effect.privateDefinition
+    else if (cid) effectCids[key] = cid
   }
-  return { editor: structural ? next : await withEffectVersions(next, registry), effectCids, diff }
+  const { privateEffects: _, ...base } = editor
+  const next = { ...base, effects, effectVersions, ...(Object.keys(privateEffects).length && { privateEffects }) }
+  return { editor: next, effectCids, diff: edits && diff.slice(initial.length) }
 }

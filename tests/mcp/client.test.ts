@@ -5,6 +5,8 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { readComposition } from '@/domain/composition/Composition'
 import { calibrationWav } from '../../fixtures/calibration'
+import { localAudio } from '../../mcp/previewTools'
+import { createTrackCatalog } from '@/infrastructure/audio/TrackCatalog'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 
@@ -182,6 +184,22 @@ test('only opt-in sessions can create and reopen a local editor backup over stdi
   assert.equal(project.editor.effects[0].type, uri)
 })
 
+test('analysis reads the catalog’s canonical WAV while saved revisions keep an exact track pin', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'luminframe-alias-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const bytes = Buffer.from(await calibrationWav().arrayBuffer())
+  await writeFile(join(dir, pulse + '.wav'), bytes, { mode: 0o600 })
+  t.mock.method(globalThis, 'fetch', async () => Response.json({
+    id: pulse, legacy_id: 42, access: { visibility: 'public' },
+    media: { origins: [{ url: 'https://media.plyr.fm/never-fetch-me' }] },
+  }))
+  const catalog = createTrackCatalog()
+  const signal = new AbortController().signal
+  assert.deepEqual(await localAudio(dir, { lookup: '42' }, catalog, signal), { trackId: pulse, bytes })
+  await assert.rejects(localAudio(dir, { lookup: '43' }, catalog, signal), /invalid track/i)
+  await assert.rejects(localAudio(dir, { pinned: '42' }, catalog, signal), /matching/i)
+})
+
 test('local audio tools reject unapproved sources and invalid windows before launching the browser', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'luminframe-check-'))
   t.after(() => rm(directory, { recursive: true, force: true }))
@@ -216,7 +234,8 @@ test('a private MCP session compares a pinned low-hit gesture before and after s
     await writeFile(join(audio, id + '.wav'), bytes, { mode: 0o600 })
   }
   const { call, responseFor } = await session(t, directory, audio)
-  const analysis = await call('analyze_track', { trackId: pulse, start: 0, end: 4 })
+  const analysis = await call('analyze_track', { trackId: '42', start: 0, end: 4 })
+  assert.equal(analysis.trackId, pulse)
   assert.equal(analysis.status, 'complete')
   assert.ok(Array.isArray(analysis.lowHits) && analysis.lowHits.some(time => Math.abs(time - 1) < .06))
   assert.ok(!JSON.stringify(analysis).includes('base64'))

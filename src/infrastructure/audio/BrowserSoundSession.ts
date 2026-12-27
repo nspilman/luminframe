@@ -30,7 +30,7 @@ export class BrowserSoundSession implements SoundSessionPort {
     private transportGeneration = 0;
     private searchGeneration = 0;
     private disposed = false;
-    private lastRead = -1;
+    private lastRead = -Infinity;
     private debugAccentPeak = 0;
     private lastWall = 0;
     private onPageHide = (event: PageTransitionEvent) => {
@@ -131,12 +131,13 @@ export class BrowserSoundSession implements SoundSessionPort {
         this.stereo?.meter.reset();
         this.state.signals = zeroSignals();
         this.state.raw = zeroRaw();
-        this.lastRead = -1;
+        this.lastRead = -Infinity;
         this.lastWall = 0;
     }
     // A play request needs a ready media element and a running output graph, in either order.
     private syncPlayback(phase = this.mediaPhase) {
         if (!this.state.playRequested || !this.media) return;
+        this.lastRead = -Infinity;
         this.mediaPhase = phase;
         const running = this.context?.state === 'running';
         this.state.playing = phase === 'playing' && running;
@@ -337,6 +338,7 @@ export class BrowserSoundSession implements SoundSessionPort {
         }
     }
     private settlePlayback(status: 'paused' | 'ended') {
+        this.lastRead = -Infinity;
         this.state.playRequested = false;
         ++this.transportGeneration;
         if (this.state.status === 'loading' || (this.media && !this.state.trackUrl)) {
@@ -386,6 +388,7 @@ export class BrowserSoundSession implements SoundSessionPort {
         try {
             media.currentTime = next;
             this.state.position = next;
+            this.lastRead = -Infinity;
         } catch {
             // A stream can lose its metadata while buffering; the next snapshot will recover.
         }
@@ -421,19 +424,21 @@ export class BrowserSoundSession implements SoundSessionPort {
         this.lastRead = wall;
         const dt = this.lastWall ? Math.max(0, (wall - this.lastWall) / 1000) : 1 / 60;
         this.lastWall = wall;
-        const valid = this.state.playing && this.context?.state === 'running' && !!this.media && !this.media.seeking && this.media.readyState >= 3;
+        const media = this.confirmedMedia;
+        const valid = this.state.playing && this.context?.state === 'running' && !!media && !media.seeking && media.readyState >= 3;
         this.state.validity = valid ? 'valid' : this.context && this.context.state !== 'running' ? 'suspended' : 'unavailable';
         this.state.raw = valid && this.stereo ? this.stereo.measure() : zeroRaw();
         if (this.stereo)
             this.state.signals = this.stereo.meter.smooth(dt, !!valid, this.state.sensitivity);
         // Align precomputed events to audible output when the browser exposes its output clock.
         let outputLag = 0;
-        if (this.context?.getOutputTimestamp) {
+        if (valid && this.context?.getOutputTimestamp) {
             const stamp = this.context.getOutputTimestamp();
             if (stamp.contextTime && stamp.performanceTime) outputLag = Math.max(0, Math.min(.5,
                 this.context.currentTime - (stamp.contextTime + (wall - stamp.performanceTime) / 1000)));
         }
-        const time = (this.media?.currentTime ?? 0) - outputLag;
+        const time = media ? clampPlaybackPosition(media.currentTime - outputLag, media.duration) : 0;
+        this.state.signals.playhead = media ? time : undefined;
         if (this.state.analysisCoverage !== 'unavailable') this.state.analysisCoverage = (this.state.analyzedUntil ?? 0) > time ? 'ready' : 'pending';
         const covered = this.state.analysisCoverage === 'ready';
         Object.assign(this.state.signals, hitSignals(this.hits, this.lowHits, time, !!valid && covered));

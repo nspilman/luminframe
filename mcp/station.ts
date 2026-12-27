@@ -2,6 +2,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import type { StationAccess } from '@/application/station/StationAccess'
 import { isStationId, stationPreflight, type StationTarget } from '@/domain/station/StationPreflight'
+import { withDeadline } from '@/infrastructure/catalogSignal'
 import { annotations, result } from './toolSupport'
 
 export type StationReader = (signal: AbortSignal) => Promise<unknown>
@@ -26,18 +27,28 @@ const outputSchema = z.strictObject({
 })
 
 export function registerStationTools(
-  server: McpServer, readSnapshot: StationReader, access: Pick<StationAccess, 'canReadStation' | 'station'>,
+  server: McpServer, readSnapshot: StationReader, access: Pick<StationAccess, 'canReadStation' | 'station' | 'signal'>,
 ) {
   const local = { annotations: { ...annotations, openWorldHint: false }, outputSchema }
   async function check(signal: AbortSignal, target?: StationTarget) {
     const station = target?.stationId ?? access.station
     if (!station || !access.canReadStation(station)) throw Error('Station access denied.')
     signal.throwIfAborted()
-    // Only validated fields leave the host. Read errors and parse errors can include private data.
+    const reading = withDeadline(withDeadline(signal, access.signal), AbortSignal.timeout(20_000))
+    // Stop waiting even if the local reader cannot interrupt a stalled file read.
+    const canceled = Promise.withResolvers<void>()
+    const cancel = () => canceled.resolve()
+    reading.addEventListener('abort', cancel, { once: true })
     let data: unknown
-    try { data = await readSnapshot(signal) } catch { /* unavailable */ }
+    try {
+      data = await Promise.race([readSnapshot(reading), canceled.promise])
+    } catch {
+      // Read errors can include private data. Report unavailability only.
+    } finally {
+      reading.removeEventListener('abort', cancel)
+    }
     signal.throwIfAborted()
-    const parsed = snapshot.safeParse(data)
+    const parsed = snapshot.safeParse(reading.aborted ? null : data)
     if (!access.canReadStation(station) || (parsed.success && parsed.data.stationId !== station))
       throw Error('Station access denied.')
     return result(stationPreflight(parsed.success ? parsed.data : null, Date.now(), target))

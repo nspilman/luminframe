@@ -76,7 +76,7 @@ export async function analyzeMoments(audio: Blob, request: MomentRequest, signal
   if (until <= request.start) return summarizeMoments(request, [], 0)
   const samples = await measure(decoded, request, until, signal)
   signal.throwIfAborted()
-  const detected = await timeline(decoded, request, until, signal)
+  const detected = request.includeHits === false ? undefined : await timeline(decoded, request, until, signal)
   signal.throwIfAborted()
   return summarizeMoments(request, samples, until, detected)
 }

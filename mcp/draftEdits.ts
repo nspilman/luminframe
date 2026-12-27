@@ -9,8 +9,8 @@ import { MAX_BODY_LENGTH, MAX_NAME_LENGTH, MAX_PARAMS_JSON_LENGTH, PARAM_NAME_PA
 import { deserializeVars, serializeVars } from '@/lib/editorSession'
 import { controlCondition, controlInputs } from '@/lib/shaders/controlPresentation'
 import { readParameter } from '@/lib/shaders/parameterValues'
-import type { EffectRegistry, ShaderInputVars } from '@/types/shader'
-import { effectRef } from './toolSupport'
+import type { ShaderEffect, ShaderInputVars } from '@/types/shader'
+import { control, effectRef } from './toolSupport'
 
 const index = z.number().int().nonnegative().lt(MAX_COMPOSITION_EFFECTS)
 const target = z.string().max(MAX_PARAMS_JSON_LENGTH).regex(PARAM_NAME_PATTERN)
@@ -26,7 +26,7 @@ const settings = {
 }
 export const layerDetails = z.union([
   effectRef.extend(settings),
-  z.strictObject({ uri: z.string().refine(isPrivateEffectKey), name: z.string(), ...settings }),
+  z.strictObject({ uri: z.string().refine(isPrivateEffectKey), name: z.string(), controls: z.array(control), ...settings }),
 ])
 
 const author = z.strictObject({
@@ -50,33 +50,39 @@ export const draftEdits = z.array(z.discriminatedUnion('op', [
 ])).min(1).max(MAX_COMPOSITION_EFFECTS)
 
 export type DraftEdits = z.infer<typeof draftEdits>
-export type LayerEdit = Exclude<DraftEdits[number], { op: 'author' | 'add' }> | { op: 'add'; uri: string }
+
+interface LayerDefinitions {
+  add(edit: Extract<DraftEdits[number], { op: 'add' | 'author' }>): Promise<{ uri: string, name: string }>
+  resolve(uri: string): Promise<ShaderEffect>
+  release(uri: string): void
+}
 
 function display(value: ShaderInputVars[string]) {
   return typeof value === 'object' && value && 'toHex' in value ? value.toHex() : String(value)
 }
 
 /** Each operation sees the preceding result. Only the finished stack is saved. */
-export function editLayers(editor: SerializedSession, edits: LayerEdit[], registry: EffectRegistry) {
+export async function editLayers(editor: SerializedSession, edits: DraftEdits, definitions: LayerDefinitions) {
   let stack = EditPipeline.empty().withEffects(editor.effects.map(layer => ({
     ...layer, params: deserializeVars(layer.params, new Map()),
   })))
   const diff: string[] = []
   for (const edit of edits) {
-    if (edit.op === 'add') {
+    if (edit.op === 'add' || edit.op === 'author') {
       if (stack.effects.length >= MAX_COMPOSITION_EFFECTS) throw new Error('Remove a layer before adding another.')
-      diff.push(`Added ${registry[edit.uri].name} at index ${stack.effects.length}.`)
-      stack = stack.append(edit.uri, {})
+      const { uri, name } = await definitions.add(edit)
+      diff.push(`Added ${name} at index ${stack.effects.length}.`)
+      stack = stack.append(uri, {})
       continue
     }
     const { index } = edit
     const layer = stack.effects[index]
     if (!layer) throw new Error(`No layer at index ${index}. Check the current order.`)
-    const effect = registry[layer.type]
-    const label = `[${index}] ${effect?.name ?? layer.type.split('/').at(-1)}`
+    const label = `[${index}] ${editor.privateEffects?.[layer.type]?.name ?? layer.type.split('/').at(-1)}`
     if (edit.op === 'remove') {
       diff.push(`Removed ${label}.`)
       stack = stack.removeAt(index)
+      if (!stack.effects.some(item => item.type === layer.type)) definitions.release(layer.type)
       continue
     }
     if (edit.op === 'move') {
@@ -86,12 +92,13 @@ export function editLayers(editor: SerializedSession, edits: LayerEdit[], regist
       continue
     }
 
+    const effect = await definitions.resolve(layer.type)
     const { target } = edit
     const input = controlInputs(effect).get(target)
     if (!input) throw new Error(`Unknown control on ${label}. Inspect the effect first.`)
     const condition = controlCondition(effect, target, layer.params)
     if (edit.op !== 'unmap' && condition && !condition.met) throw new Error(condition.hint)
-    const control = label + ' · ' + input.label
+    const control = `[${index}] ${effect.name} · ${input.label}`
     if (edit.op === 'set') {
       const next = readParameter(edit.value, input)
       if (next === undefined) throw new Error(`Invalid resting value for ${control}.`)
